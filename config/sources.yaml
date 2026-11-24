@@ -116,7 +116,7 @@ rss_feeds:
       is_frontier_source: false
     - name: Lobsters
       url: "https://lobste.rs/rss"
-      domain_hint: it_engineering
+      domain_hint: null
       is_frontier_source: false
 
 x:

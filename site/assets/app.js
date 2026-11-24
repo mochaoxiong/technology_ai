@@ -28,6 +28,20 @@
     return el;
   }
 
+  function trimSentence(text, maxChars) {
+    const cleaned = String(text || "").replace(/\s+/g, " ").trim();
+    if (cleaned.length <= maxChars) return cleaned;
+    const win = cleaned.slice(0, maxChars);
+    for (const sep of ["。", "！", "？", ". ", "! ", "? "]) {
+      const idx = win.lastIndexOf(sep);
+      if (idx >= Math.floor(maxChars / 2)) {
+        return win.slice(0, idx + sep.trimEnd().length).trim();
+      }
+    }
+    const sp = win.lastIndexOf(" ");
+    return (sp >= Math.floor(maxChars / 2) ? win.slice(0, sp) : win).trim() + "...";
+  }
+
   function formatShanghaiTime(isoStr) {
     if (!isoStr) return "--";
     try {
@@ -244,9 +258,14 @@
         top.appendChild(createEl(doc, "span", "pill pill-subtle", TIER_LABELS[ent.signal_tier] || ent.signal_tier));
         li.appendChild(top);
 
-        const descText = (ent.llm && ent.llm.zh_summary) ? ent.llm.zh_summary : ent.description;
+        const descText = (ent.llm && ent.llm.zh_summary)
+          ? ent.llm.zh_summary
+          : trimSentence(ent.description, 320);
         if (descText) {
-          li.appendChild(createEl(doc, "p", "signal-desc", descText.slice(0, 140)));
+          li.appendChild(createEl(doc, "p", "signal-desc", descText));
+        }
+        if (ent.llm && ent.llm.manufacturing_takeaway) {
+          li.appendChild(createEl(doc, "p", "signal-takeaway", `产线视角：${ent.llm.manufacturing_takeaway}`));
         }
 
         const meta = createEl(doc, "div", "signal-meta");

@@ -1,5 +1,5 @@
 hotness_anchors:
-  github_stars: 50000.0
+  github_stars: 400000.0
   hn_points: 600.0
   hf_upvotes: 120.0
   hf_likes: 2000.0
@@ -24,12 +24,12 @@ boards:
   board_size: 30
 
 llm:
-  max_llm_items: 25
-  max_total_calls: 26
+  max_llm_items: 55
+  max_total_calls: 56
   max_input_chars: 1800
-  max_output_tokens: 450
+  max_output_tokens: 600
   max_retries: 1
-  prompt_version: "v1"
+  prompt_version: "v2"
   schema_version: "v1"
 
 checkpoint:

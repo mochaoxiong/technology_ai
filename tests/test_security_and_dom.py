@@ -262,10 +262,12 @@ def test_real_node_dom_xss_and_markdown_structural_safety(tmp_path: Path) -> Non
     bundle = RadarBundle.model_validate_json(bundle_path.read_text(encoding="utf-8"))
     report_md = render_markdown_report(bundle)
 
-    # 1. Verify Markdown safety: no active <script>/<img>/<svg> HTML or ](javascript: links
+    # 1. Verify Markdown safety & rich per-item paragraph presence
     assert not re.search(r"<(?:script|img|iframe|svg|object|embed)\b", report_md, re.I)
     assert "](javascript:" not in report_md.lower()
     assert "&lt;script&gt;" in report_md
+    assert "**核心与特点**：" in report_md
+    assert "(Latest ≤72h)" in report_md  # normal prose parentheses stay clean
 
     # 2. Execute actual site/assets/radar.js + site/assets/app.js in Node against real DOM harness!
     node_script = tmp_path / "verify_dom.cjs"

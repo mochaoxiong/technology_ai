@@ -201,6 +201,12 @@ def build_boards_and_tiers(
         key=lambda e: (
             -e.hotness_score,
             -e.resonance_count,
+            -max(
+                e.metrics.get("stars_total", 0.0),
+                e.metrics.get("points", 0.0),
+                e.metrics.get("upvotes", 0.0),
+                e.metrics.get("likes", 0.0),
+            ),
             -e.activity_at_utc.astimezone(UTC).timestamp(),
             e.entity_id,
         )

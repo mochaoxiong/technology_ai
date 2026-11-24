@@ -270,3 +270,37 @@ def test_latest_rejects_old_trending_and_v2_papers_and_outlier_stability() -> No
     compute_hotness_and_frontier(with_mega, classifier, AS_OF, cfg.scoring)
     scores_after = {e.entity_id: e.hotness_score for e in with_mega if e.entity_id in scores_before}
     assert scores_before == scores_after
+
+    # Hot board separates 50k vs 150k vs 300k star repos cleanly
+    r50k = _repo(
+        "repo:ghid:50",
+        "ai/r50k",
+        "LLM inference vLLM",
+        stars=50_000.0,
+        created_at=AS_OF - timedelta(days=5),
+    )
+    r150k = _repo(
+        "repo:ghid:150",
+        "ai/r150k",
+        "LLM inference vLLM",
+        stars=150_000.0,
+        created_at=AS_OF - timedelta(days=5),
+    )
+    r300k = _repo(
+        "repo:ghid:300",
+        "ai/r300k",
+        "LLM inference vLLM",
+        stars=300_000.0,
+        created_at=AS_OF - timedelta(days=5),
+    )
+    hot_group = [r50k, r150k, r300k]
+    compute_velocities(hot_group, [], [], AS_OF, cfg.scoring)
+    classifier.classify(hot_group)
+    compute_hotness_and_frontier(hot_group, classifier, AS_OF, cfg.scoring)
+    hot_boards = build_boards_and_tiers(hot_group, AS_OF, cfg.scoring)
+    assert [b.entity_id for b in hot_boards["hot"]] == [
+        "repo:ghid:300",
+        "repo:ghid:150",
+        "repo:ghid:50",
+    ]
+    assert r300k.hotness_score > r150k.hotness_score > r50k.hotness_score
