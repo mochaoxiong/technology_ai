@@ -1,0 +1,53 @@
+hotness_anchors:
+  github_stars: 50000.0
+  hn_points: 600.0
+  hf_upvotes: 120.0
+  hf_likes: 2000.0
+  rss_base: 30.0
+
+velocity_anchors:
+  stars_per_day: 500.0
+  upvotes_per_day: 80.0
+  likes_per_day: 200.0
+  points_per_day: 300.0
+
+boards:
+  min_domain_relevance: 25
+  latest_window_hours: 72
+  latest_future_skew_hours: 1
+  hot_window_days: 14
+  future_window_days: 14
+  future_new_repo_days: 30
+  future_new_repo_min_stars: 50
+  velocity_min_hours: 12.0
+  velocity_max_hours: 168.0
+  board_size: 30
+
+llm:
+  max_llm_items: 25
+  max_total_calls: 26
+  max_input_chars: 1800
+  max_output_tokens: 450
+  max_retries: 1
+  prompt_version: "v1"
+  schema_version: "v1"
+
+checkpoint:
+  retention_days: 30
+  max_entities: 2000
+  max_bytes: 262144
+
+publish_gate:
+  core_sources:
+    - github_trending
+    - github_rising
+    - huggingface_papers
+    - huggingface_models
+    - hackernews
+    - arxiv
+    - rss_feeds
+  ok_min_sources: 3
+  ok_min_entities: 10
+  degraded_min_sources: 2
+  degraded_min_entities: 5
+  release_retention: 30

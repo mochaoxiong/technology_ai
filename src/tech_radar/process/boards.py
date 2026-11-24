@@ -1,0 +1,290 @@
+"""Deterministic 4-board selection, fixed-anchor hotness, and signal_tier assignment."""
+
+from __future__ import annotations
+
+import math
+from datetime import UTC, datetime, timedelta
+
+from tech_radar.config import ScoringConfig
+from tech_radar.models import (
+    BoardEntry,
+    CanonicalEntity,
+    EntityType,
+    SignalTier,
+    VelocityBasis,
+    VelocityStatus,
+)
+from tech_radar.process.classifier import DomainClassifier
+
+_BASIS_PRIORITY = {
+    VelocityBasis.MEASURED_DELTA: 0,
+    VelocityBasis.STARS_24H: 1,
+    VelocityBasis.STARS_7D: 2,
+    VelocityBasis.NONE: 3,
+}
+
+
+def _log_norm(value: float, anchor: float, weight: float) -> float:
+    if value <= 0 or anchor <= 0:
+        return 0.0
+    return min(weight, weight * math.log1p(value) / math.log1p(anchor))
+
+
+def compute_hotness_and_frontier(
+    entities: list[CanonicalEntity],
+    classifier: DomainClassifier,
+    as_of_utc: datetime,
+    scoring: ScoringConfig,
+) -> None:
+    if as_of_utc.tzinfo is None:
+        as_of_utc = as_of_utc.replace(tzinfo=UTC)
+    ha = scoring.hotness_anchors
+    b_cfg = scoring.boards
+    future_cutoff = as_of_utc - timedelta(days=b_cfg.future_window_days)
+    future_upper = as_of_utc + timedelta(hours=b_cfg.latest_future_skew_hours)
+    new_repo_cutoff = as_of_utc - timedelta(days=b_cfg.future_new_repo_days)
+
+    for ent in entities:
+        # 1. Fixed-anchor hotness (immune to 1M-star outlier distortion!)
+        base = 0.0
+        if ent.entity_type == EntityType.REPO:
+            stars = float(ent.metrics.get("stars_total", 0.0))
+            base = _log_norm(stars, ha.github_stars, 76.0)
+        elif ent.entity_type == EntityType.PAPER:
+            upv = float(ent.metrics.get("upvotes", 0.0))
+            base = _log_norm(upv, ha.hf_upvotes, 76.0)
+        elif ent.entity_type == EntityType.MODEL:
+            likes = float(ent.metrics.get("likes", 0.0))
+            base = _log_norm(likes, ha.hf_likes, 76.0)
+        elif ent.entity_type == EntityType.DISCUSSION:
+            pts = float(ent.metrics.get("points", 0.0))
+            base = _log_norm(pts, ha.hn_points, 76.0)
+        else:
+            # RSS / X post baseline + any HN community points
+            base = min(35.0, ha.rss_base)
+
+        if ent.community_evidence:
+            best_hn_pts = max(ev.points for ev in ent.community_evidence)
+            base = min(76.0, base + _log_norm(float(best_hn_pts), ha.hn_points, 24.0))
+
+        resonance_bonus = min(24.0, max(0, ent.resonance_count - 1) * 12.0)
+        ent.hotness_score = round(min(100.0, base + resonance_bonus), 2)
+
+        # 2. Explicit frontier criteria E1 / E2 / E3
+        reasons: list[str] = []
+        frontier_hits = classifier.count_frontier_hits(ent)
+        pub = ent.published_at_utc.astimezone(UTC) if ent.published_at_utc else None
+        created = ent.created_at_utc.astimezone(UTC) if ent.created_at_utc else None
+
+        if (
+            ent.entity_type == EntityType.PAPER
+            and pub is not None
+            and future_cutoff <= pub <= future_upper
+            and (ent.metrics.get("upvotes", 0.0) >= 10.0 or frontier_hits >= 1)
+        ):
+            reasons.append("E1_research_paper")
+
+        is_early_repo = (
+            ent.entity_type == EntityType.REPO
+            and created is not None
+            and future_upper >= created >= new_repo_cutoff
+            and ent.metrics.get("stars_total", 0.0) >= b_cfg.future_new_repo_min_stars
+        )
+        is_early_model = (
+            ent.entity_type == EntityType.MODEL
+            and created is not None
+            and future_upper >= created >= new_repo_cutoff
+            and ent.metrics.get("hf_trending_score", 0.0) > 0.0
+        )
+        if is_early_repo or is_early_model:
+            reasons.append("E2_early_breakout")
+
+        if (
+            ent.is_frontier_source
+            and ent.entity_type == EntityType.ARTICLE
+            and pub is not None
+            and future_cutoff <= pub <= future_upper
+            and frontier_hits >= 1
+        ):
+            reasons.append("E3_lab_frontier")
+
+        ent.frontier_reasons = reasons
+        if not reasons:
+            ent.frontier_score = 0.0
+        else:
+            fscore = len(reasons) * 30.0 + min(30.0, frontier_hits * 12.0)
+            fscore += min(25.0, ent.metrics.get("upvotes", 0.0) * 0.5)
+            if is_early_repo:
+                fscore += min(25.0, _log_norm(ent.metrics.get("stars_total", 0.0), 5000.0, 25.0))
+            if is_early_model:
+                fscore += min(
+                    25.0, _log_norm(ent.metrics.get("hf_trending_score", 0.0), 500.0, 25.0)
+                )
+            ent.frontier_score = round(min(100.0, fscore), 2)
+
+
+def _has_positive_engagement(ent: CanonicalEntity) -> bool:
+    for k in ("stars_total", "upvotes", "likes", "points", "stars_24h", "stars_7d"):
+        if ent.metrics.get(k, 0.0) > 0.0:
+            return True
+    return bool(ent.community_evidence and max(e.points for e in ent.community_evidence) > 0)
+
+
+def _metric_summary(ent: CanonicalEntity) -> str:
+    parts: list[str] = []
+    if "stars_total" in ent.metrics:
+        parts.append(f"★ {int(ent.metrics['stars_total']):,}")
+    if "upvotes" in ent.metrics:
+        parts.append(f"▲ {int(ent.metrics['upvotes'])} upvotes")
+    if "likes" in ent.metrics:
+        parts.append(f"♥ {int(ent.metrics['likes'])} likes")
+    if "points" in ent.metrics:
+        parts.append(f"HN {int(ent.metrics['points'])} pts")
+    if ent.community_evidence:
+        best = max(e.points for e in ent.community_evidence)
+        parts.append(f"HN +{best} pts")
+    if ent.resonance_count > 1:
+        parts.append(f"共振×{ent.resonance_count}")
+    return " · ".join(parts) if parts else f"领域相关 {ent.domain_relevance}"
+
+
+def build_boards_and_tiers(
+    entities: list[CanonicalEntity],
+    as_of_utc: datetime,
+    scoring: ScoringConfig,
+) -> dict[str, list[BoardEntry]]:
+    """Build all 4 independent boards and assign non-conflicting signal_tier."""
+    if as_of_utc.tzinfo is None:
+        as_of_utc = as_of_utc.replace(tzinfo=UTC)
+    b = scoring.boards
+    min_rel = b.min_domain_relevance
+    latest_low = as_of_utc - timedelta(hours=b.latest_window_hours)
+    latest_high = as_of_utc + timedelta(hours=b.latest_future_skew_hours)
+    hot_low = as_of_utc - timedelta(days=b.hot_window_days)
+
+    # 1. Latest board: strict verified event_at_utc inside [as_of-72h, as_of+1h]
+    latest_cands = [
+        e
+        for e in entities
+        if e.domain_relevance >= min_rel
+        and e.event_at_utc is not None
+        and latest_low <= e.event_at_utc.astimezone(UTC) <= latest_high
+    ]
+    latest_cands.sort(
+        key=lambda e: (
+            -(e.event_at_utc.astimezone(UTC).timestamp() if e.event_at_utc else 0.0),
+            -e.domain_relevance,
+            e.entity_id,
+        )
+    )
+    latest_board = [
+        BoardEntry(
+            entity_id=e.entity_id,
+            rank=idx + 1,
+            metric_summary=_metric_summary(e),
+            basis_badge=f"发布 {e.event_at_utc.astimezone(UTC).strftime('%m-%d %H:%M')} UTC"
+            if e.event_at_utc
+            else "",
+        )
+        for idx, e in enumerate(latest_cands[: b.board_size])
+    ]
+
+    # 2. Hot board
+    hot_cands = [
+        e
+        for e in entities
+        if e.domain_relevance >= min_rel
+        and e.activity_at_utc.astimezone(UTC) >= hot_low
+        and (_has_positive_engagement(e) or e.resonance_count >= 2)
+    ]
+    hot_cands.sort(
+        key=lambda e: (
+            -e.hotness_score,
+            -e.resonance_count,
+            -e.activity_at_utc.astimezone(UTC).timestamp(),
+            e.entity_id,
+        )
+    )
+    hot_board = [
+        BoardEntry(
+            entity_id=e.entity_id,
+            rank=idx + 1,
+            metric_summary=_metric_summary(e),
+            basis_badge=f"热度 {e.hotness_score:.1f}",
+        )
+        for idx, e in enumerate(hot_cands[: b.board_size])
+    ]
+
+    # 3. Rising board (strictly measured_positive or bounded source_period_positive)
+    rising_cands = [
+        e
+        for e in entities
+        if e.domain_relevance >= min_rel
+        and e.velocity.status
+        in {VelocityStatus.MEASURED_POSITIVE, VelocityStatus.SOURCE_PERIOD_POSITIVE}
+        and e.velocity.velocity_score is not None
+    ]
+    rising_cands.sort(
+        key=lambda e: (
+            -(e.velocity.velocity_score or 0.0),
+            _BASIS_PRIORITY.get(e.velocity.basis, 9),
+            -(e.velocity.net_rate_per_day or 0.0),
+            e.entity_id,
+        )
+    )
+    rising_board = [
+        BoardEntry(
+            entity_id=e.entity_id,
+            rank=idx + 1,
+            metric_summary=_metric_summary(e),
+            basis_badge=e.velocity.display_label,
+        )
+        for idx, e in enumerate(rising_cands[: b.board_size])
+    ]
+
+    # 4. Future board
+    future_cands = [
+        e for e in entities if e.domain_relevance >= min_rel and bool(e.frontier_reasons)
+    ]
+    future_cands.sort(
+        key=lambda e: (
+            -e.frontier_score,
+            -e.domain_relevance,
+            -e.activity_at_utc.astimezone(UTC).timestamp(),
+            e.entity_id,
+        )
+    )
+    future_board = [
+        BoardEntry(
+            entity_id=e.entity_id,
+            rank=idx + 1,
+            metric_summary=_metric_summary(e),
+            basis_badge=", ".join(e.frontier_reasons),
+        )
+        for idx, e in enumerate(future_cands[: b.board_size])
+    ]
+
+    future_ids = {b_item.entity_id for b_item in future_board}
+
+    # Assign deterministic non-conflicting signal_tier top-down
+    for ent in entities:
+        vscore = ent.velocity.velocity_score or 0.0
+        if (
+            ent.domain_relevance >= 40
+            and (ent.manufacturing_score >= 45 or ent.resonance_count >= 2)
+            and (ent.hotness_score >= 45.0 or vscore >= 45.0)
+        ):
+            ent.signal_tier = SignalTier.DEEP_EVAL
+        elif ent.hotness_score >= 38.0 or vscore >= 40.0:
+            ent.signal_tier = SignalTier.TRACK
+        elif ent.entity_id in future_ids and ent.frontier_score >= 45.0:
+            ent.signal_tier = SignalTier.HORIZON
+        else:
+            ent.signal_tier = SignalTier.WATCH
+
+    return {
+        "latest": latest_board,
+        "hot": hot_board,
+        "rising": rising_board,
+        "future": future_board,
+    }

@@ -1,0 +1,282 @@
+"""Hugging Face Daily Papers & Trending Models collectors."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from datetime import datetime
+
+from tech_radar.adapters.http_fetch import PublicFetchClient
+from tech_radar.config import SimpleEndpointConfig
+from tech_radar.ingest.base import (
+    SourceCollector,
+    classify_http_error,
+    elapsed_ms,
+    error_result_from_exc,
+    parse_iso_utc,
+)
+from tech_radar.models import EntityType, Platform, RawRecord, SourceResult, SourceStatus
+
+_ARXIV_VER_RE = re.compile(r"^([0-9]+\.[0-9]+|[a-z\-]+/[0-9]+)(?:v(\d+))?$", re.I)
+
+
+def split_arxiv_id(raw_id: str | None) -> tuple[str | None, int | None]:
+    if not raw_id:
+        return None, None
+    cleaned = raw_id.strip()
+    m = _ARXIV_VER_RE.match(cleaned)
+    if not m:
+        return cleaned, None
+    base = m.group(1)
+    ver = int(m.group(2)) if m.group(2) else None
+    return base, ver
+
+
+class HuggingFacePapersCollector(SourceCollector):
+    name = "huggingface_papers"
+    platform = Platform.HUGGINGFACE
+
+    def __init__(self, fetcher: PublicFetchClient, config: SimpleEndpointConfig) -> None:
+        super().__init__(fetcher)
+        self._config = config
+
+    def collect(self, as_of_utc: datetime) -> SourceResult:
+        start_mono = time.monotonic()
+        if not self._config.enabled:
+            return SourceResult(
+                source_name=self.name,
+                platform=self.platform,
+                status=SourceStatus.DISABLED,
+                started_at_utc=as_of_utc,
+                message="Disabled in config",
+            )
+
+        deadline = start_mono + self._config.deadline_seconds
+        try:
+            resp = self._fetcher.get(self._config.url, deadline_monotonic=deadline)
+        except Exception as exc:
+            return error_result_from_exc(
+                source_name=self.name,
+                platform=self.platform,
+                started_at_utc=as_of_utc,
+                start_mono=start_mono,
+                exc=exc,
+            )
+
+        if resp.status_code != 200:
+            return SourceResult(
+                source_name=self.name,
+                platform=self.platform,
+                status=classify_http_error(resp.status_code, resp.text),
+                duration_ms=elapsed_ms(start_mono),
+                message=f"HTTP {resp.status_code}",
+                started_at_utc=as_of_utc,
+            )
+
+        try:
+            payload = json.loads(resp.text)
+        except Exception as exc:
+            return SourceResult(
+                source_name=self.name,
+                platform=self.platform,
+                status=SourceStatus.SCHEMA_CHANGED,
+                duration_ms=elapsed_ms(start_mono),
+                message=f"Invalid JSON: {exc}",
+                started_at_utc=as_of_utc,
+            )
+
+        if not isinstance(payload, list):
+            return SourceResult(
+                source_name=self.name,
+                platform=self.platform,
+                status=SourceStatus.SCHEMA_CHANGED,
+                duration_ms=elapsed_ms(start_mono),
+                message="Expected JSON list from daily_papers",
+                started_at_utc=as_of_utc,
+            )
+
+        records: list[RawRecord] = []
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            paper = item.get("paper")
+            if not isinstance(paper, dict) or not paper.get("id"):
+                continue
+            base_id, ver = split_arxiv_id(str(paper["id"]))
+            if not base_id:
+                continue
+            title = str(paper.get("title") or item.get("title") or base_id).strip()
+            summary = str(
+                paper.get("ai_summary") or paper.get("summary") or item.get("summary") or ""
+            ).strip()
+            pub_at = parse_iso_utc(paper.get("publishedAt") or item.get("publishedAt"))
+            authors = []
+            for a in paper.get("authors") or []:
+                if isinstance(a, dict) and a.get("name"):
+                    authors.append(str(a["name"]))
+                elif isinstance(a, str):
+                    authors.append(a)
+            keywords = [str(k) for k in (paper.get("ai_keywords") or []) if isinstance(k, str)]
+            github_repo = paper.get("githubRepo")
+            linked_gh = (
+                str(github_repo).strip()
+                if isinstance(github_repo, str) and github_repo.strip()
+                else None
+            )
+
+            records.append(
+                RawRecord(
+                    source_name=self.name,
+                    platform=self.platform,
+                    entity_type=EntityType.PAPER,
+                    source_record_id=base_id,
+                    title=title,
+                    url=f"https://huggingface.co/papers/{base_id}",
+                    description=summary,
+                    authors=authors[:12],
+                    tags=keywords[:15],
+                    published_at_utc=pub_at,
+                    fetched_at_utc=as_of_utc,
+                    arxiv_id=base_id,
+                    arxiv_version=ver,
+                    linked_github_url=linked_gh,
+                    is_frontier_source=True,
+                    metrics={"upvotes": float(paper.get("upvotes") or 0)},
+                )
+            )
+
+        status = SourceStatus.OK if records else SourceStatus.OK_EMPTY
+        return SourceResult(
+            source_name=self.name,
+            platform=self.platform,
+            status=status,
+            records=records,
+            duration_ms=elapsed_ms(start_mono),
+            message=f"{len(records)} daily papers",
+            started_at_utc=as_of_utc,
+        )
+
+
+class HuggingFaceModelsCollector(SourceCollector):
+    name = "huggingface_models"
+    platform = Platform.HUGGINGFACE
+
+    def __init__(self, fetcher: PublicFetchClient, config: SimpleEndpointConfig) -> None:
+        super().__init__(fetcher)
+        self._config = config
+
+    def collect(self, as_of_utc: datetime) -> SourceResult:
+        start_mono = time.monotonic()
+        if not self._config.enabled:
+            return SourceResult(
+                source_name=self.name,
+                platform=self.platform,
+                status=SourceStatus.DISABLED,
+                started_at_utc=as_of_utc,
+                message="Disabled in config",
+            )
+
+        deadline = start_mono + self._config.deadline_seconds
+        try:
+            resp = self._fetcher.get(self._config.url, deadline_monotonic=deadline)
+        except Exception as exc:
+            return error_result_from_exc(
+                source_name=self.name,
+                platform=self.platform,
+                started_at_utc=as_of_utc,
+                start_mono=start_mono,
+                exc=exc,
+            )
+
+        if resp.status_code != 200:
+            return SourceResult(
+                source_name=self.name,
+                platform=self.platform,
+                status=classify_http_error(resp.status_code, resp.text),
+                duration_ms=elapsed_ms(start_mono),
+                message=f"HTTP {resp.status_code}",
+                started_at_utc=as_of_utc,
+            )
+
+        try:
+            payload = json.loads(resp.text)
+        except Exception as exc:
+            return SourceResult(
+                source_name=self.name,
+                platform=self.platform,
+                status=SourceStatus.SCHEMA_CHANGED,
+                duration_ms=elapsed_ms(start_mono),
+                message=f"Invalid JSON: {exc}",
+                started_at_utc=as_of_utc,
+            )
+
+        if not isinstance(payload, list):
+            return SourceResult(
+                source_name=self.name,
+                platform=self.platform,
+                status=SourceStatus.SCHEMA_CHANGED,
+                duration_ms=elapsed_ms(start_mono),
+                message="Expected JSON list from models",
+                started_at_utc=as_of_utc,
+            )
+
+        records: list[RawRecord] = []
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            model_id = str(item.get("id") or item.get("modelId") or "").strip()
+            if not model_id or "/" not in model_id:
+                continue
+            created_at = parse_iso_utc(item.get("createdAt"))
+            tags = [str(t) for t in (item.get("tags") or []) if isinstance(t, str)]
+            pipeline_tag = item.get("pipeline_tag")
+            if isinstance(pipeline_tag, str) and pipeline_tag and pipeline_tag not in tags:
+                tags.insert(0, pipeline_tag)
+            lib = item.get("library_name")
+            desc_parts = []
+            if pipeline_tag:
+                desc_parts.append(f"Task: {pipeline_tag}")
+            if lib:
+                desc_parts.append(f"Library: {lib}")
+            if tags:
+                desc_parts.append("Tags: " + ", ".join(tags[:8]))
+
+            metrics: dict[str, float] = {}
+            if item.get("likes") is not None:
+                metrics["likes"] = float(item["likes"])
+            if item.get("downloads") is not None:
+                metrics["downloads"] = float(item["downloads"])
+            if item.get("trendingScore") is not None:
+                metrics["hf_trending_score"] = float(item["trendingScore"])
+
+            records.append(
+                RawRecord(
+                    source_name=self.name,
+                    platform=self.platform,
+                    entity_type=EntityType.MODEL,
+                    source_record_id=model_id.lower(),
+                    title=model_id,
+                    url=f"https://huggingface.co/{model_id}",
+                    description=" | ".join(desc_parts),
+                    tags=tags[:15],
+                    created_at_utc=created_at,
+                    published_at_utc=created_at,
+                    fetched_at_utc=as_of_utc,
+                    hf_model_id=model_id.lower(),
+                    is_private=bool(item.get("private", False)),
+                    is_frontier_source=True,
+                    metrics=metrics,
+                )
+            )
+
+        status = SourceStatus.OK if records else SourceStatus.OK_EMPTY
+        return SourceResult(
+            source_name=self.name,
+            platform=self.platform,
+            status=status,
+            records=records,
+            duration_ms=elapsed_ms(start_mono),
+            message=f"{len(records)} models",
+            started_at_utc=as_of_utc,
+        )

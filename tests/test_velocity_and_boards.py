@@ -1,0 +1,272 @@
+"""Offline tests for velocity boundaries, outlier stability, domain tie-break, and 4 boards."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from tech_radar.config import load_app_config
+from tech_radar.models import (
+    CanonicalEntity,
+    EntityType,
+    MetricObservation,
+    Platform,
+    VelocityStatus,
+)
+from tech_radar.process.boards import build_boards_and_tiers, compute_hotness_and_frontier
+from tech_radar.process.classifier import DomainClassifier
+from tech_radar.process.velocity import compute_velocities
+
+AS_OF = datetime(2026, 11, 24, 4, 0, tzinfo=UTC)
+
+
+def _repo(
+    eid: str,
+    title: str,
+    desc: str,
+    *,
+    stars: float,
+    created_at: datetime | None,
+    stars_24h: float | None = None,
+    domain_hints: list[str] | None = None,
+) -> CanonicalEntity:
+    metrics = {"stars_total": stars}
+    if stars_24h is not None:
+        metrics["stars_24h"] = stars_24h
+    return CanonicalEntity(
+        entity_id=eid,
+        entity_type=EntityType.REPO,
+        canonical_url=f"https://github.com/{title}",
+        title=title,
+        description=desc,
+        created_at_utc=created_at,
+        published_at_utc=created_at,
+        event_at_utc=created_at,
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.GITHUB],
+        domain_hints=domain_hints or [],
+        metrics=metrics,
+    )
+
+
+def test_velocity_exact_rate_boundaries_and_decline_disqualification() -> None:
+    cfg = load_app_config(Path("config"))
+    r48 = _repo(
+        "repo:ghid:1",
+        "ai/r48",
+        "LLM inference engine vLLM",
+        stars=160.0,
+        created_at=AS_OF - timedelta(days=5),
+    )
+    r12 = _repo(
+        "repo:ghid:2",
+        "ai/r12",
+        "LLM inference engine vLLM",
+        stars=130.0,
+        created_at=AS_OF - timedelta(days=5),
+    )
+    r11 = _repo(
+        "repo:ghid:3",
+        "ai/r11",
+        "LLM inference engine vLLM",
+        stars=130.0,
+        created_at=AS_OF - timedelta(days=5),
+    )
+    r168 = _repo(
+        "repo:ghid:4",
+        "ai/r168",
+        "LLM inference engine vLLM",
+        stars=240.0,
+        created_at=AS_OF - timedelta(days=10),
+    )
+    r169 = _repo(
+        "repo:ghid:5",
+        "ai/r169",
+        "LLM inference engine vLLM",
+        stars=240.0,
+        created_at=AS_OF - timedelta(days=10),
+    )
+    r_single = _repo(
+        "repo:ghid:6",
+        "ai/single",
+        "LLM inference engine vLLM",
+        stars=500.0,
+        created_at=AS_OF - timedelta(days=2),
+    )
+    r_decline = _repo(
+        "repo:ghid:7",
+        "ai/decline",
+        "LLM inference engine vLLM",
+        stars=150.0,
+        created_at=AS_OF - timedelta(days=5),
+        stars_24h=200.0,  # Stale trending positive MUST NOT override measured net decline!
+    )
+
+    prior = [
+        MetricObservation(
+            entity_id="repo:ghid:1",
+            metric_name="stars_total",
+            metric_unit="stars",
+            bucket_date_utc=(AS_OF - timedelta(hours=48)).strftime("%Y-%m-%d"),
+            observed_at_utc=AS_OF - timedelta(hours=48),
+            value=100.0,
+        ),
+        MetricObservation(
+            entity_id="repo:ghid:2",
+            metric_name="stars_total",
+            metric_unit="stars",
+            bucket_date_utc=(AS_OF - timedelta(hours=12)).strftime("%Y-%m-%d"),
+            observed_at_utc=AS_OF - timedelta(hours=12),
+            value=100.0,
+        ),
+        MetricObservation(
+            entity_id="repo:ghid:3",
+            metric_name="stars_total",
+            metric_unit="stars",
+            bucket_date_utc=(AS_OF - timedelta(hours=11.9)).strftime("%Y-%m-%d"),
+            observed_at_utc=AS_OF - timedelta(hours=11.9),
+            value=100.0,
+        ),
+        MetricObservation(
+            entity_id="repo:ghid:4",
+            metric_name="stars_total",
+            metric_unit="stars",
+            bucket_date_utc=(AS_OF - timedelta(hours=168)).strftime("%Y-%m-%d"),
+            observed_at_utc=AS_OF - timedelta(hours=168),
+            value=100.0,
+        ),
+        MetricObservation(
+            entity_id="repo:ghid:5",
+            metric_name="stars_total",
+            metric_unit="stars",
+            bucket_date_utc=(AS_OF - timedelta(hours=168.1)).strftime("%Y-%m-%d"),
+            observed_at_utc=AS_OF - timedelta(hours=168.1),
+            value=100.0,
+        ),
+        MetricObservation(
+            entity_id="repo:ghid:7",
+            metric_name="stars_total",
+            metric_unit="stars",
+            bucket_date_utc=(AS_OF - timedelta(hours=48)).strftime("%Y-%m-%d"),
+            observed_at_utc=AS_OF - timedelta(hours=48),
+            value=160.0,
+        ),
+    ]
+
+    ents = [r48, r12, r11, r168, r169, r_single, r_decline]
+    compute_velocities(ents, prior, [], AS_OF, cfg.scoring)
+
+    assert r48.velocity.status == VelocityStatus.MEASURED_POSITIVE
+    assert r48.velocity.net_rate_per_day == pytest.approx(30.0)
+    assert r12.velocity.status == VelocityStatus.MEASURED_POSITIVE
+    assert r11.velocity.status == VelocityStatus.UNKNOWN  # < 12h
+    assert r168.velocity.status == VelocityStatus.MEASURED_POSITIVE
+    assert r169.velocity.status == VelocityStatus.UNKNOWN  # > 168h
+    assert r_single.velocity.status == VelocityStatus.UNKNOWN
+    assert r_single.velocity.velocity_score is None
+    assert r_decline.velocity.status == VelocityStatus.DECLINING
+    assert r_decline.velocity.velocity_score is None
+
+    classifier = DomainClassifier(cfg.domains)
+    classifier.classify(ents)
+    compute_hotness_and_frontier(ents, classifier, AS_OF, cfg.scoring)
+    boards = build_boards_and_tiers(ents, AS_OF, cfg.scoring)
+    rising_ids = {b.entity_id for b in boards["rising"]}
+    assert "repo:ghid:1" in rising_ids
+    assert "repo:ghid:7" not in rising_ids
+    assert "repo:ghid:6" not in rising_ids
+
+
+def test_latest_rejects_old_trending_and_v2_papers_and_outlier_stability() -> None:
+    cfg = load_app_config(Path("config"))
+    # Old repo on GitHub Trending (without recent created_at) -> rejected by Latest
+    old_trending = _repo(
+        "repo:slug:old/framework",
+        "old/framework",
+        "Kubernetes DevOps cloud native platform engineering",
+        stars=25000.0,
+        created_at=None,
+        stars_24h=120.0,
+    )
+    # Brand-new industrial defect vision repo (24h old) -> Latest + Future(E2) + Rising
+    new_mfg = _repo(
+        "repo:ghid:202",
+        "factory/surface-defect-trt",
+        "Industrial vision surface defect detection on assembly line with TensorRT and ONNX",
+        stars=120.0,
+        created_at=AS_OF - timedelta(hours=24),
+        stars_24h=80.0,
+    )
+    # Old v2 paper (initial published_at 10 days ago, updated today) -> rejected by Latest
+    old_paper = CanonicalEntity(
+        entity_id="paper:arxiv:2611.00010",
+        entity_type=EntityType.PAPER,
+        canonical_url="https://arxiv.org/abs/2611.00010",
+        title="World Model for Embodied Robotics",
+        description="Physical AI world model sim2real",
+        published_at_utc=AS_OF - timedelta(days=10),
+        event_at_utc=AS_OF - timedelta(days=10),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.ARXIV],
+        latest_arxiv_version=2,
+        metrics={"upvotes": 25.0},
+    )
+    # HF Trending model must NOT enter Rising solely from trendingScore
+    hf_model = CanonicalEntity(
+        entity_id="model:hf:acme/mfg-vlm",
+        entity_type=EntityType.MODEL,
+        canonical_url="https://huggingface.co/acme/mfg-vlm",
+        title="acme/mfg-vlm",
+        description="Vision language model for manufacturing defect detection",
+        created_at_utc=AS_OF - timedelta(days=5),
+        published_at_utc=AS_OF - timedelta(days=5),
+        event_at_utc=AS_OF - timedelta(days=5),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HUGGINGFACE],
+        metrics={"likes": 180.0, "hf_trending_score": 450.0},
+    )
+    # Crypto spam noise -> rejected by domain relevance
+    noise = _repo(
+        "repo:ghid:999",
+        "spam/crypto-airdrop",
+        "Cryptocurrency memecoin airdrop NFT wallet",
+        stars=5000.0,
+        created_at=AS_OF - timedelta(hours=6),
+    )
+
+    base_ents = [old_trending, new_mfg, old_paper, hf_model, noise]
+    classifier = DomainClassifier(cfg.domains)
+    compute_velocities(base_ents, [], [], AS_OF, cfg.scoring)
+    classifier.classify(base_ents)
+    compute_hotness_and_frontier(base_ents, classifier, AS_OF, cfg.scoring)
+    boards_base = build_boards_and_tiers(base_ents, AS_OF, cfg.scoring)
+
+    assert [b.entity_id for b in boards_base["latest"]] == ["repo:ghid:202"]
+    assert "paper:arxiv:2611.00010" not in {b.entity_id for b in boards_base["latest"]}
+    assert "repo:slug:old/framework" not in {b.entity_id for b in boards_base["latest"]}
+    assert "model:hf:acme/mfg-vlm" not in {b.entity_id for b in boards_base["rising"]}
+    assert "model:hf:acme/mfg-vlm" in {b.entity_id for b in boards_base["future"]}
+    assert "repo:ghid:999" not in {b.entity_id for lst in boards_base.values() for b in lst}
+    assert new_mfg.primary_domain == "manufacturing_physical_ai"
+    assert new_mfg.manufacturing_score >= 60
+
+    # Outlier stability: inject 1,000,000-star repo -> existing hotness_scores MUST NOT change!
+    scores_before = {e.entity_id: e.hotness_score for e in base_ents}
+    mega = _repo(
+        "repo:ghid:1000000",
+        "mega/cloud-os",
+        "Kubernetes cloud native architecture",
+        stars=1_000_000.0,
+        created_at=AS_OF - timedelta(days=200),
+    )
+    with_mega = [e.model_copy(deep=True) for e in base_ents] + [mega]
+    compute_velocities(with_mega, [], [], AS_OF, cfg.scoring)
+    classifier.classify(with_mega)
+    compute_hotness_and_frontier(with_mega, classifier, AS_OF, cfg.scoring)
+    scores_after = {e.entity_id: e.hotness_score for e in with_mega if e.entity_id in scores_before}
+    assert scores_before == scores_after

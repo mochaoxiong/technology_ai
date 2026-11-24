@@ -1,0 +1,261 @@
+"""Configuration loading and validation from YAML files and environment variables."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field
+
+
+class GitHubTrendingConfig(BaseModel):
+    enabled: bool = True
+    since: list[str] = Field(default_factory=lambda: ["daily", "weekly"])
+    languages: list[str] = Field(
+        default_factory=lambda: ["", "python", "rust", "cpp", "typescript"]
+    )
+    deadline_seconds: float = 25.0
+    max_items_per_query: int = 25
+
+
+class GitHubQueryConfig(BaseModel):
+    name: str
+    q: str
+
+
+class GitHubRisingConfig(BaseModel):
+    enabled: bool = True
+    lookback_days: int = 30
+    min_stars: int = 30
+    per_page: int = 25
+    deadline_seconds: float = 25.0
+    queries: list[GitHubQueryConfig] = Field(default_factory=list)
+
+
+class SimpleEndpointConfig(BaseModel):
+    enabled: bool = True
+    url: str
+    deadline_seconds: float = 20.0
+
+
+class HackerNewsConfig(BaseModel):
+    enabled: bool = True
+    front_page_url: str = "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=35"
+    recent_url: str = "https://hn.algolia.com/api/v1/search_by_date"
+    min_points: int = 60
+    lookback_hours: int = 48
+    deadline_seconds: float = 20.0
+
+
+class ArxivConfig(BaseModel):
+    enabled: bool = True
+    base_url: str = "https://export.arxiv.org/api/query"
+    categories: list[str] = Field(
+        default_factory=lambda: ["cs.CV", "cs.CL", "cs.AI", "cs.RO", "cs.LG"]
+    )
+    max_results_per_category: int = 15
+    min_interval_seconds: float = 3.1
+    deadline_seconds: float = 40.0
+
+
+class RssFeedItemConfig(BaseModel):
+    name: str
+    url: str
+    domain_hint: str | None = None
+    is_frontier_source: bool = False
+
+
+class RssFeedsConfig(BaseModel):
+    enabled: bool = True
+    deadline_seconds: float = 35.0
+    max_entries_per_feed: int = 15
+    feeds: list[RssFeedItemConfig] = Field(default_factory=list)
+
+
+class XSourceConfig(BaseModel):
+    enabled: bool = True
+    allow_public_export: bool = False
+    mode: str = "auto"
+    deadline_seconds: float = 20.0
+    custom_rss_urls: list[str] = Field(default_factory=list)
+    search_queries: list[str] = Field(default_factory=list)
+    handles: list[str] = Field(default_factory=list)
+
+
+class SourcesConfig(BaseModel):
+    github_trending: GitHubTrendingConfig = Field(default_factory=GitHubTrendingConfig)
+    github_rising: GitHubRisingConfig = Field(default_factory=GitHubRisingConfig)
+    huggingface_papers: SimpleEndpointConfig = Field(
+        default_factory=lambda: SimpleEndpointConfig(
+            url="https://huggingface.co/api/daily_papers?limit=40"
+        )
+    )
+    huggingface_models: SimpleEndpointConfig = Field(
+        default_factory=lambda: SimpleEndpointConfig(
+            url="https://huggingface.co/api/models?sort=trendingScore&direction=-1&limit=40"
+        )
+    )
+    hackernews: HackerNewsConfig = Field(default_factory=HackerNewsConfig)
+    arxiv: ArxivConfig = Field(default_factory=ArxivConfig)
+    rss_feeds: RssFeedsConfig = Field(default_factory=RssFeedsConfig)
+    x: XSourceConfig = Field(default_factory=XSourceConfig)
+
+
+class DomainRuleConfig(BaseModel):
+    display_name: str
+    sector_index: int
+    strong_keywords: list[str] = Field(default_factory=list)
+    medium_keywords: list[str] = Field(default_factory=list)
+    weak_keywords: list[str] = Field(default_factory=list)
+
+
+class ManufacturingTermsConfig(BaseModel):
+    strong: list[str] = Field(default_factory=list)
+    medium: list[str] = Field(default_factory=list)
+    weak: list[str] = Field(default_factory=list)
+
+
+class DomainsConfig(BaseModel):
+    tie_break_priority: list[str]
+    domains: dict[str, DomainRuleConfig]
+    manufacturing_relevance_terms: ManufacturingTermsConfig
+    frontier_keywords: list[str] = Field(default_factory=list)
+    exclude_keywords: list[str] = Field(default_factory=list)
+
+
+class HotnessAnchors(BaseModel):
+    github_stars: float = 50000.0
+    hn_points: float = 600.0
+    hf_upvotes: float = 120.0
+    hf_likes: float = 2000.0
+    rss_base: float = 30.0
+
+
+class VelocityAnchors(BaseModel):
+    stars_per_day: float = 500.0
+    upvotes_per_day: float = 80.0
+    likes_per_day: float = 200.0
+    points_per_day: float = 300.0
+
+
+class BoardsRulesConfig(BaseModel):
+    min_domain_relevance: int = 25
+    latest_window_hours: int = 72
+    latest_future_skew_hours: int = 1
+    hot_window_days: int = 14
+    future_window_days: int = 14
+    future_new_repo_days: int = 30
+    future_new_repo_min_stars: int = 50
+    velocity_min_hours: float = 12.0
+    velocity_max_hours: float = 168.0
+    board_size: int = 30
+
+
+class LlmBudgetConfig(BaseModel):
+    max_llm_items: int = 25
+    max_total_calls: int = 26
+    max_input_chars: int = 1800
+    max_output_tokens: int = 450
+    max_retries: int = 1
+    prompt_version: str = "v1"
+    schema_version: str = "v1"
+
+
+class CheckpointConfig(BaseModel):
+    retention_days: int = 30
+    max_entities: int = 2000
+    max_bytes: int = 262144
+
+
+class PublishGateConfig(BaseModel):
+    core_sources: list[str] = Field(
+        default_factory=lambda: [
+            "github_trending",
+            "github_rising",
+            "huggingface_papers",
+            "huggingface_models",
+            "hackernews",
+            "arxiv",
+            "rss_feeds",
+        ]
+    )
+    ok_min_sources: int = 3
+    ok_min_entities: int = 10
+    degraded_min_sources: int = 2
+    degraded_min_entities: int = 5
+    release_retention: int = 30
+
+
+class ScoringConfig(BaseModel):
+    hotness_anchors: HotnessAnchors = Field(default_factory=HotnessAnchors)
+    velocity_anchors: VelocityAnchors = Field(default_factory=VelocityAnchors)
+    boards: BoardsRulesConfig = Field(default_factory=BoardsRulesConfig)
+    llm: LlmBudgetConfig = Field(default_factory=LlmBudgetConfig)
+    checkpoint: CheckpointConfig = Field(default_factory=CheckpointConfig)
+    publish_gate: PublishGateConfig = Field(default_factory=PublishGateConfig)
+
+
+class RuntimeSecrets(BaseModel):
+    """Runtime credentials loaded purely from environment; never serialized to exports."""
+
+    github_token: str | None = None
+    allow_proxy_env: bool = False
+    llm_api_key: str | None = None
+    llm_base_url: str = "https://api.openai.com/v1"
+    llm_model: str = "gpt-4o-mini"
+    allow_local_llm: bool = False
+    x_bearer_token: str | None = None
+    tavily_api_key: str | None = None
+    webhook_url: str | None = None
+    webhook_channel: str = "generic"
+    webhook_allowed_hosts: list[str] = Field(default_factory=list)
+
+
+class AppConfig(BaseModel):
+    sources: SourcesConfig
+    domains: DomainsConfig
+    scoring: ScoringConfig
+    secrets: RuntimeSecrets = Field(default_factory=RuntimeSecrets)
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    with path.open("r", encoding="utf-8") as fh:
+        data = yaml.safe_load(fh)
+    return data if isinstance(data, dict) else {}
+
+
+def _env_truthy(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def load_secrets_from_env() -> RuntimeSecrets:
+    allowed_hosts_raw = os.environ.get("TECH_RADAR_WEBHOOK_ALLOWED_HOSTS", "")
+    allowed_hosts = [h.strip().lower() for h in allowed_hosts_raw.split(",") if h.strip()]
+    return RuntimeSecrets(
+        github_token=os.environ.get("GITHUB_TOKEN", "").strip() or None,
+        allow_proxy_env=_env_truthy("TECH_RADAR_ALLOW_PROXY"),
+        llm_api_key=os.environ.get("TECH_RADAR_LLM_API_KEY", "").strip() or None,
+        llm_base_url=(
+            os.environ.get("TECH_RADAR_LLM_BASE_URL", "").strip() or "https://api.openai.com/v1"
+        ),
+        llm_model=os.environ.get("TECH_RADAR_LLM_MODEL", "").strip() or "gpt-4o-mini",
+        allow_local_llm=_env_truthy("TECH_RADAR_ALLOW_LOCAL_LLM"),
+        x_bearer_token=os.environ.get("X_BEARER_TOKEN", "").strip() or None,
+        tavily_api_key=os.environ.get("TAVILY_API_KEY", "").strip() or None,
+        webhook_url=os.environ.get("TECH_RADAR_WEBHOOK_URL", "").strip() or None,
+        webhook_channel=(
+            os.environ.get("TECH_RADAR_WEBHOOK_CHANNEL", "").strip().lower() or "generic"
+        ),
+        webhook_allowed_hosts=allowed_hosts,
+    )
+
+
+def load_app_config(config_dir: Path | None = None) -> AppConfig:
+    root = config_dir or (Path.cwd() / "config")
+    sources = SourcesConfig.model_validate(_read_yaml(root / "sources.yaml"))
+    domains = DomainsConfig.model_validate(_read_yaml(root / "domains.yaml"))
+    scoring = ScoringConfig.model_validate(_read_yaml(root / "scoring.yaml"))
+    secrets = load_secrets_from_env()
+    return AppConfig(sources=sources, domains=domains, scoring=scoring, secrets=secrets)

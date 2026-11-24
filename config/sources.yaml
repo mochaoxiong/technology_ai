@@ -1,0 +1,134 @@
+github_trending:
+  enabled: true
+  since:
+    - daily
+    - weekly
+  languages:
+    - ""
+    - python
+    - rust
+    - cpp
+    - typescript
+  deadline_seconds: 45
+  max_items_per_query: 25
+
+github_rising:
+  enabled: true
+  lookback_days: 30
+  min_stars: 30
+  per_page: 25
+  deadline_seconds: 35
+  queries:
+    - name: ai_llm
+      q: '(llm OR agent OR rag OR vllm OR reasoning)'
+    - name: ai_infra
+      q: '(sglang OR tensorrt OR onnx OR openvino OR quantization)'
+    - name: vision_edge
+      q: '("computer vision" OR "object detection" OR "defect detection" OR segmentation OR ocr)'
+    - name: manufacturing_robotics
+      q: '("industrial vision" OR "anomaly detection" OR "edge ai" OR embodied OR robotics)'
+    - name: it_cloud
+      q: '(kubernetes OR devops OR ebpf OR opentelemetry OR observability)'
+
+huggingface_papers:
+  enabled: true
+  url: "https://huggingface.co/api/daily_papers?limit=40"
+  deadline_seconds: 20
+
+huggingface_models:
+  enabled: true
+  url: "https://huggingface.co/api/models?sort=trendingScore&direction=-1&limit=40"
+  deadline_seconds: 20
+
+hackernews:
+  enabled: true
+  front_page_url: "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=35"
+  recent_url: "https://hn.algolia.com/api/v1/search_by_date"
+  min_points: 60
+  lookback_hours: 48
+  deadline_seconds: 20
+
+arxiv:
+  enabled: true
+  base_url: "https://export.arxiv.org/api/query"
+  categories:
+    - cs.CV
+    - cs.CL
+    - cs.AI
+    - cs.RO
+    - cs.LG
+  max_results_per_category: 15
+  min_interval_seconds: 3.1
+  deadline_seconds: 40
+
+rss_feeds:
+  enabled: true
+  deadline_seconds: 55
+  max_entries_per_feed: 15
+  feeds:
+    - name: NVIDIA Developer Blog
+      url: "https://developer.nvidia.com/blog/feed/"
+      domain_hint: manufacturing_physical_ai
+      is_frontier_source: true
+    - name: OpenCV Blog
+      url: "https://opencv.org/feed/"
+      domain_hint: computer_vision
+      is_frontier_source: false
+    - name: The Robot Report
+      url: "https://www.therobotreport.com/feed/"
+      domain_hint: manufacturing_physical_ai
+      is_frontier_source: true
+    - name: IEEE Spectrum AI
+      url: "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss"
+      domain_hint: manufacturing_physical_ai
+      is_frontier_source: true
+    - name: Hugging Face Blog
+      url: "https://huggingface.co/blog/feed.xml"
+      domain_hint: llm_agent
+      is_frontier_source: true
+    - name: OpenAI News
+      url: "https://openai.com/news/rss.xml"
+      domain_hint: llm_agent
+      is_frontier_source: true
+    - name: PyTorch Blog
+      url: "https://pytorch.org/blog/feed.xml"
+      domain_hint: ai_infra
+      is_frontier_source: true
+    - name: Google DeepMind
+      url: "https://deepmind.google/blog/rss.xml"
+      domain_hint: llm_agent
+      is_frontier_source: true
+    - name: AWS ML Blog
+      url: "https://aws.amazon.com/blogs/machine-learning/feed/"
+      domain_hint: ai_infra
+      is_frontier_source: false
+    - name: Simon Willison
+      url: "https://simonwillison.net/atom/everything/"
+      domain_hint: llm_agent
+      is_frontier_source: false
+    - name: CNCF Blog
+      url: "https://www.cncf.io/feed/"
+      domain_hint: it_engineering
+      is_frontier_source: false
+    - name: Cloudflare Blog
+      url: "https://blog.cloudflare.com/rss/"
+      domain_hint: it_engineering
+      is_frontier_source: false
+    - name: Lobsters
+      url: "https://lobste.rs/rss"
+      domain_hint: it_engineering
+      is_frontier_source: false
+
+x:
+  enabled: true
+  allow_public_export: false
+  mode: "auto"
+  deadline_seconds: 20
+  custom_rss_urls: []
+  search_queries:
+    - "(LLM OR vLLM OR Vision OR Robotics OR \"Physical AI\") -giveaway"
+  handles:
+    - karpathy
+    - ylecun
+    - drjimfan
+    - clementdelangue

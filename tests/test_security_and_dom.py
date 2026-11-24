@@ -1,0 +1,432 @@
+"""Security tests: SSRF/IP pinning, private/X/canary isolation, and real Node DOM XSS check."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+
+from tech_radar.adapters.http_fetch import (
+    PublicFetchClient,
+    UnsafeTargetError,
+    is_public_routable_ip,
+)
+from tech_radar.config import load_app_config
+from tech_radar.display.markdown_report import render_markdown_report
+from tech_radar.ingest.base import SourceCollector
+from tech_radar.models import (
+    EntityType,
+    Platform,
+    RadarBundle,
+    RawRecord,
+    SourceResult,
+    SourceStatus,
+)
+from tech_radar.pipeline import PipelinePaths, run_pipeline
+
+AS_OF = datetime(2026, 11, 24, 4, 0, tzinfo=UTC)
+
+
+def test_ssrf_ip_pinning_cgnat_redirect_and_credential_scoping() -> None:
+    assert is_public_routable_ip("93.184.216.34") is True
+    for bad_ip in (
+        "127.0.0.1",
+        "10.0.0.1",
+        "172.16.0.5",
+        "192.168.1.1",
+        "169.254.169.254",
+        "100.64.0.1",
+        "::1",
+    ):
+        assert is_public_routable_ip(bad_ip) is False
+
+    seen_requests: list[httpx.Request] = []
+
+    def transport_handler(req: httpx.Request) -> httpx.Response:
+        seen_requests.append(req)
+        host_hdr = req.headers.get("host", "")
+        if "redirect-evil" in host_hdr:
+            return httpx.Response(302, headers={"Location": "https://127.0.0.1/secret"})
+        if "api.github.com" in host_hdr and "/redirect" in req.url.path:
+            return httpx.Response(302, headers={"Location": "https://other.example.org/loot"})
+        return httpx.Response(200, json={"ok": True})
+
+    client = PublicFetchClient(
+        allow_proxy_env=False,
+        github_token="ghp_SUPER_SECRET_TOKEN",
+        resolver=lambda host, _p: ["100.64.0.1"] if "cgnat" in host else ["93.184.216.34"],
+        transport=httpx.MockTransport(transport_handler),
+        max_retries=0,
+    )
+
+    # Reject HTTP scheme, metadata IP, CGNAT DNS resolution, and redirect to loopback
+    with pytest.raises(UnsafeTargetError):
+        client.get("http://example.com/")
+    with pytest.raises(UnsafeTargetError):
+        client.get("https://169.254.169.254/latest/meta-data")
+    with pytest.raises(UnsafeTargetError):
+        client.get("https://cgnat.example.org/data")
+    with pytest.raises(UnsafeTargetError):
+        client.get("https://redirect-evil.example.org/start")
+
+    # Verify pinned IP connection + sni_hostname + Host header + no GITHUB_TOKEN leak on redirect!
+    seen_requests.clear()
+    resp = client.get("https://api.github.com/redirect")
+    assert resp.status_code == 200
+    assert len(seen_requests) == 2
+    first_req, second_req = seen_requests
+    assert first_req.url.host == "93.184.216.34"
+    assert first_req.headers["host"] == "api.github.com"
+    assert first_req.extensions.get("sni_hostname") == "api.github.com"
+    assert first_req.headers.get("authorization") == "Bearer ghp_SUPER_SECRET_TOKEN"
+
+    assert second_req.url.host == "93.184.216.34"
+    assert second_req.headers["host"] == "other.example.org"
+    assert "authorization" not in {k.lower() for k in second_req.headers}
+
+
+class _MixedPrivacyCollector(SourceCollector):
+    def __init__(self, source_name: str, platform: Platform, canary: str) -> None:
+        self.name = source_name
+        self.platform = platform
+        self._canary = canary
+
+    def collect(self, as_of_utc: datetime) -> SourceResult:
+        recs = [
+            RawRecord(
+                source_name=self.name,
+                platform=self.platform,
+                entity_type=EntityType.REPO,
+                source_record_id=f"{self.name}-pub-{i}",
+                title=f"{self.name}/public-vision-{i}",
+                url=f"https://github.com/{self.name}/public-vision-{i}",
+                description="Industrial vision inspection TensorRT",
+                github_id=80000 + hash((self.name, i)) % 10000,
+                github_slug=f"{self.name}/public-vision-{i}",
+                created_at_utc=as_of_utc - timedelta(hours=5),
+                published_at_utc=as_of_utc - timedelta(hours=5),
+                fetched_at_utc=as_of_utc,
+                metrics={"stars_total": float(100 + i), "stars_24h": 25.0},
+            )
+            for i in range(4)
+        ]
+        # Inject PRIVATE repo and EXPORT-RESTRICTED X post with canary strings
+        recs.append(
+            RawRecord(
+                source_name=self.name,
+                platform=self.platform,
+                entity_type=EntityType.REPO,
+                source_record_id=f"priv-{self.name}",
+                title=f"SECRET_PRIVATE_REPO_{self._canary}",
+                url=f"https://github.com/secret/{self._canary}",
+                description=f"Confidential {self._canary}",
+                github_id=999999,
+                github_slug=f"secret/{self._canary}",
+                is_private=True,
+                fetched_at_utc=as_of_utc,
+                metrics={"stars_total": 99999.0},
+            )
+        )
+        if self.platform == Platform.X:
+            recs.append(
+                RawRecord(
+                    source_name="x_api_v2",
+                    platform=Platform.X,
+                    entity_type=EntityType.POST,
+                    source_record_id="x-canary-1",
+                    title=f"X_RESTRICTED_POST_{self._canary}",
+                    url=f"https://x.com/secret/status/12345?k={self._canary}",
+                    description=f"Must never leak {self._canary}",
+                    x_tweet_id="12345",
+                    export_restricted=True,
+                    fetched_at_utc=as_of_utc,
+                )
+            )
+        return SourceResult(
+            source_name=self.name,
+            platform=self.platform,
+            status=SourceStatus.OK,
+            records=recs,
+            duration_ms=5,
+            message="ok",
+            started_at_utc=as_of_utc,
+        )
+
+
+def test_private_and_export_restricted_data_zero_leak_across_all_outputs(tmp_path: Path) -> None:
+    cfg = load_app_config(Path("config"))
+    paths = PipelinePaths.from_root(tmp_path)
+    canary = "CANARY_SECRET_XYZ_999"
+    cp_path = paths.state_dir / "metrics_checkpoint.json"
+
+    cols = [
+        _MixedPrivacyCollector("github_trending", Platform.GITHUB, canary),
+        _MixedPrivacyCollector("github_rising", Platform.GITHUB, canary),
+        _MixedPrivacyCollector("huggingface_papers", Platform.HUGGINGFACE, canary),
+        _MixedPrivacyCollector("x", Platform.X, canary),
+    ]
+    out = run_pipeline(
+        cfg=cfg,
+        paths=paths,
+        as_of_utc=AS_OF,
+        run_id="r-sec-1",
+        enable_llm=False,
+        enable_notify=False,
+        checkpoint_out=cp_path,
+        collectors=cols,
+    )
+    assert out.exit_code == 0
+
+    for artifact in [
+        paths.site_dir / "releases" / "r-sec-1" / "bundle.json",
+        paths.site_dir / "releases" / "r-sec-1" / "report.md",
+        paths.site_dir / "data" / "manifest.json",
+        paths.reports_dir / "daily" / f"{out.report_date}.md",
+        cp_path,
+        paths.state_dir / "last_attempt.json",
+    ]:
+        text = artifact.read_text(encoding="utf-8")
+        assert canary not in text, f"Canary leaked into {artifact}"
+
+    # Verify SQLite also never stored private or X restricted entities
+    import sqlite3
+
+    conn = sqlite3.connect(str(paths.data_dir / "radar.db"))
+    rows = conn.execute("SELECT entity_id, title, canonical_url FROM entities").fetchall()
+    conn.close()
+    assert canary not in repr(rows)
+
+
+def test_real_node_dom_xss_and_markdown_structural_safety(tmp_path: Path) -> None:
+    cfg = load_app_config(Path("config"))
+    paths = PipelinePaths.from_root(tmp_path)
+    xss_title = "<img src=x onerror=alert(1)><script>alert(2)</script>[click](javascript:alert(3))"
+    xss_url = "javascript:alert(1)"
+
+    class _XssCollector(SourceCollector):
+        def __init__(self, source_name: str, platform: Platform) -> None:
+            self.name = source_name
+            self.platform = platform
+
+        def collect(self, as_of_utc: datetime) -> SourceResult:
+            recs = [
+                RawRecord(
+                    source_name=self.name,
+                    platform=self.platform,
+                    entity_type=EntityType.ARTICLE,
+                    source_record_id=f"{self.name}-{i}",
+                    title=xss_title
+                    if (i == 0 and self.name == "rss_feeds")
+                    else f"Industrial Vision TensorRT {self.name} {i}",
+                    url=xss_url
+                    if (i == 0 and self.name == "rss_feeds")
+                    else f"https://example.org/{self.name}/item-{i}",
+                    description=f"Industrial vision defect detection {xss_title}",
+                    published_at_utc=as_of_utc - timedelta(hours=3),
+                    fetched_at_utc=as_of_utc,
+                    domain_hint="manufacturing_physical_ai",
+                )
+                for i in range(4)
+            ]
+            return SourceResult(
+                source_name=self.name,
+                platform=self.platform,
+                status=SourceStatus.OK,
+                records=recs,
+                duration_ms=5,
+                message="ok",
+                started_at_utc=as_of_utc,
+            )
+
+    cols = [
+        _XssCollector("github_trending", Platform.GITHUB),
+        _XssCollector("github_rising", Platform.GITHUB),
+        _XssCollector("rss_feeds", Platform.RSS),
+    ]
+    out = run_pipeline(
+        cfg=cfg,
+        paths=paths,
+        as_of_utc=AS_OF,
+        run_id="r-xss-1",
+        enable_llm=False,
+        enable_notify=False,
+        collectors=cols,
+    )
+    assert out.exit_code == 0
+
+    bundle_path = paths.site_dir / "releases" / "r-xss-1" / "bundle.json"
+    bundle = RadarBundle.model_validate_json(bundle_path.read_text(encoding="utf-8"))
+    report_md = render_markdown_report(bundle)
+
+    # 1. Verify Markdown safety: no active <script>/<img>/<svg> HTML or ](javascript: links
+    assert not re.search(r"<(?:script|img|iframe|svg|object|embed)\b", report_md, re.I)
+    assert "](javascript:" not in report_md.lower()
+    assert "&lt;script&gt;" in report_md
+
+    # 2. Execute actual site/assets/radar.js + site/assets/app.js in Node against real DOM harness!
+    node_script = tmp_path / "verify_dom.cjs"
+    node_script.write_text(
+        """
+const fs = require("fs");
+const assert = require("assert");
+
+class FakeClassList {
+  constructor(el) { this.el = el; this.set = new Set(); }
+  add(...c) { c.forEach((x) => this.set.add(x)); }
+  remove(...c) { c.forEach((x) => this.set.delete(x)); }
+  contains(x) { return this.set.has(x); }
+}
+
+class FakeNode {
+  constructor(tag, ns, ownerDocument) {
+    this.tagName = tag;
+    this.ns = ns;
+    this.ownerDocument = ownerDocument;
+    this.children = [];
+    this.attributes = {};
+    this._text = "";
+    this.style = {};
+    this.classList = new FakeClassList(this);
+    this.listeners = {};
+    this.value = "";
+    this.checked = false;
+  }
+  set className(v) { this.attributes["class"] = String(v); }
+  get className() { return this.attributes["class"] || ""; }
+  set id(v) { this.attributes["id"] = String(v); }
+  get id() { return this.attributes["id"] || ""; }
+  set textContent(v) { this._text = String(v); this.children = []; }
+  get textContent() {
+    return this._text + this.children.map((c) => c.textContent).join("");
+  }
+  set innerHTML(_v) {
+    throw new Error("SECURITY FAILURE: innerHTML assignment is forbidden!");
+  }
+  setAttribute(k, v) {
+    if (String(k).toLowerCase().startsWith("on")) {
+      throw new Error("SECURITY FAILURE: on* attribute set: " + k);
+    }
+    this.attributes[String(k)] = String(v);
+  }
+  getAttribute(k) { return this.attributes[String(k)] || null; }
+  appendChild(ch) { this.children.push(ch); return ch; }
+  removeChild(ch) { this.children = this.children.filter((x) => x !== ch); }
+  get firstChild() { return this.children[0] || null; }
+  replaceChildren(...nodes) { this._text = ""; this.children = nodes; }
+  addEventListener(ev, fn) {
+    (this.listeners[ev] = this.listeners[ev] || []).push(fn);
+  }
+}
+
+class FakeDocument {
+  constructor() {
+    this.byId = new Map();
+    this.allNodes = [];
+    const ids = [
+      "badge-report-date", "badge-freshness", "badge-publish-status",
+      "degraded-banner", "error-banner", "brief-source-tag", "brief-headline",
+      "brief-highlights", "brief-mfg-box", "kpi-grid", "list-latest", "list-rising",
+      "list-hot", "list-future", "tech-radar-svg", "radar-tooltip", "radar-side-summary",
+      "explorer-tbody", "health-tbody", "search-input", "filter-domain", "filter-tier",
+      "filter-platform", "filter-mfg-only", "board-domain-filters",
+      "detail-drawer", "drawer-backdrop", "drawer-title", "drawer-body"
+    ];
+    ids.forEach((id) => {
+      const n = this.createElement("div");
+      n.id = id;
+      this.byId.set(id, n);
+    });
+  }
+  createElement(tag) {
+    const n = new FakeNode(tag.toLowerCase(), "html", this);
+    this.allNodes.push(n);
+    return n;
+  }
+  createElementNS(ns, tag) {
+    const n = new FakeNode(tag.toLowerCase(), ns, this);
+    this.allNodes.push(n);
+    return n;
+  }
+  getElementById(id) { return this.byId.get(id) || null; }
+}
+
+global.__TECH_RADAR_TEST__ = true;
+const radarMod = require(process.argv[2]);
+global.TechRadarSVG = radarMod;
+const appMod = require(process.argv[3]);
+const bundle = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
+
+const doc = new FakeDocument();
+appMod.renderBundle(doc, bundle, { boardDomain: "all", boardsMfgOnly: false });
+
+// Also trigger drawer open on the XSS entity
+const xssEnt = bundle.entities.find((e) => e.title.includes("<script>"));
+assert(xssEnt, "XSS test entity must exist in bundle");
+assert.strictEqual(xssEnt.url, null, "javascript: URL must be stripped by backend allowlist too");
+
+// Verify safeExternalUrl rejects dangerous protocols directly
+assert.strictEqual(appMod.safeExternalUrl("javascript:alert(1)"), null);
+assert.strictEqual(appMod.safeExternalUrl("data:text/html,<script>alert(1)</script>"), null);
+assert.strictEqual(appMod.safeExternalUrl("https://github.com/org/repo"), "https://github.com/org/repo");
+
+// Inspect every DOM node created by radar.js & app.js
+for (const n of doc.allNodes) {
+  assert(!["script", "img", "iframe"].includes(n.tagName), "Forbidden tag created: " + n.tagName);
+  for (const [k, v] of Object.entries(n.attributes)) {
+    assert(!k.toLowerCase().startsWith("on"), "Event handler attribute found: " + k);
+    if (k.toLowerCase() === "href") {
+      assert(/^https?:\\/\\//i.test(v), "Unsafe href attribute: " + v);
+    }
+  }
+}
+
+const fullText = Array.from(doc.byId.values()).map((n) => n.textContent).join("\\n");
+assert(
+  fullText.includes("<script>alert(2)</script>"),
+  "XSS payload should appear strictly as literal text"
+);
+console.log("NODE_DOM_XSS_OK nodes=" + doc.allNodes.length);
+""",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        [
+            "node",
+            str(node_script),
+            str(Path("site/assets/radar.js").resolve()),
+            str(Path("site/assets/app.js").resolve()),
+            str(bundle_path.resolve()),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "NODE_DOM_XSS_OK" in proc.stdout
+
+
+def test_preview_server_subpath_and_traversal_blocking(tmp_path: Path) -> None:
+    from tech_radar.display.server import resolve_site_asset
+
+    site = tmp_path / "site"
+    (site / "data").mkdir(parents=True)
+    (site / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+    (site / "data" / "manifest.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "secret.env").write_text("SECRET=1", encoding="utf-8")
+
+    assert resolve_site_asset(site, "/") == (site / "index.html").resolve()
+    assert (
+        resolve_site_asset(site, "/technology_ai/", base_path="/technology_ai")
+        == (site / "index.html").resolve()
+    )
+    assert (
+        resolve_site_asset(site, "/technology_ai/data/manifest.json", base_path="/technology_ai")
+        == (site / "data" / "manifest.json").resolve()
+    )
+    assert resolve_site_asset(site, "/../secret.env") is None
+    assert resolve_site_asset(site, "/%2e%2e/secret.env") is None
+    assert resolve_site_asset(site, "/other/index.html", base_path="/technology_ai") is None

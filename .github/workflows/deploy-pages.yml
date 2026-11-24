@@ -1,0 +1,40 @@
+name: Recover / Redeploy GitHub Pages from radar-data
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-latest-radar-data:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout radar-data branch
+        uses: actions/checkout@v4
+        with:
+          ref: radar-data
+          fetch-depth: 1
+
+      - name: Verify manifest.json exists
+        run: |
+          test -f site/data/manifest.json
+          cat site/data/manifest.json
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

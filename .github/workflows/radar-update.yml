@@ -1,0 +1,222 @@
+name: Daily TechPulse Radar Update
+
+on:
+  schedule:
+    # 23:30 UTC == 07:30 Asia/Shanghai next day
+    - cron: "30 23 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: radar-publish
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      run_id: ${{ steps.run_radar.outputs.run_id }}
+      bundle_sha256: ${{ steps.run_radar.outputs.bundle_sha256 }}
+      base_data_sha: ${{ steps.bootstrap_data.outputs.base_data_sha }}
+      report_date: ${{ steps.run_radar.outputs.report_date }}
+    steps:
+      - name: Enforce default branch on workflow_dispatch
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "workflow_dispatch must be triggered from refs/heads/main (got ${{ github.ref }})" >&2
+          exit 1
+
+      - name: Checkout code (main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package
+        run: uv pip install --system -e .
+
+      - name: Hydrate explicit checkpoint from radar-data branch
+        id: bootstrap_data
+        run: |
+          git ls-remote origin HEAD >/dev/null
+          set +e
+          REF_OUT=$(git ls-remote --exit-code origin refs/heads/radar-data 2>&1)
+          RC=$?
+          set -e
+          mkdir -p state site/data site/releases reports/daily
+          if [ "$RC" -eq 0 ]; then
+            BASE_SHA=$(echo "$REF_OUT" | awk '{print $1}')
+            echo "base_data_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+            git fetch --depth=1 origin radar-data:radar-data
+            git show radar-data:state/metrics_checkpoint.json > state/metrics_checkpoint.json
+            for p in site/data site/releases reports/daily; do
+              if git cat-file -e "radar-data:$p" 2>/dev/null; then
+                git archive radar-data "$p" | tar -x
+              fi
+            done
+          elif [ "$RC" -eq 2 ]; then
+            echo "base_data_sha=BOOTSTRAP" >> "$GITHUB_OUTPUT"
+            python - <<'PY'
+          from datetime import UTC, datetime
+          from pathlib import Path
+          from tech_radar.storage.checkpoint import create_empty_checkpoint
+          create_empty_checkpoint(datetime.now(UTC), Path("state/metrics_checkpoint.json"))
+          PY
+          else
+            echo "Unexpected git ls-remote failure (rc=$RC): $REF_OUT" >&2
+            exit "$RC"
+          fi
+
+      - name: Run TechPulse Radar pipeline
+        id: run_radar
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TECH_RADAR_ALLOW_PROXY: "0"
+          TECH_RADAR_LLM_API_KEY: ${{ secrets.TECH_RADAR_LLM_API_KEY }}
+          TECH_RADAR_LLM_BASE_URL: ${{ secrets.TECH_RADAR_LLM_BASE_URL }}
+          TECH_RADAR_LLM_MODEL: ${{ secrets.TECH_RADAR_LLM_MODEL }}
+          X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          TECH_RADAR_WEBHOOK_URL: ${{ secrets.TECH_RADAR_WEBHOOK_URL }}
+          TECH_RADAR_WEBHOOK_CHANNEL: ${{ secrets.TECH_RADAR_WEBHOOK_CHANNEL }}
+        run: |
+          set +e
+          tech-radar run \
+            --checkpoint-in state/metrics_checkpoint.json \
+            --checkpoint-out state/metrics_checkpoint.json \
+            > run_outcome.json
+          RC=$?
+          set -e
+          cat run_outcome.json
+          if [ "$RC" -ne 0 ]; then
+            if [ -f state/last_attempt.json ]; then
+              {
+                echo "## TechPulse Radar Run Rejected (rc=$RC)"
+                echo '```json'
+                cat state/last_attempt.json
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit "$RC"
+          fi
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from pathlib import Path
+          outcome = json.loads(Path("run_outcome.json").read_text(encoding="utf-8"))
+          manifest = json.loads(Path("site/data/manifest.json").read_text(encoding="utf-8"))
+          entry = next(r for r in manifest["releases"] if r["run_id"] == outcome["run_id"])
+          print(f"run_id={outcome['run_id']}")
+          print(f"report_date={outcome['report_date']}")
+          print(f"bundle_sha256={entry['bundle_sha256']}")
+          PY
+
+      - name: Upload failed attempt telemetry (on failure)
+        if: failure() && hashFiles('state/last_attempt.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-last-attempt
+          path: state/last_attempt.json
+          retention-days: 7
+
+      - name: Upload staged release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: staged-radar-release
+          path: |
+            site/
+            state/metrics_checkpoint.json
+            reports/daily/
+          retention-days: 7
+
+  publish-state:
+    needs: collect
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      committed_sha: ${{ steps.push_data.outputs.committed_sha }}
+    steps:
+      - name: Download staged release
+        uses: actions/download-artifact@v4
+        with:
+          name: staged-radar-release
+          path: staged
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Verify radar-data HEAD unchanged and commit state + site
+        id: push_data
+        run: |
+          BASE_SHA="${{ needs.collect.outputs.base_data_sha }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ "$BASE_SHA" = "BOOTSTRAP" ]; then
+            if git ls-remote --exit-code origin refs/heads/radar-data >/dev/null 2>&1; then
+              echo "Concurrent bootstrap created radar-data; aborting to avoid overwrite" >&2
+              exit 1
+            fi
+            git checkout --orphan radar-data
+            git rm -rf . >/dev/null 2>&1 || true
+          else
+            CUR_SHA=$(git ls-remote origin refs/heads/radar-data | awk '{print $1}')
+            if [ "$CUR_SHA" != "$BASE_SHA" ]; then
+              echo "radar-data moved from $BASE_SHA to $CUR_SHA; aborting stale publish" >&2
+              exit 1
+            fi
+            git fetch origin radar-data:radar-data
+            git checkout radar-data
+          fi
+
+          rm -rf site reports/daily state
+          mkdir -p site reports/daily state
+          cp -r staged/site/* site/
+          cp staged/state/metrics_checkpoint.json state/metrics_checkpoint.json
+          cp -r staged/reports/daily/* reports/daily/
+
+          git add -f site state/metrics_checkpoint.json reports/daily
+          git commit -m "chore(radar): publish ${{ needs.collect.outputs.report_date }} (${{ needs.collect.outputs.run_id }})"
+          git push origin HEAD:radar-data
+          echo "committed_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload GitHub Pages artifact from committed site/
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy-pages:
+    needs: [collect, publish-state]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout main for git remote check
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Anti-stale rerun guard (verify radar-data HEAD == committed_sha)
+        run: |
+          CUR_SHA=$(git ls-remote origin refs/heads/radar-data | awk '{print $1}')
+          EXPECTED="${{ needs.publish-state.outputs.committed_sha }}"
+          if [ "$CUR_SHA" != "$EXPECTED" ]; then
+            echo "Refusing stale Pages deploy: radar-data HEAD is $CUR_SHA, expected $EXPECTED" >&2
+            exit 1
+          fi
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

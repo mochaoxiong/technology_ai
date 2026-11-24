@@ -1,0 +1,188 @@
+"""Read-only LLM presentation assembly and strict public allowlist projection."""
+
+from __future__ import annotations
+
+import hashlib
+import urllib.parse
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from tech_radar.config import DomainsConfig
+from tech_radar.models import (
+    BoardEntry,
+    CanonicalEntity,
+    DomainMeta,
+    ExecutiveBrief,
+    LlmPresentation,
+    PublishedEntity,
+    PublishStatus,
+    RadarBundle,
+    SourceRunStatus,
+)
+
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def sanitize_public_url(url: str | None) -> str | None:
+    if not url:
+        return None
+    try:
+        parsed = urllib.parse.urlparse(url.strip())
+    except Exception:
+        return None
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        return None
+    return url.strip()
+
+
+def compute_entity_content_hash(ent: CanonicalEntity) -> str:
+    payload = f"{ent.title}\n{ent.description[:600]}\n{','.join(ent.tags[:10])}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def build_deterministic_brief(
+    entities: list[CanonicalEntity],
+    boards: dict[str, list[BoardEntry]],
+    report_date: str,
+) -> ExecutiveBrief:
+    by_id = {e.entity_id: e for e in entities}
+    highlights: list[str] = []
+
+    for bkey, label in [
+        ("rising", "增长最快"),
+        ("hot", "高关注"),
+        ("latest", "最新发布"),
+        ("future", "未来前沿"),
+    ]:
+        entries = boards.get(bkey, [])
+        if entries:
+            top = by_id.get(entries[0].entity_id)
+            if top:
+                highlights.append(f"{label} Top1：{top.title}（{entries[0].basis_badge}）")
+
+    mfg_top = sorted(
+        [e for e in entities if e.manufacturing_score >= 30],
+        key=lambda e: (-e.manufacturing_score, -e.hotness_score, e.entity_id),
+    )
+    if mfg_top:
+        names = "、".join(e.title for e in mfg_top[:3])
+        mfg_focus = f"制造/视觉/物理AI高相关动态共 {len(mfg_top)} 项，重点关注：{names}。"
+    else:
+        mfg_focus = "本期暂未命中高权重工业制造直接条目，建议查看视觉与边缘推理前沿信号。"
+
+    return ExecutiveBrief(
+        headline=f"{report_date} 技术情报雷达：覆盖 {len(entities)} 条公开技术信号",
+        highlights=highlights or ["已完成多源技术情报采集与确定性分层。"],
+        manufacturing_focus=mfg_focus,
+        generated_by="deterministic",
+    )
+
+
+def project_published_entity(ent: CanonicalEntity) -> PublishedEntity:
+    safe_evidence = []
+    for ev in ent.community_evidence:
+        safe_link = sanitize_public_url(ev.discussion_url)
+        if safe_link is None:
+            continue
+        safe_evidence.append(ev.model_copy(update={"discussion_url": safe_link}))
+
+    return PublishedEntity(
+        entity_id=ent.entity_id,
+        entity_type=ent.entity_type,
+        title=ent.title,
+        url=sanitize_public_url(ent.canonical_url),
+        description=ent.description[:900],
+        authors=ent.authors[:10],
+        tags=ent.tags[:12],
+        language=ent.language,
+        license_name=ent.license_name,
+        published_at_utc=ent.published_at_utc,
+        created_at_utc=ent.created_at_utc,
+        event_at_utc=ent.event_at_utc,
+        activity_at_utc=ent.activity_at_utc,
+        last_seen_utc=ent.last_seen_utc,
+        platforms=ent.platforms,
+        resonance_count=ent.resonance_count,
+        primary_domain=ent.primary_domain,
+        matched_domains=ent.matched_domains,
+        domain_scores=ent.domain_scores,
+        domain_relevance=ent.domain_relevance,
+        manufacturing_score=ent.manufacturing_score,
+        hotness_score=ent.hotness_score,
+        frontier_score=ent.frontier_score,
+        frontier_reasons=ent.frontier_reasons,
+        velocity=ent.velocity,
+        metrics=ent.metrics,
+        relations=ent.relations,
+        community_evidence=safe_evidence,
+        near_duplicate_ids=ent.near_duplicate_ids,
+        signal_tier=ent.signal_tier,
+        llm=ent.llm,
+    )
+
+
+def assemble_radar_bundle(
+    *,
+    run_id: str,
+    as_of_utc: datetime,
+    publish_status: PublishStatus,
+    publish_reason: str,
+    domains_cfg: DomainsConfig,
+    entities: list[CanonicalEntity],
+    boards: dict[str, list[BoardEntry]],
+    source_runs: list[SourceRunStatus],
+    llm_presentations: dict[str, LlmPresentation] | None = None,
+    executive_brief: ExecutiveBrief | None = None,
+    dropped_private_count: int = 0,
+    export_restricted_count: int = 0,
+) -> RadarBundle:
+    report_date = as_of_utc.astimezone(_SHANGHAI_TZ).strftime("%Y-%m-%d")
+    pres_map = llm_presentations or {}
+
+    published_entities: list[PublishedEntity] = []
+    for ent in entities:
+        # Attach read-only LLM expression ONLY, never altering facts, rankings, or tiers
+        copied = ent.model_copy(update={"llm": pres_map.get(ent.entity_id)})
+        published_entities.append(project_published_entity(copied))
+
+    brief = executive_brief or build_deterministic_brief(entities, boards, report_date)
+
+    domain_metas = sorted(
+        [
+            DomainMeta(
+                key=dkey,
+                display_name=drule.display_name,
+                sector_index=drule.sector_index,
+            )
+            for dkey, drule in domains_cfg.domains.items()
+        ],
+        key=lambda d: d.sector_index,
+    )
+
+    stats = {
+        "total_entities": len(published_entities),
+        "latest_count": len(boards["latest"]),
+        "hot_count": len(boards["hot"]),
+        "rising_count": len(boards["rising"]),
+        "future_count": len(boards["future"]),
+        "dropped_private_count": dropped_private_count,
+        "export_restricted_isolated": export_restricted_count,
+        "manufacturing_relevant_count": sum(
+            1 for e in published_entities if e.manufacturing_score >= 30
+        ),
+    }
+
+    return RadarBundle(
+        schema_version=1,
+        run_id=run_id,
+        as_of_utc=as_of_utc,
+        report_date=report_date,
+        publish_status=publish_status,
+        publish_reason=publish_reason,
+        domains=domain_metas,
+        executive_brief=brief,
+        boards=boards,  # type: ignore[arg-type]
+        entities=published_entities,
+        source_runs=source_runs,
+        stats=stats,
+    )

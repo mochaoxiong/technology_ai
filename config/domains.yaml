@@ -1,0 +1,316 @@
+tie_break_priority:
+  - manufacturing_physical_ai
+  - computer_vision
+  - llm_agent
+  - ai_infra
+  - it_engineering
+
+domains:
+  manufacturing_physical_ai:
+    display_name: "制造与物理AI"
+    sector_index: 0
+    strong_keywords:
+      - manufacturing
+      - smart factory
+      - industrial vision
+      - defect detection
+      - surface inspection
+      - predictive maintenance
+      - physical ai
+      - embodied ai
+      - industrial robot
+      - humanoid robot
+      - opc-ua
+      - opc ua
+      - scada
+      - mes
+      - plc
+      - digital twin
+      - factory automation
+      - vision-language-action
+      - vla
+    medium_keywords:
+      - robotics
+      - robot
+      - edge ai
+      - jetson
+      - anomaly detection
+      - quality inspection
+      - assembly line
+      - sensor fusion
+      - lidar
+      - autonomous mobile robot
+      - kinematics
+      - sim2real
+      - isaac sim
+      - isaac lab
+      - ros2
+    weak_keywords:
+      - edge
+      - iot
+      - industrial
+      - hardware
+      - embedded
+      - telemetry
+      - real-time
+
+  computer_vision:
+    display_name: "计算机视觉"
+    sector_index: 1
+    strong_keywords:
+      - computer vision
+      - object detection
+      - semantic segmentation
+      - instance segmentation
+      - vision language model
+      - vlm
+      - optical character recognition
+      - ocr
+      - point cloud
+      - 3d reconstruction
+      - gaussian splatting
+      - yolo
+      - sam
+      - depth estimation
+      - pose estimation
+      - opencv
+    medium_keywords:
+      - multimodal
+      - image generation
+      - video understanding
+      - tracking
+      - super resolution
+      - visual grounding
+      - vit
+      - vision transformer
+      - diffusion
+      - image-to-text
+      - keypoint
+      - camera calibration
+    weak_keywords:
+      - image
+      - video
+      - visual
+      - frame
+      - pixel
+      - detection
+
+  llm_agent:
+    display_name: "大模型与Agent"
+    sector_index: 2
+    strong_keywords:
+      - large language model
+      - llm
+      - ai agent
+      - multi-agent
+      - agentic
+      - retrieval augmented generation
+      - rag
+      - fine-tuning
+      - lora
+      - qlora
+      - reinforcement learning from human feedback
+      - rlhf
+      - grpo
+      - dpo
+      - reasoning model
+      - function calling
+      - tool use
+      - model context protocol
+      - mcp
+    medium_keywords:
+      - transformer
+      - foundation model
+      - context window
+      - prompt engineering
+      - structured output
+      - coding agent
+      - deepseek
+      - qwen
+      - llama
+      - mistral
+      - claude
+      - gemini
+      - openai
+      - embedding
+      - reranker
+    weak_keywords:
+      - prompt
+      - chatbot
+      - token
+      - hallucination
+      - synthetic data
+
+  ai_infra:
+    display_name: "AI工程与算力"
+    sector_index: 3
+    strong_keywords:
+      - vllm
+      - sglang
+      - tensorrt
+      - tensorrt-llm
+      - onnx
+      - onnxruntime
+      - openvino
+      - llama.cpp
+      - triton inference
+      - cuda
+      - flashattention
+      - quantization
+      - awq
+      - gptq
+      - fp8
+      - int4
+      - mlops
+      - llmops
+      - speculative decoding
+      - kv cache
+    medium_keywords:
+      - inference engine
+      - model serving
+      - gpu cluster
+      - distributed training
+      - pytorch
+      - jax
+      - triton
+      - benchmark
+      - eval
+      - evaluation
+      - observability
+      - vector database
+      - ray
+      - compiler
+    weak_keywords:
+      - throughput
+      - latency
+      - gpu
+      - npu
+      - serving
+      - kernel
+
+  it_engineering:
+    display_name: "IT与研发架构"
+    sector_index: 4
+    strong_keywords:
+      - kubernetes
+      - k8s
+      - cloud native
+      - devops
+      - platform engineering
+      - microservices
+      - postgresql
+      - duckdb
+      - clickhouse
+      - kafka
+      - opentelemetry
+      - zero trust
+      - ci/cd
+      - terraform
+      - ebpf
+      - service mesh
+    medium_keywords:
+      - docker
+      - container
+      - observability
+      - distributed systems
+      - database
+      - rust
+      - golang
+      - typescript
+      - security
+      - vulnerability
+      - architecture
+      - api gateway
+      - webassembly
+      - wasm
+    weak_keywords:
+      - cloud
+      - server
+      - linux
+      - network
+      - performance
+      - workflow
+
+manufacturing_relevance_terms:
+  strong:
+    - manufacturing
+    - defect detection
+    - surface inspection
+    - industrial vision
+    - predictive maintenance
+    - opc-ua
+    - opc ua
+    - scada
+    - mes
+    - plc
+    - factory
+    - assembly line
+    - quality inspection
+    - physical ai
+    - embodied
+    - industrial robot
+    - digital twin
+    - isaac
+  medium:
+    - tensorrt
+    - onnx
+    - openvino
+    - jetson
+    - edge ai
+    - anomaly detection
+    - quantization
+    - private deployment
+    - on-premise
+    - air-gapped
+    - vllm
+    - llama.cpp
+    - ocr
+    - object detection
+    - segmentation
+    - point cloud
+    - ros2
+    - sensor fusion
+  weak:
+    - edge
+    - low latency
+    - real-time
+    - embedded
+    - robotics
+    - camera
+    - inference
+    - self-hosted
+
+frontier_keywords:
+  - world model
+  - physical ai
+  - embodied
+  - vision-language-action
+  - vla
+  - test-time compute
+  - reasoning model
+  - 3d vision
+  - gaussian splatting
+  - industrial foundation model
+  - edge quantization
+  - formal verification
+  - neuro-symbolic
+  - mixture of experts
+  - state space model
+  - mamba
+  - sim2real
+  - digital twin
+  - agentic workflow
+
+exclude_keywords:
+  - airdrop
+  - cryptocurrency
+  - meme coin
+  - memecoin
+  - nft
+  - casino
+  - gambling
+  - forex
+  - bet365
+  - sports betting
+  - token presale
+  - web3 wallet
