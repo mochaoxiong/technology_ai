@@ -188,11 +188,20 @@ class PublishGateConfig(BaseModel):
     release_retention: int = 30
 
 
+class ContentEnrichConfig(BaseModel):
+    max_items: int = 55
+    deadline_seconds: float = 35.0
+    cache_hours: int = 72
+    translate_enabled: bool = True
+    translate_deadline_seconds: float = 25.0
+
+
 class ScoringConfig(BaseModel):
     hotness_anchors: HotnessAnchors = Field(default_factory=HotnessAnchors)
     velocity_anchors: VelocityAnchors = Field(default_factory=VelocityAnchors)
     boards: BoardsRulesConfig = Field(default_factory=BoardsRulesConfig)
     llm: LlmBudgetConfig = Field(default_factory=LlmBudgetConfig)
+    content_enrich: ContentEnrichConfig = Field(default_factory=ContentEnrichConfig)
     checkpoint: CheckpointConfig = Field(default_factory=CheckpointConfig)
     publish_gate: PublishGateConfig = Field(default_factory=PublishGateConfig)
 
@@ -205,6 +214,7 @@ class RuntimeSecrets(BaseModel):
     llm_api_key: str | None = None
     llm_base_url: str = "https://api.openai.com/v1"
     llm_model: str = "gpt-4o-mini"
+    llm_protocol: str = "auto"
     allow_local_llm: bool = False
     x_bearer_token: str | None = None
     tavily_api_key: str | None = None
@@ -230,9 +240,37 @@ def _env_truthy(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _load_dotenv(env_path: Path) -> None:
+    """Load simple KEY=VALUE lines from .env without overriding explicit shell env vars."""
+    if not env_path.is_file():
+        return
+    try:
+        raw = env_path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped[7:].strip()
+        if "=" not in stripped:
+            continue
+        key, val = stripped.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+            val = val[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = val
+
+
 def load_secrets_from_env() -> RuntimeSecrets:
     allowed_hosts_raw = os.environ.get("TECH_RADAR_WEBHOOK_ALLOWED_HOSTS", "")
     allowed_hosts = [h.strip().lower() for h in allowed_hosts_raw.split(",") if h.strip()]
+    proto = os.environ.get("TECH_RADAR_LLM_PROTOCOL", "").strip().lower() or "auto"
+    if proto not in {"auto", "openai", "anthropic"}:
+        proto = "auto"
     return RuntimeSecrets(
         github_token=os.environ.get("GITHUB_TOKEN", "").strip() or None,
         allow_proxy_env=_env_truthy("TECH_RADAR_ALLOW_PROXY"),
@@ -241,6 +279,7 @@ def load_secrets_from_env() -> RuntimeSecrets:
             os.environ.get("TECH_RADAR_LLM_BASE_URL", "").strip() or "https://api.openai.com/v1"
         ),
         llm_model=os.environ.get("TECH_RADAR_LLM_MODEL", "").strip() or "gpt-4o-mini",
+        llm_protocol=proto,
         allow_local_llm=_env_truthy("TECH_RADAR_ALLOW_LOCAL_LLM"),
         x_bearer_token=os.environ.get("X_BEARER_TOKEN", "").strip() or None,
         tavily_api_key=os.environ.get("TAVILY_API_KEY", "").strip() or None,
@@ -254,6 +293,7 @@ def load_secrets_from_env() -> RuntimeSecrets:
 
 def load_app_config(config_dir: Path | None = None) -> AppConfig:
     root = config_dir or (Path.cwd() / "config")
+    _load_dotenv(root.parent / ".env")
     sources = SourcesConfig.model_validate(_read_yaml(root / "sources.yaml"))
     domains = DomainsConfig.model_validate(_read_yaml(root / "domains.yaml"))
     scoring = ScoringConfig.model_validate(_read_yaml(root / "scoring.yaml"))

@@ -1,10 +1,11 @@
-"""Safe GitHub Markdown report renderer with per-item core & characteristics paragraphs."""
+"""Safe GitHub Markdown report renderer with Chinese-first deep technical paragraphs."""
 
 from __future__ import annotations
 
 import html
 import re
 
+from tech_radar.adapters.content_enricher import clean_rss_boilerplate, trim_sentence
 from tech_radar.models import EntityType, PublishedEntity, RadarBundle
 from tech_radar.process.presenter import sanitize_public_url
 
@@ -24,32 +25,11 @@ def escape_md_text(text: str) -> str:
     """Escape HTML tags and Markdown link/table control syntax while keeping plain text readable."""
     cleaned = _WS_RE.sub(" ", (text or "").strip())
     escaped = html.escape(cleaned, quote=True)
-    # Neutralize Markdown link injection `[text](url)` and table/code formatting
     escaped = escaped.replace("\\", "\\\\")
     escaped = escaped.replace("](", "]\\(")
     for ch in ("[", "]", "`", "|"):
         escaped = escaped.replace(ch, f"\\{ch}")
     return escaped
-
-
-def _trim_paragraph(text: str, max_chars: int = 360) -> str:
-    cleaned = _WS_RE.sub(" ", (text or "").strip())
-    if len(cleaned) <= max_chars:
-        return cleaned
-    window = cleaned[:max_chars]
-    best_end = -1
-    for sep in ("。", "！", "？", "；", ". ", "! ", "? "):
-        idx = window.rfind(sep)
-        if idx >= max_chars // 2:
-            end_pos = idx + len(sep.rstrip())
-            if end_pos > best_end:
-                best_end = end_pos
-    if best_end > 0:
-        return window[:best_end].strip()
-    sp = window.rfind(" ")
-    if sp >= max_chars // 2:
-        return window[:sp].strip() + "..."
-    return window.strip() + "..."
 
 
 def _ensure_sentence_end(text: str) -> str:
@@ -61,25 +41,29 @@ def _ensure_sentence_end(text: str) -> str:
     return s + "。"
 
 
-def _build_item_paragraph(ent: PublishedEntity, domain_labels: dict[str, str]) -> str:
-    """Build a complete one-paragraph 'Core & Characteristics' description for any entity."""
-    if ent.llm and ent.llm.zh_summary.strip():
-        parts = [_ensure_sentence_end(ent.llm.zh_summary)]
-        if ent.llm.manufacturing_takeaway.strip():
-            parts.append(f"产线与工程视角：{_ensure_sentence_end(ent.llm.manufacturing_takeaway)}")
-        return " ".join(parts)
+def _domain_engineering_hint(ent: PublishedEntity) -> str:
+    if ent.manufacturing_score >= 45 or ent.primary_domain == "manufacturing_physical_ai":
+        return "与制造业产线、工业视觉或物理AI场景高度契合，建议纳入工程验证候选"
+    if ent.primary_domain == "computer_vision":
+        return "聚焦视觉感知与多模态理解，可评估向产线外观检测及边缘推理迁移"
+    if ent.primary_domain == "ai_infra":
+        return "聚焦模型推理优化与算力工程底座，有助于降低私有化部署延迟与显存成本"
+    if ent.primary_domain == "llm_agent":
+        return "聚焦大模型能力演进或Agent工程工作流，可评估用于研发提效与智能排障"
+    return "聚焦云原生、数据库或研发架构基础设施，适合关注系统稳定性与可观测性演进"
 
-    desc = _trim_paragraph(ent.description, max_chars=320)
+
+def _synthesize_cn_traits(ent: PublishedEntity, domain_labels: dict[str, str]) -> str:
     type_label = _ENTITY_TYPE_LABELS.get(ent.entity_type, "技术项目")
     dom_label = domain_labels.get(ent.primary_domain, ent.primary_domain)
 
     facts: list[str] = [f"属{dom_label}{type_label}"]
     if ent.language:
-        facts.append(f"主语言 {ent.language}")
+        facts.append(f"主力语言 {ent.language}")
     if ent.license_name and ent.license_name.upper() != "NOASSERTION":
-        facts.append(f"协议 {ent.license_name}")
+        facts.append(f"开源协议 {ent.license_name}")
     if ent.tags:
-        facts.append(f"涉及 {', '.join(ent.tags[:5])}")
+        facts.append(f"核心技术涉及 {', '.join(ent.tags[:5])}")
     if ent.relations:
         targets = [
             r.target_entity_id.replace("repo:slug:", "").replace("repo:ghid:", "GitHub#")
@@ -90,12 +74,30 @@ def _build_item_paragraph(ent: PublishedEntity, domain_labels: dict[str, str]) -
         best_ev = max(ent.community_evidence, key=lambda ev: ev.points)
         facts.append(f"HN 社区获 {best_ev.points} 赞与 {best_ev.comments} 条讨论")
     if ent.resonance_count > 1:
-        facts.append(f"获 {'/'.join(p.value for p in ent.platforms)} 多源共振")
+        facts.append(f"获 {'/'.join(p.value for p in ent.platforms)} 多源共振关注")
 
-    facts_sentence = f"特点与属性：{'，'.join(facts)}。"
-    if desc:
-        return f"{_ensure_sentence_end(desc)} {facts_sentence}"
-    return f"围绕「{ent.title}」展开的公开技术动态。{facts_sentence}"
+    hint = _domain_engineering_hint(ent)
+    return f"特点与工程视角：{'，'.join(facts)}；{hint}。"
+
+
+def _build_item_paragraph(ent: PublishedEntity, domain_labels: dict[str, str]) -> str:
+    """Build a complete one-paragraph Chinese-first 'Core & Characteristics' description."""
+    if ent.llm and ent.llm.zh_summary.strip():
+        parts = [_ensure_sentence_end(ent.llm.zh_summary)]
+        if ent.llm.manufacturing_takeaway.strip():
+            parts.append(f"产线与工程视角：{_ensure_sentence_end(ent.llm.manufacturing_takeaway)}")
+        return " ".join(parts)
+
+    traits = _synthesize_cn_traits(ent, domain_labels)
+    if ent.zh_excerpt.strip():
+        return f"{_ensure_sentence_end(ent.zh_excerpt)} {traits}"
+
+    fallback_core = ent.core_excerpt.strip() or trim_sentence(
+        clean_rss_boilerplate(ent.description), max_chars=360
+    )
+    if fallback_core:
+        return f"{_ensure_sentence_end(fallback_core)} {traits}"
+    return f"围绕「{ent.title}」展开的公开技术动态。{traits}"
 
 
 def _format_entity_link(ent: PublishedEntity) -> str:
@@ -110,6 +112,7 @@ def _format_entity_link(ent: PublishedEntity) -> str:
 def render_markdown_report(bundle: RadarBundle) -> str:
     by_id = {e.entity_id: e for e in bundle.entities}
     domain_labels = {d.key: d.display_name for d in bundle.domains}
+    lt = bundle.llm_telemetry
 
     lines: list[str] = [
         f"# TechPulse Radar 技术情报日报 ({bundle.report_date})",
@@ -120,6 +123,9 @@ def render_markdown_report(bundle: RadarBundle) -> str:
         f"{escape_md_text(bundle.publish_reason)}",
         f"- **有效公开信号**: {bundle.stats.get('total_entities', len(bundle.entities))} 条"
         f"（制造与物理AI相关 ≥30 分: {bundle.stats.get('manufacturing_relevant_count', 0)} 条）",
+        f"- **内容与中文增强**: 状态 `{lt.status}` · 深度正文提取 {lt.deep_context_fetched} 条"
+        f" · LLM增强 {lt.enriched_count} 条 · 中文翻译 {lt.translated_count} 条"
+        + (f"（{escape_md_text(lt.message)}）" if lt.message else ""),
         "",
         "## 高管总览 (Executive Brief)",
         "",

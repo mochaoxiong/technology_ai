@@ -26,11 +26,18 @@ boards:
 llm:
   max_llm_items: 55
   max_total_calls: 56
-  max_input_chars: 1800
-  max_output_tokens: 600
+  max_input_chars: 3200
+  max_output_tokens: 700
   max_retries: 1
-  prompt_version: "v2"
+  prompt_version: "v3"
   schema_version: "v1"
+
+content_enrich:
+  max_items: 68
+  deadline_seconds: 35.0
+  cache_hours: 72
+  translate_enabled: true
+  translate_deadline_seconds: 25.0
 
 checkpoint:
   retention_days: 30

@@ -266,3 +266,143 @@ def test_webhook_deduplication_and_failure_isolation(tmp_path: Path) -> None:
     assert out2.exit_code == 0
     assert out2.manifest_switched is True
     assert out2.notify_status == "failed"
+
+
+def test_anthropic_protocol_and_dotenv_loading(tmp_path: Path, monkeypatch) -> None:
+    import shutil
+
+    from tech_radar.config import load_app_config
+
+    captured_headers: dict[str, str] = {}
+    captured_url: list[str] = []
+
+    def anthropic_handler(req: httpx.Request) -> httpx.Response:
+        captured_headers.update({k.lower(): v for k, v in req.headers.items()})
+        captured_url.append(str(req.url))
+        return httpx.Response(
+            200,
+            json={
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "zh_title": "Claude 测试项目",
+                                "zh_summary": "支持工业缺陷检测。",
+                                "manufacturing_takeaway": "适合部署于产线边缘节点。",
+                            }
+                        ),
+                    }
+                ]
+            },
+        )
+
+    client = LlmClient(
+        api_key="sk-ant-test",
+        base_url="https://api.anthropic.com/v1",
+        model="claude-3-5-sonnet-20241022",
+        protocol="auto",
+        max_retries=0,
+        transport=httpx.MockTransport(anthropic_handler),
+    )
+    assert client.protocol == "anthropic"
+    res = client.chat_json(system_prompt="sys", user_prompt="usr")
+    assert res["zh_title"] == "Claude 测试项目"
+    assert captured_url == ["https://api.anthropic.com/v1/messages"]
+    assert captured_headers.get("x-api-key") == "sk-ant-test"
+    assert captured_headers.get("anthropic-version") == "2023-06-01"
+
+    # Test .env auto-loading without overriding explicit shell env vars
+    cfg_dir = tmp_path / "config"
+    shutil.copytree(Path("config"), cfg_dir)
+    (tmp_path / ".env").write_text(
+        'TECH_RADAR_LLM_MODEL="dotenv-model"\nTECH_RADAR_LLM_PROTOCOL=anthropic\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TECH_RADAR_LLM_MODEL", "shell-override-model")
+    monkeypatch.delenv("TECH_RADAR_LLM_PROTOCOL", raising=False)
+    loaded = load_app_config(cfg_dir)
+    assert loaded.secrets.llm_model == "shell-override-model"
+    assert loaded.secrets.llm_protocol == "anthropic"
+
+
+def test_llm_http_402_fail_fast_with_deep_enrich_and_chinese_fallback(tmp_path: Path) -> None:
+    from tech_radar.adapters.content_enricher import DeepContentEnricher
+    from tech_radar.adapters.http_fetch import PublicFetchClient
+    from tech_radar.adapters.translator import ChineseTranslator
+
+    cfg = load_app_config(Path("config"))
+    paths = PipelinePaths.from_root(tmp_path)
+    llm_calls = [0]
+
+    def llm_402_handler(_req: httpx.Request) -> httpx.Response:
+        llm_calls[0] += 1
+        return httpx.Response(402, json={"error": {"message": "Insufficient Balance"}})
+
+    llm_402 = LlmClient(
+        api_key="sk-empty",
+        base_url="https://api.deepseek.com/v1",
+        model="deepseek-chat",
+        max_total_calls=56,
+        max_retries=1,
+        transport=httpx.MockTransport(llm_402_handler),
+    )
+
+    def net_handler(req: httpx.Request) -> httpx.Response:
+        host = req.headers.get("host", "")
+        if "raw.githubusercontent.com" in host:
+            return httpx.Response(
+                200,
+                text="# VisionRepo\n\nReal-time TensorRT surface defect inspection for factories.",
+            )
+        if "translate.googleapis.com" in host:
+            return httpx.Response(
+                200,
+                text=json.dumps(
+                    [[["面向工厂的实时 TensorRT 表面缺陷检测框架。", "x", None, None, 3]]]
+                ),
+            )
+        return httpx.Response(404)
+
+    pub_client = PublicFetchClient(
+        resolver=lambda _h, _p: ["93.184.216.34"],
+        transport=httpx.MockTransport(net_handler),
+        max_retries=0,
+    )
+    cols = [
+        _SampleCollector("github_trending", Platform.GITHUB, 5),
+        _SampleCollector("github_rising", Platform.GITHUB, 5),
+        _SampleCollector("huggingface_papers", Platform.HUGGINGFACE, 5),
+    ]
+    out = run_pipeline(
+        cfg=cfg,
+        paths=paths,
+        as_of_utc=AS_OF,
+        run_id="r-402-fast",
+        enable_llm=True,
+        enable_deep_enrich=True,
+        enable_translate=True,
+        enable_notify=False,
+        collectors=cols,
+        content_enricher=DeepContentEnricher(pub_client),
+        translator=ChineseTranslator(pub_client),
+        llm_client=llm_402,
+    )
+    assert out.exit_code == 0
+    # Crucial: fail-fast stops after exactly 1 HTTP 402 call (NOT 55!)
+    assert llm_calls[0] == 1
+
+    bundle = RadarBundle.model_validate_json(
+        (paths.site_dir / "releases" / "r-402-fast" / "bundle.json").read_text(encoding="utf-8")
+    )
+    assert bundle.llm_telemetry.status == "error"
+    assert "402" in bundle.llm_telemetry.message
+    assert bundle.llm_telemetry.deep_context_fetched > 0
+    assert bundle.llm_telemetry.translated_count > 0
+    assert any("面向工厂的实时 TensorRT" in e.zh_excerpt for e in bundle.entities)
+
+    report_md = (paths.site_dir / "releases" / "r-402-fast" / "report.md").read_text(
+        encoding="utf-8"
+    )
+    assert "402" in report_md
+    assert "面向工厂的实时 TensorRT 表面缺陷检测框架" in report_md

@@ -90,8 +90,13 @@
     bodyEl.appendChild(pills);
 
     const descSec = createEl(doc, "div", "drawer-section");
-    descSec.appendChild(createEl(doc, "h4", "", "摘要与产线视角"));
-    descSec.appendChild(createEl(doc, "p", "", (ent.llm && ent.llm.zh_summary) ? ent.llm.zh_summary : (ent.description || "暂无详细描述")));
+    descSec.appendChild(createEl(doc, "h4", "", "核心与特点 / 产线视角"));
+    const drawerSummary = (ent.llm && ent.llm.zh_summary)
+      || ent.zh_excerpt
+      || ent.core_excerpt
+      || ent.description
+      || "暂无详细描述";
+    descSec.appendChild(createEl(doc, "p", "", drawerSummary));
     if (ent.llm && ent.llm.manufacturing_takeaway) {
       descSec.appendChild(createEl(doc, "div", "mfg-callout", `产线评估：${ent.llm.manufacturing_takeaway}`));
     }
@@ -259,8 +264,9 @@
         li.appendChild(top);
 
         const descText = (ent.llm && ent.llm.zh_summary)
-          ? ent.llm.zh_summary
-          : trimSentence(ent.description, 320);
+          || ent.zh_excerpt
+          || ent.core_excerpt
+          || trimSentence(ent.description, 320);
         if (descText) {
           li.appendChild(createEl(doc, "p", "signal-desc", descText));
         }
@@ -312,6 +318,20 @@
         tr.appendChild(createEl(doc, "td", "", sr.message || "--"));
         healthBody.appendChild(tr);
       });
+      if (bundle.llm_telemetry) {
+        const lt = bundle.llm_telemetry;
+        const tr = createEl(doc, "tr");
+        tr.appendChild(createEl(doc, "td", "", "content_and_llm"));
+        tr.appendChild(createEl(doc, "td", "", lt.provider || "builtin"));
+        const stTd = createEl(doc, "td");
+        const stCls = lt.status === "ok" ? "pill-ok" : (lt.status === "disabled" ? "pill-neutral" : (lt.status === "partial" ? "pill-warn" : "pill-danger"));
+        stTd.appendChild(createEl(doc, "span", `pill ${stCls}`, lt.status));
+        tr.appendChild(stTd);
+        tr.appendChild(createEl(doc, "td", "", `${lt.enriched_count || 0} / 译${lt.translated_count || 0}`));
+        tr.appendChild(createEl(doc, "td", "", `正文${lt.deep_context_fetched || 0}`));
+        tr.appendChild(createEl(doc, "td", "", lt.message || "--"));
+        healthBody.appendChild(tr);
+      }
     }
   }
 
@@ -331,7 +351,7 @@
       if (platVal !== "all" && !(ent.platforms || []).includes(platVal)) return false;
       if (mfgOnly && ent.manufacturing_score < 30) return false;
       if (q) {
-        const hay = `${ent.title} ${ent.description} ${(ent.tags || []).join(" ")} ${(ent.llm && ent.llm.zh_title) || ""}`.toLowerCase();
+        const hay = `${ent.title} ${ent.description} ${ent.core_excerpt || ""} ${ent.zh_excerpt || ""} ${(ent.tags || []).join(" ")} ${(ent.llm && ent.llm.zh_title) || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

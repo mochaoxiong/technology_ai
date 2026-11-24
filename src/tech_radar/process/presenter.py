@@ -14,6 +14,7 @@ from tech_radar.models import (
     DomainMeta,
     ExecutiveBrief,
     LlmPresentation,
+    LlmTelemetry,
     PublishedEntity,
     PublishStatus,
     RadarBundle,
@@ -35,8 +36,8 @@ def sanitize_public_url(url: str | None) -> str | None:
     return url.strip()
 
 
-def compute_entity_content_hash(ent: CanonicalEntity) -> str:
-    payload = f"{ent.title}\n{ent.description[:600]}\n{','.join(ent.tags[:10])}"
+def compute_entity_content_hash(ent: CanonicalEntity, deep_text: str = "") -> str:
+    payload = f"{ent.title}\n{ent.description[:600]}\n{deep_text[:800]}\n{','.join(ent.tags[:10])}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
@@ -117,6 +118,8 @@ def project_published_entity(ent: CanonicalEntity) -> PublishedEntity:
         community_evidence=safe_evidence,
         near_duplicate_ids=ent.near_duplicate_ids,
         signal_tier=ent.signal_tier,
+        core_excerpt=ent.core_excerpt[:900],
+        zh_excerpt=ent.zh_excerpt[:900],
         llm=ent.llm,
     )
 
@@ -132,17 +135,28 @@ def assemble_radar_bundle(
     boards: dict[str, list[BoardEntry]],
     source_runs: list[SourceRunStatus],
     llm_presentations: dict[str, LlmPresentation] | None = None,
+    core_excerpt_by_id: dict[str, str] | None = None,
+    zh_excerpt_by_id: dict[str, str] | None = None,
+    llm_telemetry: LlmTelemetry | None = None,
     executive_brief: ExecutiveBrief | None = None,
     dropped_private_count: int = 0,
     export_restricted_count: int = 0,
 ) -> RadarBundle:
     report_date = as_of_utc.astimezone(_SHANGHAI_TZ).strftime("%Y-%m-%d")
     pres_map = llm_presentations or {}
+    core_map = core_excerpt_by_id or {}
+    zh_map = zh_excerpt_by_id or {}
 
     published_entities: list[PublishedEntity] = []
     for ent in entities:
-        # Attach read-only LLM expression ONLY, never altering facts, rankings, or tiers
-        copied = ent.model_copy(update={"llm": pres_map.get(ent.entity_id)})
+        # Attach read-only presentation & excerpt fields ONLY; never alters ranks or scores
+        copied = ent.model_copy(
+            update={
+                "llm": pres_map.get(ent.entity_id),
+                "core_excerpt": core_map.get(ent.entity_id, ent.core_excerpt),
+                "zh_excerpt": zh_map.get(ent.entity_id, ent.zh_excerpt),
+            }
+        )
         published_entities.append(project_published_entity(copied))
 
     brief = executive_brief or build_deterministic_brief(entities, boards, report_date)
@@ -184,5 +198,6 @@ def assemble_radar_bundle(
         boards=boards,  # type: ignore[arg-type]
         entities=published_entities,
         source_runs=source_runs,
+        llm_telemetry=llm_telemetry or LlmTelemetry(),
         stats=stats,
     )

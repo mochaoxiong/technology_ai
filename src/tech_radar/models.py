@@ -247,7 +247,26 @@ class CanonicalEntity(BaseModel):
     frontier_reasons: list[str] = Field(default_factory=list)
     velocity: VelocityAssessment = Field(default_factory=VelocityAssessment)
     signal_tier: SignalTier = SignalTier.WATCH
+    core_excerpt: str = ""
+    zh_excerpt: str = ""
     llm: LlmPresentation | None = None
+
+
+class LlmTelemetry(BaseModel):
+    """Explicit observability record for Stage 2.5 deep content & LLM/translation enrichment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["disabled", "ok", "partial", "error"] = "disabled"
+    provider: str = ""
+    model: str = ""
+    protocol: str = ""
+    enriched_count: int = 0
+    cached_count: int = 0
+    failed_count: int = 0
+    deep_context_fetched: int = 0
+    translated_count: int = 0
+    message: str = ""
 
 
 class PublishedEntity(BaseModel):
@@ -285,6 +304,8 @@ class PublishedEntity(BaseModel):
     community_evidence: list[CommunityEvidence]
     near_duplicate_ids: list[str]
     signal_tier: SignalTier
+    core_excerpt: str = ""
+    zh_excerpt: str = ""
     llm: LlmPresentation | None = None
 
 
@@ -336,6 +357,7 @@ class RadarBundle(BaseModel):
     boards: dict[Literal["latest", "hot", "rising", "future"], list[BoardEntry]]
     entities: list[PublishedEntity]
     source_runs: list[SourceRunStatus]
+    llm_telemetry: LlmTelemetry = Field(default_factory=LlmTelemetry)
     stats: dict[str, int]
 
 

@@ -107,6 +107,23 @@ CREATE TABLE IF NOT EXISTS notification_log (
     error_summary TEXT NOT NULL,
     PRIMARY KEY (run_id, channel)
 );
+
+CREATE TABLE IF NOT EXISTS content_cache (
+    entity_id TEXT PRIMARY KEY,
+    source_url TEXT NOT NULL,
+    deep_text TEXT NOT NULL,
+    core_excerpt TEXT NOT NULL,
+    fetched_at_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS translation_cache (
+    text_hash TEXT NOT NULL,
+    target_lang TEXT NOT NULL,
+    translated_text TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL,
+    PRIMARY KEY (text_hash, target_lang)
+);
 """
 
 
@@ -496,6 +513,64 @@ class SqliteStore:
                 presentation.model_dump_json(),
                 fmt_utc(created_at_utc),
             ),
+        )
+
+    def get_content_cache(
+        self,
+        *,
+        entity_id: str,
+        min_fetched_at_utc: datetime,
+    ) -> tuple[str, str] | None:
+        row = self._conn.execute(
+            "SELECT deep_text, core_excerpt FROM content_cache "
+            "WHERE entity_id = ? AND fetched_at_utc >= ?",
+            (entity_id, fmt_utc(min_fetched_at_utc)),
+        ).fetchone()
+        if not row:
+            return None
+        return str(row["deep_text"]), str(row["core_excerpt"])
+
+    def put_content_cache(
+        self,
+        *,
+        entity_id: str,
+        source_url: str,
+        deep_text: str,
+        core_excerpt: str,
+        fetched_at_utc: datetime,
+    ) -> None:
+        self._conn.execute(
+            """
+            INSERT OR REPLACE INTO content_cache (
+                entity_id, source_url, deep_text, core_excerpt, fetched_at_utc
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (entity_id, source_url[:500], deep_text, core_excerpt, fmt_utc(fetched_at_utc)),
+        )
+
+    def get_translation_cache(self, text_hash: str, target_lang: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT translated_text FROM translation_cache WHERE text_hash = ? AND target_lang = ?",
+            (text_hash, target_lang),
+        ).fetchone()
+        return str(row["translated_text"]) if row else None
+
+    def put_translation_cache(
+        self,
+        *,
+        text_hash: str,
+        target_lang: str,
+        translated_text: str,
+        provider: str,
+        created_at_utc: datetime,
+    ) -> None:
+        self._conn.execute(
+            """
+            INSERT OR REPLACE INTO translation_cache (
+                text_hash, target_lang, translated_text, provider, created_at_utc
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (text_hash, target_lang, translated_text, provider, fmt_utc(created_at_utc)),
         )
 
     def get_notification_status(self, run_id: str, channel: str) -> str | None:

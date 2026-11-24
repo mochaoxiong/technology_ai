@@ -38,6 +38,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser("run", help="Run full ingest -> process -> release pipeline")
     p_run.add_argument("--no-llm", action="store_true", help="Disable LLM presentation enrichment")
+    p_run.add_argument(
+        "--no-deep-enrich",
+        action="store_true",
+        help="Disable Stage 2.5 README / Model Card / Article deep content fetching",
+    )
+    p_run.add_argument(
+        "--no-translate",
+        action="store_true",
+        help="Disable automatic Chinese translation fallback for English excerpts",
+    )
     p_run.add_argument("--no-notify", action="store_true", help="Disable post-publish webhook")
     p_run.add_argument(
         "--checkpoint-in", type=Path, default=None, help="Optional checkpoint JSON to hydrate"
@@ -80,6 +90,8 @@ def main(argv: list[str] | None = None) -> int:
             paths=paths,
             run_id=args.run_id,
             enable_llm=not args.no_llm,
+            enable_deep_enrich=not args.no_deep_enrich,
+            enable_translate=not args.no_translate,
             enable_notify=not args.no_notify,
             checkpoint_in=args.checkpoint_in,
             checkpoint_out=args.checkpoint_out,
