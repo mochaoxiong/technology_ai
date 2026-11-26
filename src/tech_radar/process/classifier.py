@@ -62,25 +62,29 @@ class DomainClassifier:
                 raw_score += sum(15 for pat in tiers["medium"] if pat.search(text))
                 raw_score += sum(8 for pat in tiers["weak"] if pat.search(text))
                 if dkey in ent.domain_hints:
-                    raw_score += 25
+                    raw_score += 15
                 scores[dkey] = max(0, min(100, raw_score - penalty))
 
             max_score = max(scores.values()) if scores else 0
-            # Deterministic tie-breaking by tie_break_priority
-            primary = min(
-                scores.keys(),
+            matched = sorted(
+                [
+                    d
+                    for d, drule in self._config.domains.items()
+                    if scores.get(d, 0) >= drule.match_threshold
+                ],
                 key=lambda d: (-scores[d], priority_index.get(d, 999), d),
             )
-            matched = [d for d in self._config.tie_break_priority if scores.get(d, 0) >= 25]
+            primary = matched[0] if matched else "general_tech"
 
             mfg_raw = 0
             mfg_raw += sum(30 for pat in self._mfg_patterns["strong"] if pat.search(text))
             mfg_raw += sum(15 for pat in self._mfg_patterns["medium"] if pat.search(text))
             mfg_raw += sum(8 for pat in self._mfg_patterns["weak"] if pat.search(text))
             if "manufacturing_physical_ai" in ent.domain_hints:
-                mfg_raw += 20
+                mfg_raw += 15
             mfg_score = max(0, min(100, mfg_raw - penalty))
 
+            ent.is_excluded = exclude_hits > 0
             ent.domain_scores = scores
             ent.primary_domain = primary
             ent.matched_domains = matched

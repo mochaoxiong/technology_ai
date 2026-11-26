@@ -304,3 +304,96 @@ def test_latest_rejects_old_trending_and_v2_papers_and_outlier_stability() -> No
         "repo:ghid:50",
     ]
     assert r300k.hotness_score > r150k.hotness_score > r50k.hotness_score
+
+
+def test_overlapping_focus_channels_and_industry_agnostic_global_boards() -> None:
+    cfg = load_app_config(Path("config"))
+    classifier = DomainClassifier(cfg.domains)
+
+    llama_cpp = _repo(
+        "repo:ghid:701",
+        "ggml-org/llama.cpp",
+        "LLM and MLLM local inference in C/C++ with GGUF quantization",
+        stars=136_000.0,
+        created_at=AS_OF - timedelta(days=500),
+        stars_24h=220.0,
+    )
+    graph_rag = _repo(
+        "repo:ghid:702",
+        "org/graphrag-agent",
+        "Knowledge Graph GraphRAG ontology hybrid search for LLM and AI agent orchestration",
+        stars=12_000.0,
+        created_at=AS_OF - timedelta(days=20),
+        stars_24h=310.0,
+    )
+    shirudo = CanonicalEntity(
+        entity_id="article:url:shirudo",
+        entity_type=EntityType.ARTICLE,
+        canonical_url="https://openai.com/index/introducing-shirudo",
+        title="OpenAI and Cisco introduce Shirudo",
+        description="An open-source Linux runtime security patch protection for cloud servers",
+        published_at_utc=AS_OF - timedelta(hours=10),
+        event_at_utc=AS_OF - timedelta(hours=10),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.RSS, Platform.HACKERNEWS],
+        resonance_count=2,
+        tags=["Security"],
+    )
+    timeseries_ml = _repo(
+        "repo:ghid:703",
+        "ml-lab/tab-ts",
+        "Machine learning deep learning time series forecasting and anomaly detection with PyTorch",
+        stars=4_500.0,
+        created_at=AS_OF - timedelta(hours=20),
+        stars_24h=180.0,
+    )
+    factory_cv = _repo(
+        "repo:ghid:704",
+        "factory/aoi-trt",
+        "Industrial vision defect detection and physical AI with TensorRT on assembly line",
+        stars=800.0,
+        created_at=AS_OF - timedelta(hours=12),
+        stars_24h=95.0,
+    )
+    viral_untagged = _repo(
+        "repo:ghid:705",
+        "acme/fast-terminal-mux",
+        "Blazing fast terminal workspace switcher built with zig",
+        stars=28_000.0,
+        created_at=AS_OF - timedelta(days=200),
+        stars_24h=620.0,
+    )
+    crypto_spam = _repo(
+        "repo:ghid:706",
+        "spam/airdrop-coin",
+        "Cryptocurrency memecoin airdrop NFT wallet presale",
+        stars=99_000.0,
+        created_at=AS_OF - timedelta(hours=4),
+        stars_24h=900.0,
+    )
+
+    ents = [llama_cpp, graph_rag, shirudo, timeseries_ml, factory_cv, viral_untagged, crypto_spam]
+    compute_velocities(ents, [], [], AS_OF, cfg.scoring)
+    classifier.classify(ents)
+    compute_hotness_and_frontier(ents, classifier, AS_OF, cfg.scoring)
+    boards = build_boards_and_tiers(ents, AS_OF, cfg.scoring)
+
+    assert "edge_inference" in llama_cpp.matched_domains
+    assert {"kg_rag", "llm_foundation", "ai_agent"} <= set(graph_rag.matched_domains)
+    assert "it_engineering" in shirudo.matched_domains
+    assert "ai_agent" not in shirudo.matched_domains
+    assert "ml_dl_core" in timeseries_ml.matched_domains
+    assert {"manufacturing_physical_ai", "computer_vision", "edge_inference"} <= set(
+        factory_cv.matched_domains
+    )
+
+    # Industry-agnostic general trending repo enters Global Hot & Rising cleanly
+    assert viral_untagged.matched_domains == []
+    assert viral_untagged.primary_domain == "general_tech"
+    assert viral_untagged.entity_id in {b.entity_id for b in boards["hot"]}
+    assert viral_untagged.entity_id in {b.entity_id for b in boards["rising"]}
+
+    # Crypto spam stays strictly excluded even with huge star metrics
+    assert crypto_spam.is_excluded is True
+    assert crypto_spam.entity_id not in {b.entity_id for lst in boards.values() for b in lst}

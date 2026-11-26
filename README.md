@@ -11,12 +11,12 @@
 ```text
 [层1：输入 Ingest]                     [层2：处理 Process]                    [层3：展示 Display]
 ├─ GitHub Trending (daily/weekly)     ├─ 隐私与导出隔离 (private/X硬隔离)      ├─ 不可变发布包 (site/releases/<run_id>/)
-├─ GitHub Search Rising (30天新仓)     ├─ 强类型实体身份 & 跨源共振计数         ├─ 单一原子指针 (site/data/manifest.json)
-├─ HF Daily Papers & Trending Models  ├─ 可审计净增速 (实测delta/有界周期)      ├─ 五扇区交互式 SVG 雷达 + 四维榜单仪表盘
-├─ Hacker News Algolia                ├─ 5大领域 + 制造业场景相关性打分         ├─ 转义安全的每日 Markdown 报告
-├─ arXiv Atom (cv/cl/ai/ro/lg, ≥3.1s) ├─ 4大独立榜单 + 诚实信号分级            └─ 发布后可选通知 (飞书/钉钉/企微)
-├─ 官方工程/视觉/制造 RSS (13源)        └─ 可选 LLM 只读摘要增强 (不改事实排序)
-└─ 可插拔 X (Twitter) 适配器
+├─ GitHub Rising (8组精准新仓检索)    ├─ 强类型实体身份 & 跨源共振计数         ├─ 单一原子指针 (site/data/manifest.json)
+├─ HF Papers / Models / Spaces        ├─ 可审计净增速 (实测delta/有界周期)      ├─ 全网4象限趋势雷达 + 8关注频道切换 UI
+├─ Hacker News & Lobsters (JSON)      ├─ 8大可重叠关注频道 + 制造相关性打分     ├─ 分段中文日报 (全网趋势 + 频道速递)
+├─ arXiv Atom (cv/cl/ai/ro/lg, ≥3.1s) ├─ Stage 2.5 正文提取 & 中文翻译兜底      ├─ 详情抽屉含 Star History 曲线跳转
+├─ 官方工程/KG/研究 RSS (16源)        └─ OpenAI/Anthropic LLM只读精炼(可选)    └─ 发布后可选通知 (飞书/钉钉/企微)
+└─ 可选社区 (V2EX / DailyHotApi / newsnow / X)
 ```
 
 ### 参考的 GitHub 成熟项目设计理念
@@ -30,22 +30,26 @@
 
 ---
 
-## 2. 四维榜单与五扇区说明
+## 2. 全网四维大盘、四象限趋势雷达与 8 个关注频道
 
-### 四张独立榜单（各自拥有明确时间窗、准入资格与排序键）
+### 视角一：🌐 全网技术趋势大盘（不区分行业）
 1. **最新发布 (`Latest`)**：仅收录有真实可验证发布时间且在最近 `72h` 内的技术动态（拒绝老仓上 Trending 或旧论文更新版 `v2` 冒充新品）。
 2. **增长最快 (`Rising`)**：优先基于 SQLite/检查点历史基线在 `[12h, 168h]` 窗内的真实净增速（`measured_delta`，例：`+30.0 stars/day`），无基线时仅允许有界周期增量（`stars_24h` / `stars_7d`）；实测零增长或退星明确拒收，无基线直接显示 `unknown`。
-3. **社区高关注 (`Hot`)**：反映“在已覆盖技术社区中受关注程度”（固定锚点对数归一化 + 跨独立平台共振加成，如 arXiv + HF + HN 计 `共振×3`，同平台多通道不重复计票）。
-4. **未来前沿 (`Future Frontier`)**：要求命中显式前沿证据（`E1` 近期高赞或前沿范式论文、`E2` 近 30 天高增速新仓/趋势模型、`E3` 前沿实验室 14 天内前沿发布）。
+3. **社区高关注 (`Hot`)**：反映“在已覆盖技术社区中受关注程度”（固定锚点对数归一化 + 跨独立平台共振加成，如 arXiv + HF + HN/Lobsters 计 `共振×3`，同平台多通道不重复计票）。
+4. **未来前沿 (`Future Frontier`)**：要求命中显式前沿证据（`E1` 近期高赞或前沿范式论文、`E2` 近 30 天高增速新仓/趋势模型·Space、`E3` 前沿实验室 14 天内前沿发布）。
+5. **四象限趋势雷达**：以 `增长最快 Rising / 当前最火 Hot / 最新发布 Latest / 未来前沿 Future` 为 4 象限，以 `重点评估 Deep-Eval / 持续跟踪 Track / 早期观察 Watch / 远期风向 Horizon` 为 4 环带；切换顶部关注频道时雷达与四维榜单同步重算刷新。
 
-### 五大领域（与 SVG 雷达 5 扇区 1:1 映射）
-1. `manufacturing_physical_ai`（制造与物理AI：缺陷检测、表面质检、预测性维护、具身机器人、OPC-UA/MES/SCADA、边缘计算）
-2. `computer_vision`（计算机视觉：目标检测、分割、OCR、VLM、3D 重建、TensorRT/ONNX/OpenVINO）
-3. `llm_agent`（大模型与 Agent：推理模型、RAG、微调、MCP、Tool Use）
-4. `ai_infra`（AI 工程与算力：vLLM、SGLang、量化、评测、MLOps）
-5. `it_engineering`（IT 与研发架构：云原生、Kubernetes、数据库、安全、研发效能）
+### 视角二：8 个可重叠关注频道（Watchlist，在 `config/domains.yaml` 可随时增删）
+1. 🤖 `ai_agent`（**AI Agent**：多智能体编排、MCP/Skills、Coding Agent、Browser/Computer Use）
+2. 🧠 `llm_foundation`（**基础大模型**：基座模型、微调对齐 LoRA/DPO/GRPO、推理模型、MoE）
+3. 📱 `edge_inference`（**端侧大模型与算力加速**：SLM/GGUF、量化剪枝、llama.cpp/vLLM/SGLang/OpenVINO/TensorRT、本地私有化推理）
+4. 👁️ `computer_vision`（**计算机视觉与多模态**：目标检测、分割、OCR、VLM、3D 重建、工业外观检测）
+5. 📊 `ml_dl_core`（**机器学习与深度学习**：经典 ML/表格建模、时序预测、异常检测、GNN、强化学习、PyTorch）
+6. 🕸️ `kg_rag`（**知识图谱与RAG**：Knowledge Graph、GraphRAG/LightRAG、本体建模、向量与混合检索、文档解析）
+7. 🏭 `manufacturing_physical_ai`（**制造业与工业物理AI**：产线自动化、工业视觉质检、预测性维护、机器人/VLA、仿真、OPC-UA/PLC/MES）
+8. 🖥️ `it_engineering`（**IT架构与系统工程**：云原生/K8s、数据库、Linux/运行时安全、DevOps/SRE、可观测性）
 
-> **诚实分级声明**：雷达图同心环（`deep_eval` / `track` / `watch` / `horizon`）仅反映公开技术信号与领域相关性，不代表已通过企业开源许可证合规、产线软件兼容性或安全评审。
+> **诚实分级声明**：雷达图同心环（`deep_eval` / `track` / `watch` / `horizon`）仅反映公开技术信号强度与关注频道匹配度，不代表已通过企业开源许可证合规、产线软件兼容性或安全评审。
 
 ---
 
@@ -83,10 +87,11 @@ tech-radar rollback --run-id <RUN_ID>
 
 ---
 
-## 4. X (Twitter) 与 LLM / Webhook 可选配置
+## 4. 社区热榜、X (Twitter) 与 LLM / Webhook 可选配置
 
+- **可选社区与热榜适配器**：在 `config/sources.yaml` 中内置 `lobsters`（已默认启用 JSON 热榜）与 `v2ex_hot`（中文社区热门，按节点白名单过滤）、`external_hotlist`（兼容自部署 `DailyHotApi` / `newsnow` JSON 接口）。
 - **X 适配器**：在 `config/sources.yaml` 配置 `x.mode: auto`，按优先级支持 `X_BEARER_TOKEN`（官方按量计费 API v2）、`TAVILY_API_KEY`（索引检索，无完整时间线或可比互动指标）或自定义合规 `custom_rss_urls`。默认 `allow_public_export: false`，即使本地启用也不写入公开网页或 Git 归档。
-- **LLM 只读增强**：设置 `TECH_RADAR_LLM_API_KEY`、`TECH_RADAR_LLM_BASE_URL`（支持 OpenAI / DeepSeek / Qwen / 本地 Ollama 配合 `TECH_RADAR_ALLOW_LOCAL_LLM=1`）和 `TECH_RADAR_LLM_MODEL`。仅补充中文摘要与产线评估视角，绝不篡改排名、指标或分级。
+- **Stage 2.5 中文增强与 LLM 只读精炼**：默认内置 GitHub README / HF Model·Space Card / 文章正文提取及 SQLite 缓存中文翻译；配置 `.env` 中的 `TECH_RADAR_LLM_API_KEY`、`TECH_RADAR_LLM_BASE_URL`、`TECH_RADAR_LLM_MODEL` 与 `TECH_RADAR_LLM_PROTOCOL`（支持 OpenAI 兼容与 Anthropic `/v1/messages` 双协议，或本地 Ollama 配合 `TECH_RADAR_ALLOW_LOCAL_LLM=1`）即可由大模型精炼高管级中文点评，仅补充表达层摘要，绝不篡改排名、指标或分级。
 - **Webhook 推送**：设置 `TECH_RADAR_WEBHOOK_URL` 与 `TECH_RADAR_WEBHOOK_CHANNEL`（`feishu` / `dingtalk` / `wecom` / `generic`），仅在发布指针原子切换成功后触发，按 `(run_id, channel)` 去重。
 
 ---

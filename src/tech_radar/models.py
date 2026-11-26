@@ -13,6 +13,9 @@ class Platform(StrEnum):
     GITHUB = "github"
     HUGGINGFACE = "huggingface"
     HACKERNEWS = "hackernews"
+    LOBSTERS = "lobsters"
+    V2EX = "v2ex"
+    COMMUNITY = "community"
     ARXIV = "arxiv"
     RSS = "rss"
     X = "x"
@@ -22,6 +25,7 @@ class EntityType(StrEnum):
     REPO = "repo"
     PAPER = "paper"
     MODEL = "model"
+    SPACE = "space"
     ARTICLE = "article"
     POST = "post"
     DISCUSSION = "discussion"
@@ -237,8 +241,9 @@ class CanonicalEntity(BaseModel):
     near_duplicate_ids: list[str] = Field(default_factory=list)
 
     # Filled by classifier / velocity / boards
+    is_excluded: bool = False
     domain_scores: dict[str, int] = Field(default_factory=dict)
-    primary_domain: str = "it_engineering"
+    primary_domain: str = "general_tech"
     matched_domains: list[str] = Field(default_factory=list)
     domain_relevance: int = 0
     manufacturing_score: int = 0
@@ -339,6 +344,8 @@ class DomainMeta(BaseModel):
     key: str
     display_name: str
     sector_index: int
+    icon: str = ""
+    description: str = ""
 
 
 class RadarBundle(BaseModel):

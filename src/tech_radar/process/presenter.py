@@ -167,6 +167,8 @@ def assemble_radar_bundle(
                 key=dkey,
                 display_name=drule.display_name,
                 sector_index=drule.sector_index,
+                icon=drule.icon,
+                description=drule.description,
             )
             for dkey, drule in domains_cfg.domains.items()
         ],
@@ -185,6 +187,16 @@ def assemble_radar_bundle(
             1 for e in published_entities if e.manufacturing_score >= 30
         ),
     }
+    for dkey in domains_cfg.domains:
+        if dkey == "manufacturing_physical_ai":
+            cnt = sum(
+                1
+                for e in published_entities
+                if dkey in e.matched_domains or e.manufacturing_score >= 30
+            )
+        else:
+            cnt = sum(1 for e in published_entities if dkey in e.matched_domains)
+        stats[f"channel_{dkey}_count"] = cnt
 
     return RadarBundle(
         schema_version=1,

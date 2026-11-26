@@ -262,12 +262,13 @@ def test_real_node_dom_xss_and_markdown_structural_safety(tmp_path: Path) -> Non
     bundle = RadarBundle.model_validate_json(bundle_path.read_text(encoding="utf-8"))
     report_md = render_markdown_report(bundle)
 
-    # 1. Verify Markdown safety & rich per-item paragraph presence
+    # 1. Verify Markdown safety & rich per-item paragraph presence across Global & Channel sections
     assert not re.search(r"<(?:script|img|iframe|svg|object|embed)\b", report_md, re.I)
     assert "](javascript:" not in report_md.lower()
     assert "&lt;script&gt;" in report_md
     assert "**核心与特点**：" in report_md
-    assert "(Latest ≤72h)" in report_md  # normal prose parentheses stay clean
+    assert "(Latest ≤72h)" in report_md
+    assert "## 第二部分：自选关注频道速递" in report_md
 
     # 2. Execute actual site/assets/radar.js + site/assets/app.js in Node against real DOM harness!
     node_script = tmp_path / "verify_dom.cjs"
@@ -331,8 +332,10 @@ class FakeDocument {
     const ids = [
       "badge-report-date", "badge-freshness", "badge-publish-status",
       "degraded-banner", "error-banner", "brief-source-tag", "brief-headline",
-      "brief-highlights", "brief-mfg-box", "kpi-grid", "list-latest", "list-rising",
-      "list-hot", "list-future", "tech-radar-svg", "radar-tooltip", "radar-side-summary",
+      "brief-highlights", "brief-mfg-box", "kpi-grid", "channel-bar", "active-channel-desc",
+      "boards-channel-summary", "list-latest", "list-rising",
+      "list-hot", "list-future", "tech-radar-svg", "radar-heading", "radar-legend",
+      "radar-tooltip", "radar-side-summary",
       "explorer-tbody", "health-tbody", "search-input", "filter-domain", "filter-tier",
       "filter-platform", "filter-mfg-only", "board-domain-filters",
       "detail-drawer", "drawer-backdrop", "drawer-title", "drawer-body"
@@ -363,7 +366,12 @@ const appMod = require(process.argv[3]);
 const bundle = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
 
 const doc = new FakeDocument();
-appMod.renderBundle(doc, bundle, { boardDomain: "all", boardsMfgOnly: false });
+appMod.renderBundle(doc, bundle, { activeChannel: "all", boardsMfgOnly: false });
+appMod.renderBundle(
+  doc,
+  bundle,
+  { activeChannel: "manufacturing_physical_ai", boardsMfgOnly: false }
+);
 
 // Also trigger drawer open on the XSS entity
 const xssEnt = bundle.entities.find((e) => e.title.includes("<script>"));

@@ -10,6 +10,7 @@ from tech_radar.models import (
     BoardEntry,
     CanonicalEntity,
     EntityType,
+    Platform,
     SignalTier,
     VelocityBasis,
     VelocityStatus,
@@ -53,19 +54,27 @@ def compute_hotness_and_frontier(
         elif ent.entity_type == EntityType.PAPER:
             upv = float(ent.metrics.get("upvotes", 0.0))
             base = _log_norm(upv, ha.hf_upvotes, 76.0)
-        elif ent.entity_type == EntityType.MODEL:
+        elif ent.entity_type in {EntityType.MODEL, EntityType.SPACE}:
             likes = float(ent.metrics.get("likes", 0.0))
             base = _log_norm(likes, ha.hf_likes, 76.0)
         elif ent.entity_type == EntityType.DISCUSSION:
             pts = float(ent.metrics.get("points", 0.0))
-            base = _log_norm(pts, ha.hn_points, 76.0)
+            anchor = (
+                ha.lobsters_points
+                if (Platform.LOBSTERS in ent.platforms and Platform.HACKERNEWS not in ent.platforms)
+                else ha.hn_points
+            )
+            base = _log_norm(pts, anchor, 76.0)
         else:
-            # RSS / X post baseline + any HN community points
+            # RSS / Community / X post baseline
             base = min(35.0, ha.rss_base)
 
         if ent.community_evidence:
-            best_hn_pts = max(ev.points for ev in ent.community_evidence)
-            base = min(76.0, base + _log_norm(float(best_hn_pts), ha.hn_points, 24.0))
+            best_ev = max(ent.community_evidence, key=lambda ev: ev.points)
+            ev_anchor = (
+                ha.lobsters_points if best_ev.platform == Platform.LOBSTERS else ha.hn_points
+            )
+            base = min(76.0, base + _log_norm(float(best_ev.points), ev_anchor, 24.0))
 
         resonance_bonus = min(24.0, max(0, ent.resonance_count - 1) * 12.0)
         ent.hotness_score = round(min(100.0, base + resonance_bonus), 2)
@@ -90,13 +99,13 @@ def compute_hotness_and_frontier(
             and future_upper >= created >= new_repo_cutoff
             and ent.metrics.get("stars_total", 0.0) >= b_cfg.future_new_repo_min_stars
         )
-        is_early_model = (
-            ent.entity_type == EntityType.MODEL
+        is_early_hf = (
+            ent.entity_type in {EntityType.MODEL, EntityType.SPACE}
             and created is not None
             and future_upper >= created >= new_repo_cutoff
             and ent.metrics.get("hf_trending_score", 0.0) > 0.0
         )
-        if is_early_repo or is_early_model:
+        if is_early_repo or is_early_hf:
             reasons.append("E2_early_breakout")
 
         if (
@@ -116,7 +125,7 @@ def compute_hotness_and_frontier(
             fscore += min(25.0, ent.metrics.get("upvotes", 0.0) * 0.5)
             if is_early_repo:
                 fscore += min(25.0, _log_norm(ent.metrics.get("stars_total", 0.0), 5000.0, 25.0))
-            if is_early_model:
+            if is_early_hf:
                 fscore += min(
                     25.0, _log_norm(ent.metrics.get("hf_trending_score", 0.0), 500.0, 25.0)
                 )
@@ -130,6 +139,32 @@ def _has_positive_engagement(ent: CanonicalEntity) -> bool:
     return bool(ent.community_evidence and max(e.points for e in ent.community_evidence) > 0)
 
 
+def _eligible_global(ent: CanonicalEntity, min_rel: int) -> bool:
+    """Allow both focus-channel matches AND general industry-agnostic tech trends; reject spam."""
+    if ent.is_excluded:
+        return False
+    if ent.domain_relevance >= min_rel or ent.resonance_count >= 2:
+        return True
+    m = ent.metrics
+    if ent.entity_type == EntityType.REPO and (
+        m.get("stars_total", 0.0) >= 500.0
+        or m.get("stars_24h", 0.0) >= 30.0
+        or m.get("stars_7d", 0.0) >= 100.0
+    ):
+        return True
+    if ent.entity_type == EntityType.DISCUSSION:
+        if Platform.LOBSTERS in ent.platforms:
+            return m.get("points", 0.0) >= 25.0
+        if Platform.V2EX in ent.platforms:
+            return m.get("points", 0.0) >= 20.0
+        return m.get("points", 0.0) >= 60.0
+    if ent.entity_type in {EntityType.MODEL, EntityType.SPACE} and (
+        m.get("likes", 0.0) >= 50.0 or m.get("hf_trending_score", 0.0) >= 20.0
+    ):
+        return True
+    return bool(ent.entity_type == EntityType.PAPER and m.get("upvotes", 0.0) >= 10.0)
+
+
 def _metric_summary(ent: CanonicalEntity) -> str:
     parts: list[str] = []
     if "stars_total" in ent.metrics:
@@ -139,13 +174,22 @@ def _metric_summary(ent: CanonicalEntity) -> str:
     if "likes" in ent.metrics:
         parts.append(f"♥ {int(ent.metrics['likes'])} likes")
     if "points" in ent.metrics:
-        parts.append(f"HN {int(ent.metrics['points'])} pts")
+        pts = int(ent.metrics["points"])
+        if Platform.LOBSTERS in ent.platforms and Platform.HACKERNEWS not in ent.platforms:
+            parts.append(f"Lobsters {pts} pts")
+        elif Platform.V2EX in ent.platforms and Platform.HACKERNEWS not in ent.platforms:
+            parts.append(f"V2EX {pts} 回复")
+        else:
+            parts.append(f"HN {pts} pts")
     if ent.community_evidence:
-        best = max(e.points for e in ent.community_evidence)
-        parts.append(f"HN +{best} pts")
+        best_ev = max(ent.community_evidence, key=lambda ev: ev.points)
+        ev_label = "Lobsters" if best_ev.platform == Platform.LOBSTERS else "HN"
+        parts.append(f"{ev_label} +{best_ev.points} pts")
     if ent.resonance_count > 1:
         parts.append(f"共振×{ent.resonance_count}")
-    return " · ".join(parts) if parts else f"领域相关 {ent.domain_relevance}"
+    if parts:
+        return " · ".join(parts)
+    return f"频道匹配 {ent.domain_relevance}" if ent.matched_domains else "全网趋势"
 
 
 def build_boards_and_tiers(
@@ -166,7 +210,7 @@ def build_boards_and_tiers(
     latest_cands = [
         e
         for e in entities
-        if e.domain_relevance >= min_rel
+        if _eligible_global(e, min_rel)
         and e.event_at_utc is not None
         and latest_low <= e.event_at_utc.astimezone(UTC) <= latest_high
     ]
@@ -174,6 +218,7 @@ def build_boards_and_tiers(
         key=lambda e: (
             -(e.event_at_utc.astimezone(UTC).timestamp() if e.event_at_utc else 0.0),
             -e.domain_relevance,
+            -e.hotness_score,
             e.entity_id,
         )
     )
@@ -193,7 +238,7 @@ def build_boards_and_tiers(
     hot_cands = [
         e
         for e in entities
-        if e.domain_relevance >= min_rel
+        if _eligible_global(e, min_rel)
         and e.activity_at_utc.astimezone(UTC) >= hot_low
         and (_has_positive_engagement(e) or e.resonance_count >= 2)
     ]
@@ -225,7 +270,7 @@ def build_boards_and_tiers(
     rising_cands = [
         e
         for e in entities
-        if e.domain_relevance >= min_rel
+        if _eligible_global(e, min_rel)
         and e.velocity.status
         in {VelocityStatus.MEASURED_POSITIVE, VelocityStatus.SOURCE_PERIOD_POSITIVE}
         and e.velocity.velocity_score is not None
@@ -250,7 +295,7 @@ def build_boards_and_tiers(
 
     # 4. Future board
     future_cands = [
-        e for e in entities if e.domain_relevance >= min_rel and bool(e.frontier_reasons)
+        e for e in entities if _eligible_global(e, min_rel) and bool(e.frontier_reasons)
     ]
     future_cands.sort(
         key=lambda e: (
@@ -275,11 +320,16 @@ def build_boards_and_tiers(
     # Assign deterministic non-conflicting signal_tier top-down
     for ent in entities:
         vscore = ent.velocity.velocity_score or 0.0
+        if ent.is_excluded:
+            ent.signal_tier = SignalTier.WATCH
+            continue
         if (
-            ent.domain_relevance >= 40
-            and (ent.manufacturing_score >= 45 or ent.resonance_count >= 2)
-            and (ent.hotness_score >= 45.0 or vscore >= 45.0)
-        ):
+            (
+                ent.domain_relevance >= 40
+                and (ent.manufacturing_score >= 45 or ent.resonance_count >= 2)
+            )
+            or (ent.resonance_count >= 2 and (ent.hotness_score >= 45.0 or vscore >= 45.0))
+        ) and (ent.hotness_score >= 45.0 or vscore >= 45.0):
             ent.signal_tier = SignalTier.DEEP_EVAL
         elif ent.hotness_score >= 38.0 or vscore >= 40.0:
             ent.signal_tier = SignalTier.TRACK

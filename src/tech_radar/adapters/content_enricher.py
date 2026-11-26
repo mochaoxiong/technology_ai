@@ -279,16 +279,21 @@ class DeepContentEnricher:
                         break
             return ent.canonical_url, fallback_clean[:1200], trim_sentence(fallback_clean, 460)
 
-        if ent.entity_type == EntityType.MODEL:
-            model_id = ent.entity_id.removeprefix("model:hf:")
-            url = f"https://huggingface.co/{model_id}/raw/main/README.md"
+        if ent.entity_type in {EntityType.MODEL, EntityType.SPACE}:
+            hf_id = ent.entity_id.removeprefix("model:hf:").removeprefix("space:hf:")
+            url = (
+                f"https://huggingface.co/spaces/{hf_id}/raw/main/README.md"
+                if ent.entity_type == EntityType.SPACE
+                else f"https://huggingface.co/{hf_id}/raw/main/README.md"
+            )
+            label = "Space Card" if ent.entity_type == EntityType.SPACE else "Model Card"
             try:
                 resp = self._fetcher.get(url, deadline_monotonic=deadline_monotonic)
                 if resp.status_code == 200 and resp.content:
                     deep, excerpt = extract_readme_context(resp.text)
                     if excerpt:
                         merged_deep = (
-                            f"Model meta: {fallback_clean}\nModel Card: {deep}"
+                            f"{label} meta: {fallback_clean}\n{label}: {deep}"
                             if fallback_clean
                             else deep
                         )

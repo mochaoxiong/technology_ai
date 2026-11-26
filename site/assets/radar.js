@@ -2,7 +2,12 @@
   "use strict";
 
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const SECTOR_COLORS = ["#10b981", "#38bdf8", "#a78bfa", "#f59e0b", "#60a5fa"];
+  const QUADRANTS = [
+    { key: "rising", label: "🚀 增长最快 Rising", shortLabel: "增长最快 Rising", color: "#10b981" },
+    { key: "future", label: "🔭 未来前沿 Future", shortLabel: "未来前沿 Future", color: "#a78bfa" },
+    { key: "latest", label: "⚡ 最新发布 Latest", shortLabel: "最新发布 Latest", color: "#38bdf8" },
+    { key: "hot", label: "🔥 当前最火 Hot", shortLabel: "当前最火 Hot", color: "#f59e0b" }
+  ];
   const RING_ORDER = ["deep_eval", "track", "watch", "horizon"];
   const RING_LABELS = {
     deep_eval: "重点评估 Deep-Eval",
@@ -30,7 +35,27 @@
     return (h >>> 0) / 4294967295;
   }
 
-  function renderTechRadar(svg, bundle, onSelectEntity, tooltipEl, sideContainer) {
+  function resolveQuadrantBuckets(bundle, channelBoards) {
+    const byId = new Map((bundle.entities || []).map((e) => [e.entity_id, e]));
+    const buckets = { rising: [], future: [], latest: [], hot: [] };
+    const seen = new Set();
+
+    const sourceBoards = channelBoards || (bundle.boards || {});
+    for (let rankIdx = 0; rankIdx < 15; rankIdx++) {
+      QUADRANTS.forEach((q) => {
+        const list = sourceBoards[q.key] || [];
+        if (rankIdx >= list.length) return;
+        const entry = list[rankIdx];
+        const ent = entry.entity || byId.get(entry.entity_id);
+        if (!ent || seen.has(ent.entity_id)) return;
+        seen.add(ent.entity_id);
+        buckets[q.key].push({ ent, entry });
+      });
+    }
+    return buckets;
+  }
+
+  function renderTechRadar(svg, bundle, onSelectEntity, tooltipEl, sideContainer, activeChannel, channelBoards) {
     if (!svg || !bundle) return;
     const doc = svg.ownerDocument;
     while (svg.firstChild) svg.removeChild(svg.firstChild);
@@ -40,7 +65,6 @@
     const maxR = 290;
     const ringRadii = [82, 152, 222, maxR];
 
-    // Draw concentric rings
     for (let i = ringRadii.length - 1; i >= 0; i--) {
       const r = ringRadii[i];
       svg.appendChild(svgEl(doc, "circle", {
@@ -61,13 +85,10 @@
       svg.appendChild(lbl);
     }
 
-    const domains = (bundle.domains || []).slice().sort((a, b) => a.sector_index - b.sector_index);
-    const sectorCount = Math.max(1, domains.length);
-    const sectorSpan = (Math.PI * 2) / sectorCount;
+    const sectorSpan = (Math.PI * 2) / QUADRANTS.length;
     const baseAngle = -Math.PI / 2;
 
-    // Sector dividers and outer labels
-    domains.forEach((dom, idx) => {
+    QUADRANTS.forEach((q, idx) => {
       const angle = baseAngle + idx * sectorSpan;
       const x2 = cx + Math.cos(angle) * maxR;
       const y2 = cy + Math.sin(angle) * maxR;
@@ -77,107 +98,130 @@
       }));
 
       const midAngle = angle + sectorSpan / 2;
-      const lx = cx + Math.cos(midAngle) * (maxR + 34);
-      const ly = cy + Math.sin(midAngle) * (maxR + 28);
+      const lx = cx + Math.cos(midAngle) * (maxR + 38);
+      const ly = cy + Math.sin(midAngle) * (maxR + 26);
       const label = svgEl(doc, "text", {
         x: lx.toFixed(1),
         y: ly.toFixed(1),
-        fill: SECTOR_COLORS[idx % SECTOR_COLORS.length],
+        fill: q.color,
         "font-size": 13,
         "font-weight": 700,
         "text-anchor": "middle"
       });
-      label.textContent = dom.display_name;
+      label.textContent = q.label;
       svg.appendChild(label);
     });
 
-    // Plot up to top 60 relevant items cleanly with deterministic spiral collision avoidance
-    const candidates = (bundle.entities || [])
-      .filter((e) => (e.domain_relevance || 0) >= 25)
-      .slice()
-      .sort((a, b) => (b.hotness_score + b.manufacturing_score * 0.4) - (a.hotness_score + a.manufacturing_score * 0.4))
-      .slice(0, 60);
-
-    const domainIndex = new Map(domains.map((d, i) => [d.key, i]));
+    const domainNameMap = new Map((bundle.domains || []).map((d) => [d.key, d.display_name]));
+    const buckets = resolveQuadrantBuckets(bundle, channelBoards);
     const placed = [];
 
-    candidates.forEach((ent) => {
-      const sIdx = domainIndex.has(ent.primary_domain) ? domainIndex.get(ent.primary_domain) : 0;
-      const rIdx = Math.max(0, RING_ORDER.indexOf(ent.signal_tier));
-      const innerR = rIdx === 0 ? 18 : ringRadii[rIdx - 1] + 10;
-      const outerR = ringRadii[rIdx] - 10;
-      const startA = baseAngle + sIdx * sectorSpan + 0.12;
-      const endA = baseAngle + (sIdx + 1) * sectorSpan - 0.12;
+    QUADRANTS.forEach((q, sIdx) => {
+      const qItems = buckets[q.key] || [];
+      qItems.forEach(({ ent, entry }) => {
+        const rIdx = Math.max(0, RING_ORDER.indexOf(ent.signal_tier));
+        const innerR = rIdx === 0 ? 18 : ringRadii[rIdx - 1] + 10;
+        const outerR = ringRadii[rIdx] - 10;
+        const startA = baseAngle + sIdx * sectorSpan + 0.12;
+        const endA = baseAngle + (sIdx + 1) * sectorSpan - 0.12;
 
-      const h1 = hashDeterministic(ent.entity_id + ":r");
-      const h2 = hashDeterministic(ent.entity_id + ":a");
-      let r = innerR + h1 * Math.max(8, outerR - innerR);
-      let a = startA + h2 * Math.max(0.1, endA - startA);
-      let px = cx + Math.cos(a) * r;
-      let py = cy + Math.sin(a) * r;
+        const h1 = hashDeterministic(ent.entity_id + ":" + q.key + ":r");
+        const h2 = hashDeterministic(ent.entity_id + ":" + q.key + ":a");
+        let r = innerR + h1 * Math.max(8, outerR - innerR);
+        let a = startA + h2 * Math.max(0.1, endA - startA);
+        let px = cx + Math.cos(a) * r;
+        let py = cy + Math.sin(a) * r;
 
-      // Simple deterministic collision relaxation inside same sector/ring
-      for (let step = 0; step < 18; step++) {
-        const hit = placed.some((p) => ((p.x - px) ** 2 + (p.y - py) ** 2) < 196);
-        if (!hit) break;
-        a = startA + ((h2 + step * 0.17) % 1) * Math.max(0.1, endA - startA);
-        r = innerR + ((h1 + step * 0.23) % 1) * Math.max(8, outerR - innerR);
-        px = cx + Math.cos(a) * r;
-        py = cy + Math.sin(a) * r;
-      }
-      placed.push({ x: px, y: py, ent });
+        for (let step = 0; step < 18; step++) {
+          const hit = placed.some((p) => ((p.x - px) ** 2 + (p.y - py) ** 2) < 196);
+          if (!hit) break;
+          a = startA + ((h2 + step * 0.17) % 1) * Math.max(0.1, endA - startA);
+          r = innerR + ((h1 + step * 0.23) % 1) * Math.max(8, outerR - innerR);
+          px = cx + Math.cos(a) * r;
+          py = cy + Math.sin(a) * r;
+        }
+        placed.push({ x: px, y: py, ent });
 
-      const color = SECTOR_COLORS[sIdx % SECTOR_COLORS.length];
-      const g = svgEl(doc, "g", { style: "cursor:pointer" });
-      const radius = ent.manufacturing_score >= 40 ? 7.5 : 5.5;
-      const circle = svgEl(doc, "circle", {
-        cx: px.toFixed(1),
-        cy: py.toFixed(1),
-        r: radius,
-        fill: color,
-        stroke: "#0b111b",
-        "stroke-width": 1.5
-      });
-      g.appendChild(circle);
+        const g = svgEl(doc, "g", { style: "cursor:pointer" });
+        const radius = ent.resonance_count >= 2 ? 7.5 : 5.5;
+        const circle = svgEl(doc, "circle", {
+          cx: px.toFixed(1),
+          cy: py.toFixed(1),
+          r: radius,
+          fill: q.color,
+          stroke: "#0b111b",
+          "stroke-width": 1.5
+        });
+        g.appendChild(circle);
 
-      g.addEventListener("mouseenter", () => {
-        if (!tooltipEl) return;
-        tooltipEl.replaceChildren();
-        const t1 = doc.createElement("strong");
-        t1.textContent = (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title;
-        const t2 = doc.createElement("div");
-        t2.textContent = `${RING_LABELS[ent.signal_tier] || ent.signal_tier} · 制造度 ${ent.manufacturing_score} · 热度 ${ent.hotness_score}`;
-        tooltipEl.appendChild(t1);
-        tooltipEl.appendChild(t2);
-        tooltipEl.style.left = `${Math.min(620, Math.max(12, px + 14))}px`;
-        tooltipEl.style.top = `${Math.max(12, py - 18)}px`;
-        tooltipEl.classList.remove("hidden");
+        g.addEventListener("mouseenter", () => {
+          if (!tooltipEl) return;
+          tooltipEl.replaceChildren();
+          const t1 = doc.createElement("strong");
+          t1.textContent = (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title;
+          const matchedNames = (ent.matched_domains || [])
+            .slice(0, 2)
+            .map((k) => domainNameMap.get(k) || k)
+            .join(" / ") || "全网趋势";
+          const mfgBit = (ent.manufacturing_score || 0) >= 30 ? ` · 制造 ${ent.manufacturing_score}` : "";
+          const t2 = doc.createElement("div");
+          t2.textContent = `${q.shortLabel} · ${RING_LABELS[ent.signal_tier] || ent.signal_tier} · ${matchedNames}${mfgBit}`;
+          const t3 = doc.createElement("div");
+          t3.textContent = `${entry.metric_summary || ""} · ${entry.basis_badge || ""}`.replace(/^ · | · $/g, "");
+          tooltipEl.appendChild(t1);
+          tooltipEl.appendChild(t2);
+          tooltipEl.appendChild(t3);
+          tooltipEl.style.left = `${Math.min(620, Math.max(12, px + 14))}px`;
+          tooltipEl.style.top = `${Math.max(12, py - 18)}px`;
+          tooltipEl.classList.remove("hidden");
+        });
+        g.addEventListener("mouseleave", () => {
+          if (tooltipEl) tooltipEl.classList.add("hidden");
+        });
+        g.addEventListener("click", () => {
+          if (onSelectEntity) onSelectEntity(ent);
+        });
+        svg.appendChild(g);
       });
-      g.addEventListener("mouseleave", () => {
-        if (tooltipEl) tooltipEl.classList.add("hidden");
-      });
-      g.addEventListener("click", () => {
-        if (onSelectEntity) onSelectEntity(ent);
-      });
-      svg.appendChild(g);
     });
+
+    const chDesc = activeChannel && activeChannel !== "all"
+      ? (domainNameMap.get(activeChannel) || activeChannel)
+      : "全网大盘";
+    const heading = doc.getElementById("radar-heading");
+    if (heading) {
+      heading.textContent = `四象限趋势雷达（${chDesc} · ${placed.length} 项）`;
+    }
+
+    const legend = doc.getElementById("radar-legend");
+    if (legend) {
+      legend.replaceChildren();
+      QUADRANTS.forEach((q) => {
+        const span = doc.createElement("span");
+        span.className = "pill pill-neutral";
+        span.style.borderColor = q.color;
+        span.style.color = q.color;
+        span.textContent = q.shortLabel;
+        legend.appendChild(span);
+      });
+    }
 
     if (sideContainer) {
       sideContainer.replaceChildren();
-      domains.forEach((dom, idx) => {
+      QUADRANTS.forEach((q) => {
         const box = doc.createElement("div");
         box.className = "radar-sector-box";
         const h4 = doc.createElement("h4");
-        h4.style.color = SECTOR_COLORS[idx % SECTOR_COLORS.length];
-        const items = candidates.filter((e) => e.primary_domain === dom.key);
-        h4.textContent = `${dom.display_name} (${items.length})`;
+        h4.style.color = q.color;
+        const items = buckets[q.key] || [];
+        h4.textContent = `${q.label} (${items.length})`;
         box.appendChild(h4);
 
         const ul = doc.createElement("div");
         ul.style.display = "flex";
         ul.style.flexDirection = "column";
         ul.style.gap = "5px";
-        items.slice(0, 6).forEach((ent) => {
+        items.slice(0, 6).forEach(({ ent }) => {
           const btn = doc.createElement("button");
           btn.type = "button";
           btn.className = "btn-ghost";
@@ -191,7 +235,7 @@
           const empty = doc.createElement("span");
           empty.style.fontSize = "12px";
           empty.style.color = "var(--muted)";
-          empty.textContent = "本期暂无该扇区达标信号";
+          empty.textContent = "该象限当前视角暂无达标信号";
           ul.appendChild(empty);
         }
         box.appendChild(ul);
@@ -200,7 +244,7 @@
     }
   }
 
-  const exported = { renderTechRadar, RING_LABELS, SECTOR_COLORS };
+  const exported = { renderTechRadar, RING_LABELS, QUADRANTS };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = exported;
   }

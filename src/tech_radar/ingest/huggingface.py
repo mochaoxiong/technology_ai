@@ -158,9 +158,13 @@ class HuggingFacePapersCollector(SourceCollector):
         )
 
 
-class HuggingFaceModelsCollector(SourceCollector):
-    name = "huggingface_models"
+class _BaseHuggingFaceArtifactCollector(SourceCollector):
+    """Shared collector for Hugging Face Trending Models and Spaces."""
+
     platform = Platform.HUGGINGFACE
+    entity_type: EntityType
+    url_prefix: str
+    item_label: str
 
     def __init__(self, fetcher: PublicFetchClient, config: SimpleEndpointConfig) -> None:
         super().__init__(fetcher)
@@ -217,7 +221,7 @@ class HuggingFaceModelsCollector(SourceCollector):
                 platform=self.platform,
                 status=SourceStatus.SCHEMA_CHANGED,
                 duration_ms=elapsed_ms(start_mono),
-                message="Expected JSON list from models",
+                message=f"Expected JSON list from {self.item_label}",
                 started_at_utc=as_of_utc,
             )
 
@@ -225,18 +229,23 @@ class HuggingFaceModelsCollector(SourceCollector):
         for item in payload:
             if not isinstance(item, dict):
                 continue
-            model_id = str(item.get("id") or item.get("modelId") or "").strip()
-            if not model_id or "/" not in model_id:
+            artifact_id = str(item.get("id") or item.get("modelId") or "").strip()
+            if not artifact_id or "/" not in artifact_id:
                 continue
             created_at = parse_iso_utc(item.get("createdAt"))
             tags = [str(t) for t in (item.get("tags") or []) if isinstance(t, str)]
             pipeline_tag = item.get("pipeline_tag")
             if isinstance(pipeline_tag, str) and pipeline_tag and pipeline_tag not in tags:
                 tags.insert(0, pipeline_tag)
+            sdk = item.get("sdk")
+            if isinstance(sdk, str) and sdk and sdk not in tags:
+                tags.append(sdk)
             lib = item.get("library_name")
             desc_parts = []
             if pipeline_tag:
                 desc_parts.append(f"Task: {pipeline_tag}")
+            if sdk:
+                desc_parts.append(f"SDK: {sdk}")
             if lib:
                 desc_parts.append(f"Library: {lib}")
             if tags:
@@ -254,16 +263,16 @@ class HuggingFaceModelsCollector(SourceCollector):
                 RawRecord(
                     source_name=self.name,
                     platform=self.platform,
-                    entity_type=EntityType.MODEL,
-                    source_record_id=model_id.lower(),
-                    title=model_id,
-                    url=f"https://huggingface.co/{model_id}",
+                    entity_type=self.entity_type,
+                    source_record_id=artifact_id.lower(),
+                    title=artifact_id,
+                    url=f"{self.url_prefix}/{artifact_id}",
                     description=" | ".join(desc_parts),
                     tags=tags[:15],
                     created_at_utc=created_at,
                     published_at_utc=created_at,
                     fetched_at_utc=as_of_utc,
-                    hf_model_id=model_id.lower(),
+                    hf_model_id=artifact_id.lower(),
                     is_private=bool(item.get("private", False)),
                     is_frontier_source=True,
                     metrics=metrics,
@@ -277,6 +286,20 @@ class HuggingFaceModelsCollector(SourceCollector):
             status=status,
             records=records,
             duration_ms=elapsed_ms(start_mono),
-            message=f"{len(records)} models",
+            message=f"{len(records)} {self.item_label}",
             started_at_utc=as_of_utc,
         )
+
+
+class HuggingFaceModelsCollector(_BaseHuggingFaceArtifactCollector):
+    name = "huggingface_models"
+    entity_type = EntityType.MODEL
+    url_prefix = "https://huggingface.co"
+    item_label = "models"
+
+
+class HuggingFaceSpacesCollector(_BaseHuggingFaceArtifactCollector):
+    name = "huggingface_spaces"
+    entity_type = EntityType.SPACE
+    url_prefix = "https://huggingface.co/spaces"
+    item_label = "spaces"

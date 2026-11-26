@@ -1,4 +1,4 @@
-"""Safe GitHub Markdown report renderer with Chinese-first deep technical paragraphs."""
+"""Safe Markdown report renderer: global trend boards + overlapping focus channels."""
 
 from __future__ import annotations
 
@@ -15,9 +15,46 @@ _ENTITY_TYPE_LABELS = {
     EntityType.REPO: "开源项目",
     EntityType.PAPER: "研究论文",
     EntityType.MODEL: "开源模型",
+    EntityType.SPACE: "AI应用/Space",
     EntityType.ARTICLE: "工程资讯",
     EntityType.DISCUSSION: "社区讨论",
     EntityType.POST: "社交动态",
+}
+
+_PLATFORM_SHORT = {
+    "hackernews": "HN",
+    "lobsters": "Lobsters",
+    "v2ex": "V2EX",
+    "community": "Community",
+}
+
+_ENGINEERING_HINTS = {
+    "manufacturing_physical_ai": (
+        "与制造业产线、工业视觉或物理AI场景高度契合，建议纳入工程验证候选"
+    ),
+    "ai_agent": (
+        "聚焦 AI Agent 智能体编排、MCP/工具协议或自动化工作流，可评估用于研发与产线协同提效"
+    ),
+    "llm_foundation": (
+        "聚焦基座大模型、推理对齐与微调技术演进，可作为团队模型选型与内部知识底座参考"
+    ),
+    "edge_inference": (
+        "聚焦端侧大模型量化压缩、本地私有化推理引擎与算力加速，"
+        "有助于降低产线边缘部署延迟与显存成本"
+    ),
+    "computer_vision": "聚焦计算机视觉与多模态感知，可评估向产线外观检测及边缘推理迁移",
+    "ml_dl_core": (
+        "聚焦机器学习、深度学习基础算法或时序/异常检测能力，可评估用于良率分析与设备预测性维护"
+    ),
+    "kg_rag": (
+        "聚焦知识图谱、GraphRAG 与文档检索增强工程，可评估用于设备故障知识库与 SOP 问答系统"
+    ),
+    "it_engineering": (
+        "聚焦云原生、数据库、安全运行时或基础设施演进，适合关注系统稳定性与可观测性建设"
+    ),
+    "general_tech": (
+        "属全网高关注通用技术创新或工程工具，建议结合团队工具链与工程实践持续观察"
+    ),
 }
 
 
@@ -42,28 +79,32 @@ def _ensure_sentence_end(text: str) -> str:
 
 
 def _domain_engineering_hint(ent: PublishedEntity) -> str:
-    if ent.manufacturing_score >= 45 or ent.primary_domain == "manufacturing_physical_ai":
-        return "与制造业产线、工业视觉或物理AI场景高度契合，建议纳入工程验证候选"
-    if ent.primary_domain == "computer_vision":
-        return "聚焦视觉感知与多模态理解，可评估向产线外观检测及边缘推理迁移"
-    if ent.primary_domain == "ai_infra":
-        return "聚焦模型推理优化与算力工程底座，有助于降低私有化部署延迟与显存成本"
-    if ent.primary_domain == "llm_agent":
-        return "聚焦大模型能力演进或Agent工程工作流，可评估用于研发提效与智能排障"
-    return "聚焦云原生、数据库或研发架构基础设施，适合关注系统稳定性与可观测性演进"
+    if ent.manufacturing_score >= 45:
+        return _ENGINEERING_HINTS["manufacturing_physical_ai"]
+    return _ENGINEERING_HINTS.get(ent.primary_domain, _ENGINEERING_HINTS["general_tech"])
+
+
+def _channel_tags_label(ent: PublishedEntity, domain_labels: dict[str, str]) -> str:
+    if not ent.matched_domains:
+        return "全网趋势"
+    names = [domain_labels.get(d, d) for d in ent.matched_domains[:3]]
+    return " / ".join(names)
 
 
 def _synthesize_cn_traits(ent: PublishedEntity, domain_labels: dict[str, str]) -> str:
     type_label = _ENTITY_TYPE_LABELS.get(ent.entity_type, "技术项目")
-    dom_label = domain_labels.get(ent.primary_domain, ent.primary_domain)
+    if ent.matched_domains:
+        ch_names = "、".join(domain_labels.get(d, d) for d in ent.matched_domains[:3])
+        facts: list[str] = [f"覆盖 {ch_names} 相关{type_label}"]
+    else:
+        facts = [f"属全网热门{type_label}"]
 
-    facts: list[str] = [f"属{dom_label}{type_label}"]
     if ent.language:
         facts.append(f"主力语言 {ent.language}")
     if ent.license_name and ent.license_name.upper() != "NOASSERTION":
         facts.append(f"开源协议 {ent.license_name}")
     if ent.tags:
-        facts.append(f"核心技术涉及 {', '.join(ent.tags[:5])}")
+        facts.append(f"核心标签涉及 {', '.join(ent.tags[:5])}")
     if ent.relations:
         targets = [
             r.target_entity_id.replace("repo:slug:", "").replace("repo:ghid:", "GitHub#")
@@ -72,7 +113,8 @@ def _synthesize_cn_traits(ent: PublishedEntity, domain_labels: dict[str, str]) -
         facts.append(f"关联代码仓 {', '.join(targets)}")
     if ent.community_evidence:
         best_ev = max(ent.community_evidence, key=lambda ev: ev.points)
-        facts.append(f"HN 社区获 {best_ev.points} 赞与 {best_ev.comments} 条讨论")
+        plat = _PLATFORM_SHORT.get(best_ev.platform.value, best_ev.platform.value)
+        facts.append(f"{plat} 社区获 {best_ev.points} 赞与 {best_ev.comments} 条讨论")
     if ent.resonance_count > 1:
         facts.append(f"获 {'/'.join(p.value for p in ent.platforms)} 多源共振关注")
 
@@ -85,7 +127,7 @@ def _build_item_paragraph(ent: PublishedEntity, domain_labels: dict[str, str]) -
     if ent.llm and ent.llm.zh_summary.strip():
         parts = [_ensure_sentence_end(ent.llm.zh_summary)]
         if ent.llm.manufacturing_takeaway.strip():
-            parts.append(f"产线与工程视角：{_ensure_sentence_end(ent.llm.manufacturing_takeaway)}")
+            parts.append(f"工程与落地视角：{_ensure_sentence_end(ent.llm.manufacturing_takeaway)}")
         return " ".join(parts)
 
     traits = _synthesize_cn_traits(ent, domain_labels)
@@ -122,7 +164,7 @@ def render_markdown_report(bundle: RadarBundle) -> str:
         f"- **发布状态**: `{bundle.publish_status.value}` — "
         f"{escape_md_text(bundle.publish_reason)}",
         f"- **有效公开信号**: {bundle.stats.get('total_entities', len(bundle.entities))} 条"
-        f"（制造与物理AI相关 ≥30 分: {bundle.stats.get('manufacturing_relevant_count', 0)} 条）",
+        f"（制造/物理AI ≥30 分: {bundle.stats.get('manufacturing_relevant_count', 0)} 条）",
         f"- **内容与中文增强**: 状态 `{lt.status}` · 深度正文提取 {lt.deep_context_fetched} 条"
         f" · LLM增强 {lt.enriched_count} 条 · 中文翻译 {lt.translated_count} 条"
         + (f"（{escape_md_text(lt.message)}）" if lt.message else ""),
@@ -142,14 +184,15 @@ def render_markdown_report(bundle: RadarBundle) -> str:
         ]
     )
 
+    lines.extend(["## 第一部分：全网技术趋势大盘（不区分行业）", ""])
     board_specs = [
-        ("latest", "1. 最新技术发布榜 (Latest ≤72h)"),
-        ("rising", "2. 增长最快榜 (Rising — 实测净增速 / 有界周期增量)"),
-        ("hot", "3. 社区高关注榜 (Hot — 已覆盖社区共振)"),
-        ("future", "4. 未来前沿技术风向 (Future Frontier)"),
+        ("latest", "### 1. 最新技术发布榜 (Latest ≤72h)"),
+        ("rising", "### 2. 增长最快榜 (Rising — 实测净增速 / 有界周期增量)"),
+        ("hot", "### 3. 社区高关注榜 (Hot — 社区热度 + 跨源共振)"),
+        ("future", "### 4. 未来前沿技术风向 (Future Frontier)"),
     ]
     for bkey, heading in board_specs:
-        lines.extend([f"## {heading}", ""])
+        lines.extend([heading, ""])
         entries = bundle.boards.get(bkey, [])
         if not entries:
             lines.extend(["*本期暂无满足该榜单准入阈值的条目。*", ""])
@@ -159,44 +202,76 @@ def render_markdown_report(bundle: RadarBundle) -> str:
             if not ent:
                 continue
             link_md = _format_entity_link(ent)
-            dname = escape_md_text(domain_labels.get(ent.primary_domain, ent.primary_domain))
+            ch_tags = escape_md_text(_channel_tags_label(ent, domain_labels))
             tier = escape_md_text(ent.signal_tier.value)
             basis = escape_md_text(f"{item.metric_summary} · {item.basis_badge}")
+            mfg_part = (
+                f" · 🏭 制造 `{ent.manufacturing_score}`"
+                if ent.manufacturing_score >= 30
+                else ""
+            )
             paragraph = escape_md_text(_build_item_paragraph(ent, domain_labels))
             lines.extend(
                 [
-                    f"### {item.rank}. {link_md}",
-                    f"- **领域 / 分级 / 依据**：`{dname}` · `{tier}` · {basis} "
-                    f"· 制造相关度 `{ent.manufacturing_score}`",
+                    f"#### {item.rank}. {link_md}",
+                    f"- **标签 / 分级 / 依据**：`{ch_tags}` · `{tier}` · {basis}{mfg_part}",
                     f"- **核心与特点**：{paragraph}",
                     "",
                 ]
             )
 
-    # Manufacturing spotlight
-    mfg_items = sorted(
-        [e for e in bundle.entities if e.manufacturing_score >= 30],
-        key=lambda e: (-e.manufacturing_score, -e.hotness_score, e.entity_id),
-    )[:10]
-    lines.extend(["## 制造业生产与工业视觉专题 (Manufacturing & Physical AI)", ""])
-    if not mfg_items:
-        lines.extend(["*本期暂无高相关制造业条目。*", ""])
-    else:
-        for idx, ent in enumerate(mfg_items, start=1):
+    # Part 2: Overlapping Watchlist Channels
+    lines.extend(["## 第二部分：自选关注频道速递（允许跨界重叠）", ""])
+    ordered_domains = sorted(bundle.domains, key=lambda d: d.sector_index)
+    for dom in ordered_domains:
+        if dom.key == "manufacturing_physical_ai":
+            ch_items = [
+                e
+                for e in bundle.entities
+                if dom.key in e.matched_domains or e.manufacturing_score >= 30
+            ]
+        else:
+            ch_items = [e for e in bundle.entities if dom.key in e.matched_domains]
+        ch_items.sort(
+            key=lambda e: (
+                -e.hotness_score,
+                -(e.velocity.velocity_score or 0.0),
+                -e.frontier_score,
+                e.entity_id,
+            )
+        )
+        prefix = f"{dom.icon} " if dom.icon else ""
+        lines.extend(
+            [
+                f"### {prefix}{escape_md_text(dom.display_name)}"
+                f"（匹配 {len(ch_items)} 条 · 精选 Top {min(5, len(ch_items))}）",
+                "",
+            ]
+        )
+        if not ch_items:
+            lines.extend(["*本期暂无命中该关注频道的高信号条目。*", ""])
+            continue
+        for idx, ent in enumerate(ch_items[:5], start=1):
             link_md = _format_entity_link(ent)
-            dname = escape_md_text(domain_labels.get(ent.primary_domain, ent.primary_domain))
+            vel_lbl = ent.velocity.display_label if ent.velocity else "unknown"
+            meta_bits = [
+                f"热度 `{ent.hotness_score:.1f}`",
+                f"分级 `{ent.signal_tier.value}`",
+                escape_md_text(vel_lbl),
+            ]
+            if dom.key == "manufacturing_physical_ai" and ent.manufacturing_score > 0:
+                meta_bits.insert(0, f"制造相关 `{ent.manufacturing_score}`")
             paragraph = escape_md_text(_build_item_paragraph(ent, domain_labels))
             lines.extend(
                 [
-                    f"### M{idx}. {link_md}",
-                    f"- **制造相关度 / 领域 / 分级**：`{ent.manufacturing_score}` · "
-                    f"`{dname}` · `{ent.signal_tier.value}`",
+                    f"#### {idx}. {link_md}",
+                    f"- **信号指标**：{' · '.join(meta_bits)}",
                     f"- **核心与特点**：{paragraph}",
                     "",
                 ]
             )
 
-    # Source health telemetry
+    # Part 3: Source health telemetry
     lines.extend(
         [
             "## 数据源健康度 (Source Telemetry)",
@@ -214,7 +289,8 @@ def render_markdown_report(bundle: RadarBundle) -> str:
         [
             "",
             "---",
-            "*注：分级（deep_eval / track / watch / horizon）仅反映公开技术信号强度与领域相关性，"
+            "*注：分级（deep_eval / track / watch / horizon）"
+            "仅反映公开技术信号强度与关注频道匹配度，"
             "不替代企业许可证合规、产线兼容性及安全验收。*",
             "",
         ]

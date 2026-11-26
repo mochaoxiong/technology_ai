@@ -52,6 +52,20 @@
     }
   }
 
+  function formatUtcShort(isoStr) {
+    if (!isoStr) return "";
+    try {
+      const d = new Date(isoStr);
+      const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+      const dd = String(d.getUTCDate()).padStart(2, "0");
+      const hh = String(d.getUTCHours()).padStart(2, "0");
+      const mi = String(d.getUTCMinutes()).padStart(2, "0");
+      return `发布 ${mm}-${dd} ${hh}:${mi} UTC`;
+    } catch (_e) {
+      return "";
+    }
+  }
+
   function createSafeLinkOrSpan(doc, title, url, className) {
     const safeUrl = safeExternalUrl(url);
     if (safeUrl) {
@@ -65,8 +79,164 @@
     return createEl(doc, "span", className, title);
   }
 
+  function matchesChannel(ent, channelKey) {
+    if (!channelKey || channelKey === "all") return true;
+    const matched = Array.isArray(ent.matched_domains) ? ent.matched_domains : [];
+    if (channelKey === "manufacturing_physical_ai") {
+      return matched.includes(channelKey) || (ent.manufacturing_score || 0) >= 30;
+    }
+    return matched.includes(channelKey);
+  }
+
+  function formatMetricSummary(ent) {
+    const m = ent.metrics || {};
+    const plats = ent.platforms || [];
+    const parts = [];
+    if (m.stars_total !== undefined) parts.push(`★ ${Math.round(m.stars_total).toLocaleString()}`);
+    if (m.upvotes !== undefined) parts.push(`▲ ${Math.round(m.upvotes)} upvotes`);
+    if (m.likes !== undefined) parts.push(`♥ ${Math.round(m.likes)} likes`);
+    if (m.points !== undefined) {
+      const pts = Math.round(m.points);
+      if (plats.includes("lobsters") && !plats.includes("hackernews")) {
+        parts.push(`Lobsters ${pts} pts`);
+      } else if (plats.includes("v2ex") && !plats.includes("hackernews")) {
+        parts.push(`V2EX ${pts} 回复`);
+      } else {
+        parts.push(`HN ${pts} pts`);
+      }
+    }
+    if (Array.isArray(ent.community_evidence) && ent.community_evidence.length > 0) {
+      const best = ent.community_evidence.reduce((a, b) => (b.points > a.points ? b : a));
+      const lbl = best.platform === "lobsters" ? "Lobsters" : "HN";
+      parts.push(`${lbl} +${best.points} pts`);
+    }
+    if ((ent.resonance_count || 1) > 1) {
+      parts.push(`共振×${ent.resonance_count}`);
+    }
+    if (parts.length > 0) return parts.join(" · ");
+    return (ent.matched_domains || []).length > 0 ? `频道匹配 ${ent.domain_relevance || 0}` : "全网趋势";
+  }
+
+  function buildChannelBoards(bundle, activeChannel, mfgOnly) {
+    const byId = new Map((bundle.entities || []).map((e) => [e.entity_id, e]));
+    if (activeChannel === "all" && !mfgOnly && bundle.boards) {
+      const out = {};
+      ["latest", "rising", "hot", "future"].forEach((k) => {
+        out[k] = (bundle.boards[k] || []).map((entry) => ({
+          ...entry,
+          entity: byId.get(entry.entity_id) || null
+        })).filter((x) => x.entity);
+      });
+      return out;
+    }
+
+    const asOfMs = new Date(bundle.as_of_utc).getTime();
+    const latestLowMs = asOfMs - 72 * 3600000;
+    const latestHighMs = asOfMs + 3600000;
+    const hotLowMs = asOfMs - 14 * 86400000;
+
+    const pool = (bundle.entities || []).filter(
+      (e) => matchesChannel(e, activeChannel) && (!mfgOnly || (e.manufacturing_score || 0) >= 30)
+    );
+
+    const latestEnts = pool
+      .filter((e) => {
+        if (!e.event_at_utc) return false;
+        const ts = new Date(e.event_at_utc).getTime();
+        return ts >= latestLowMs && ts <= latestHighMs;
+      })
+      .sort((a, b) => {
+        const td = new Date(b.event_at_utc).getTime() - new Date(a.event_at_utc).getTime();
+        return td !== 0 ? td : (b.hotness_score || 0) - (a.hotness_score || 0);
+      })
+      .slice(0, 30);
+
+    const risingEnts = pool
+      .filter((e) => e.velocity && (e.velocity.status === "measured_positive" || e.velocity.status === "source_period_positive") && e.velocity.velocity_score !== null)
+      .sort((a, b) => {
+        const vd = (b.velocity.velocity_score || 0) - (a.velocity.velocity_score || 0);
+        return vd !== 0 ? vd : ((b.velocity.net_rate_per_day || 0) - (a.velocity.net_rate_per_day || 0));
+      })
+      .slice(0, 30);
+
+    const hotEnts = pool
+      .filter((e) => new Date(e.activity_at_utc).getTime() >= hotLowMs && (e.hotness_score || 0) > 0)
+      .sort((a, b) => {
+        const hd = (b.hotness_score || 0) - (a.hotness_score || 0);
+        return hd !== 0 ? hd : (b.resonance_count || 1) - (a.resonance_count || 1);
+      })
+      .slice(0, 30);
+
+    const futureEnts = pool
+      .filter((e) => Array.isArray(e.frontier_reasons) && e.frontier_reasons.length > 0)
+      .sort((a, b) => {
+        const fd = (b.frontier_score || 0) - (a.frontier_score || 0);
+        return fd !== 0 ? fd : (b.hotness_score || 0) - (a.hotness_score || 0);
+      })
+      .slice(0, 30);
+
+    return {
+      latest: latestEnts.map((e, i) => ({
+        entity_id: e.entity_id,
+        rank: i + 1,
+        metric_summary: formatMetricSummary(e),
+        basis_badge: formatUtcShort(e.event_at_utc),
+        entity: e
+      })),
+      rising: risingEnts.map((e, i) => ({
+        entity_id: e.entity_id,
+        rank: i + 1,
+        metric_summary: formatMetricSummary(e),
+        basis_badge: e.velocity.display_label,
+        entity: e
+      })),
+      hot: hotEnts.map((e, i) => ({
+        entity_id: e.entity_id,
+        rank: i + 1,
+        metric_summary: formatMetricSummary(e),
+        basis_badge: `热度 ${(e.hotness_score || 0).toFixed(1)}`,
+        entity: e
+      })),
+      future: futureEnts.map((e, i) => ({
+        entity_id: e.entity_id,
+        rank: i + 1,
+        metric_summary: formatMetricSummary(e),
+        basis_badge: (e.frontier_reasons || []).join(", "),
+        entity: e
+      }))
+    };
+  }
+
+  function extractGithubSlug(url) {
+    if (!url || typeof url !== "string") return null;
+    try {
+      const p = new URL(url.trim());
+      if (p.hostname.toLowerCase() !== "github.com" && p.hostname.toLowerCase() !== "www.github.com") {
+        return null;
+      }
+      const parts = p.pathname.split("/").filter(Boolean);
+      if (parts.length >= 2) return `${parts[0]}/${parts[1].replace(/\.git$/i, "")}`;
+      return null;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function appendChannelTagPills(doc, container, ent, domainMetaMap, maxPills) {
+    const matched = (ent.matched_domains || []).slice(0, maxPills || 3);
+    if (matched.length === 0) {
+      container.appendChild(createEl(doc, "span", "pill pill-subtle", "全网趋势"));
+      return;
+    }
+    matched.forEach((dkey) => {
+      const dm = domainMetaMap.get(dkey);
+      const label = dm ? `${dm.icon ? dm.icon + " " : ""}${dm.display_name}` : dkey;
+      container.appendChild(createEl(doc, "span", "pill pill-accent", label));
+    });
+  }
+
   function openEntityDrawer(doc, bundle, ent) {
-    const domainNameMap = new Map((bundle.domains || []).map((d) => [d.key, d.display_name]));
+    const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
     const drawer = doc.getElementById("detail-drawer");
     const backdrop = doc.getElementById("drawer-backdrop");
     const titleEl = doc.getElementById("drawer-title");
@@ -78,19 +248,35 @@
 
     const linkRow = createEl(doc, "div");
     linkRow.appendChild(createSafeLinkOrSpan(doc, ent.url || ent.entity_id, ent.url, "signal-title"));
+    const ghSlug = extractGithubSlug(ent.url);
+    if (ghSlug) {
+      const shWrap = createEl(doc, "div");
+      shWrap.style.marginTop = "6px";
+      shWrap.appendChild(
+        createSafeLinkOrSpan(
+          doc,
+          `📈 查看 Star History 增长曲线 (${ghSlug})`,
+          `https://star-history.com/#${ghSlug}`,
+          "pill pill-neutral"
+        )
+      );
+      linkRow.appendChild(shWrap);
+    }
     bodyEl.appendChild(linkRow);
 
     const pills = createEl(doc, "div", "signal-meta");
-    pills.appendChild(createEl(doc, "span", "pill pill-accent", domainNameMap.get(ent.primary_domain) || ent.primary_domain));
+    appendChannelTagPills(doc, pills, ent, domainMetaMap, 5);
     pills.appendChild(createEl(doc, "span", "pill pill-neutral", TIER_LABELS[ent.signal_tier] || ent.signal_tier));
-    pills.appendChild(createEl(doc, "span", "pill pill-ok", `制造度 ${ent.manufacturing_score}`));
-    if (ent.resonance_count > 1) {
+    if ((ent.manufacturing_score || 0) >= 30) {
+      pills.appendChild(createEl(doc, "span", "pill pill-ok", `🏭 制造 ${ent.manufacturing_score}`));
+    }
+    if ((ent.resonance_count || 1) > 1) {
       pills.appendChild(createEl(doc, "span", "pill pill-warn", `多源共振 ×${ent.resonance_count}`));
     }
     bodyEl.appendChild(pills);
 
     const descSec = createEl(doc, "div", "drawer-section");
-    descSec.appendChild(createEl(doc, "h4", "", "核心与特点 / 产线视角"));
+    descSec.appendChild(createEl(doc, "h4", "", "核心与特点 / 工程视角"));
     const drawerSummary = (ent.llm && ent.llm.zh_summary)
       || ent.zh_excerpt
       || ent.core_excerpt
@@ -98,7 +284,7 @@
       || "暂无详细描述";
     descSec.appendChild(createEl(doc, "p", "", drawerSummary));
     if (ent.llm && ent.llm.manufacturing_takeaway) {
-      descSec.appendChild(createEl(doc, "div", "mfg-callout", `产线评估：${ent.llm.manufacturing_takeaway}`));
+      descSec.appendChild(createEl(doc, "div", "mfg-callout", `产线/工程评估：${ent.llm.manufacturing_takeaway}`));
     }
     bodyEl.appendChild(descSec);
 
@@ -112,11 +298,12 @@
     bodyEl.appendChild(velSec);
 
     const domSec = createEl(doc, "div", "drawer-section");
-    domSec.appendChild(createEl(doc, "h4", "", "五大领域匹配分"));
+    domSec.appendChild(createEl(doc, "h4", "", "关注频道匹配度（允许跨界重叠）"));
     (bundle.domains || []).forEach((d) => {
       const score = (ent.domain_scores && ent.domain_scores[d.key]) || 0;
       const row = createEl(doc, "div", "domain-bar-row");
-      row.appendChild(createEl(doc, "span", "", d.display_name));
+      const nameLbl = `${d.icon ? d.icon + " " : ""}${d.display_name}`;
+      row.appendChild(createEl(doc, "span", "", nameLbl));
       const track = createEl(doc, "div", "domain-bar-track");
       const fill = createEl(doc, "div", "domain-bar-fill");
       fill.style.width = `${Math.min(100, Math.max(0, score))}%`;
@@ -152,13 +339,10 @@
   }
 
   function renderBundle(doc, bundle, state) {
-    const currentState = state || {
-      boardDomain: "all",
-      boardsMfgOnly: false,
-      onSelectEntity: null
-    };
-    const byId = new Map((bundle.entities || []).map((e) => [e.entity_id, e]));
-    const domainNameMap = new Map((bundle.domains || []).map((d) => [d.key, d.display_name]));
+    const currentState = state || {};
+    const activeChannel = currentState.activeChannel || currentState.boardDomain || "all";
+    const boardsMfgOnly = Boolean(currentState.boardsMfgOnly);
+    const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
 
     const openDrawer = (ent) => {
       if (currentState.onSelectEntity) {
@@ -168,7 +352,6 @@
       openEntityDrawer(doc, bundle, ent);
     };
 
-    // Header badges
     const dateBadge = doc.getElementById("badge-report-date");
     if (dateBadge) dateBadge.textContent = `日报 ${bundle.report_date}`;
 
@@ -197,7 +380,6 @@
       }
     }
 
-    // Executive Brief
     const briefTag = doc.getElementById("brief-source-tag");
     const briefHeadline = doc.getElementById("brief-headline");
     const briefList = doc.getElementById("brief-highlights");
@@ -214,17 +396,48 @@
       if (briefMfg) briefMfg.textContent = `制造业与产线聚焦：${bundle.executive_brief.manufacturing_focus}`;
     }
 
-    // KPI Grid
+    const channelBoards = buildChannelBoards(bundle, activeChannel, boardsMfgOnly);
+    const activeDom = domainMetaMap.get(activeChannel);
+
+    const chDescEl = doc.getElementById("active-channel-desc");
+    if (chDescEl) {
+      chDescEl.textContent = activeChannel === "all"
+        ? "全网大盘不区分行业，直出当前最火、增长最快、最新发布与未来前沿；切换下方频道可看跨界重叠专题。"
+        : (activeDom && activeDom.description ? activeDom.description : `当前频道：${activeChannel}`);
+    }
+
+    const chSumEl = doc.getElementById("boards-channel-summary");
+    if (chSumEl) {
+      const lbl = activeDom ? `${activeDom.icon ? activeDom.icon + " " : ""}${activeDom.display_name}` : "🌐 全网技术趋势大盘（不区分行业）";
+      const matchCount = (bundle.entities || []).filter((e) => matchesChannel(e, activeChannel)).length;
+      chSumEl.textContent = activeChannel === "all"
+        ? `当前视角：${lbl}（共 ${matchCount} 条信号，Top15/榜）`
+        : `当前关注频道：${lbl}（命中 ${matchCount} 条可重叠信号）`;
+    }
+
     const kpiGrid = doc.getElementById("kpi-grid");
     if (kpiGrid) {
       kpiGrid.replaceChildren();
       const stats = bundle.stats || {};
-      const kpis = [
-        ["公开信号总量", String(stats.total_entities || 0), `基准时间 ${formatShanghaiTime(bundle.as_of_utc)}`],
-        ["制造与视觉聚焦", String(stats.manufacturing_relevant_count || 0), "制造相关度 ≥ 30 分"],
-        ["增长最快 (Rising)", String(stats.rising_count || 0), "实测净增速 / 有界增量"],
-        ["最新 & 前沿", `${stats.latest_count || 0} / ${stats.future_count || 0}`, "72h新发布 / 前沿研究与新仓"]
-      ];
+      let kpis;
+      if (activeChannel === "all") {
+        kpis = [
+          ["全网公开信号", String(stats.total_entities || 0), `基准时间 ${formatShanghaiTime(bundle.as_of_utc)}`],
+          ["制造业/物理AI聚焦", String(stats.manufacturing_relevant_count || 0), "制造相关度 ≥ 30 分"],
+          ["增长最快 (Rising)", String(stats.rising_count || 0), "实测净增速 / 有界增量"],
+          ["最新 & 未来前沿", `${stats.latest_count || 0} / ${stats.future_count || 0}`, "72h新发布 / 前沿研究与新仓"]
+        ];
+      } else {
+        const chPool = (bundle.entities || []).filter((e) => matchesChannel(e, activeChannel));
+        const resCount = chPool.filter((e) => (e.resonance_count || 1) >= 2).length;
+        const chName = activeDom ? activeDom.display_name : activeChannel;
+        kpis = [
+          [`${chName} · 命中信号`, String(chPool.length), `占全网 ${stats.total_entities || 0} 条（允许跨界重叠）`],
+          ["多源跨平台共振", String(resCount), "同时获 ≥2 平台讨论或收录"],
+          ["频道 Rising 增长最快", String(channelBoards.rising.length), "实测增速 / 24h·7d 飙升"],
+          ["频道 最新 / 前沿", `${channelBoards.latest.length} / ${channelBoards.future.length}`, "72h新发布 / E1-E3前沿"]
+        ];
+      }
       kpis.forEach(([label, val, sub]) => {
         const box = createEl(doc, "div", "kpi-card");
         box.appendChild(createEl(doc, "div", "kpi-label", label));
@@ -234,25 +447,18 @@
       });
     }
 
-    // Render 4 Boards
     ["latest", "rising", "hot", "future"].forEach((bkey) => {
       const listEl = doc.getElementById(`list-${bkey}`);
       if (!listEl) return;
       listEl.replaceChildren();
-      const entries = (bundle.boards && bundle.boards[bkey]) || [];
-      const filtered = entries.filter((entry) => {
-        const ent = byId.get(entry.entity_id);
-        if (!ent) return false;
-        if (currentState.boardDomain !== "all" && ent.primary_domain !== currentState.boardDomain) return false;
-        if (currentState.boardsMfgOnly && ent.manufacturing_score < 30) return false;
-        return true;
-      });
-      if (filtered.length === 0) {
-        listEl.appendChild(createEl(doc, "li", "signal-desc", "当前筛选条件下暂无条目。"));
+      const entries = channelBoards[bkey] || [];
+      if (entries.length === 0) {
+        listEl.appendChild(createEl(doc, "li", "signal-desc", "当前视角条件下暂无满足该榜单准入阈值的条目。"));
         return;
       }
-      filtered.slice(0, 15).forEach((entry) => {
-        const ent = byId.get(entry.entity_id);
+      entries.slice(0, 15).forEach((entry) => {
+        const ent = entry.entity;
+        if (!ent) return;
         const li = createEl(doc, "li", "signal-item");
         const top = createEl(doc, "div", "signal-top");
         const titleWrap = createEl(doc, "div");
@@ -271,15 +477,15 @@
           li.appendChild(createEl(doc, "p", "signal-desc", descText));
         }
         if (ent.llm && ent.llm.manufacturing_takeaway) {
-          li.appendChild(createEl(doc, "p", "signal-takeaway", `产线视角：${ent.llm.manufacturing_takeaway}`));
+          li.appendChild(createEl(doc, "p", "signal-takeaway", `工程视角：${ent.llm.manufacturing_takeaway}`));
         }
 
         const meta = createEl(doc, "div", "signal-meta");
-        meta.appendChild(createEl(doc, "span", "pill pill-accent", domainNameMap.get(ent.primary_domain) || ent.primary_domain));
+        appendChannelTagPills(doc, meta, ent, domainMetaMap, 2);
         meta.appendChild(createEl(doc, "span", "pill pill-neutral", entry.basis_badge));
         meta.appendChild(createEl(doc, "span", "pill pill-subtle", entry.metric_summary));
-        if (ent.manufacturing_score >= 30) {
-          meta.appendChild(createEl(doc, "span", "pill pill-ok", `制造 ${ent.manufacturing_score}`));
+        if ((ent.manufacturing_score || 0) >= 30) {
+          meta.appendChild(createEl(doc, "span", "pill pill-ok", `🏭 制造 ${ent.manufacturing_score}`));
         }
         li.appendChild(meta);
         li.addEventListener("click", () => openDrawer(ent));
@@ -287,21 +493,20 @@
       });
     });
 
-    // Render SVG Tech Radar
     if (global.TechRadarSVG && typeof global.TechRadarSVG.renderTechRadar === "function") {
       global.TechRadarSVG.renderTechRadar(
         doc.getElementById("tech-radar-svg"),
         bundle,
         openDrawer,
         doc.getElementById("radar-tooltip"),
-        doc.getElementById("radar-side-summary")
+        doc.getElementById("radar-side-summary"),
+        activeChannel,
+        channelBoards
       );
     }
 
-    // Populate Explorer Table
     renderExplorerTable(doc, bundle, openDrawer);
 
-    // Populate Source Health Table
     const healthBody = doc.getElementById("health-tbody");
     if (healthBody) {
       healthBody.replaceChildren();
@@ -344,18 +549,18 @@
     const platVal = (doc.getElementById("filter-platform") && doc.getElementById("filter-platform").value) || "all";
     const mfgOnly = Boolean(doc.getElementById("filter-mfg-only") && doc.getElementById("filter-mfg-only").checked);
 
-    const domainNameMap = new Map((bundle.domains || []).map((d) => [d.key, d.display_name]));
+    const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
     const rows = (bundle.entities || []).filter((ent) => {
-      if (domVal !== "all" && ent.primary_domain !== domVal) return false;
+      if (domVal !== "all" && !matchesChannel(ent, domVal)) return false;
       if (tierVal !== "all" && ent.signal_tier !== tierVal) return false;
       if (platVal !== "all" && !(ent.platforms || []).includes(platVal)) return false;
-      if (mfgOnly && ent.manufacturing_score < 30) return false;
+      if (mfgOnly && (ent.manufacturing_score || 0) < 30) return false;
       if (q) {
         const hay = `${ent.title} ${ent.description} ${ent.core_excerpt || ""} ${ent.zh_excerpt || ""} ${(ent.tags || []).join(" ")} ${(ent.llm && ent.llm.zh_title) || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
-    }).slice().sort((a, b) => (b.hotness_score + b.manufacturing_score * 0.5) - (a.hotness_score + a.manufacturing_score * 0.5));
+    }).slice().sort((a, b) => (b.hotness_score + (b.resonance_count || 1) * 5) - (a.hotness_score + (a.resonance_count || 1) * 5));
 
     tbody.replaceChildren();
     rows.slice(0, 120).forEach((ent) => {
@@ -363,9 +568,17 @@
       const titleTd = createEl(doc, "td");
       titleTd.appendChild(createSafeLinkOrSpan(doc, (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title, ent.url, "signal-title"));
       tr.appendChild(titleTd);
-      tr.appendChild(createEl(doc, "td", "", domainNameMap.get(ent.primary_domain) || ent.primary_domain));
+
+      const chTd = createEl(doc, "td");
+      const wrap = createEl(doc, "div", "signal-meta");
+      appendChannelTagPills(doc, wrap, ent, domainMetaMap, 3);
+      if ((ent.manufacturing_score || 0) >= 30) {
+        wrap.appendChild(createEl(doc, "span", "pill pill-ok", `制造 ${ent.manufacturing_score}`));
+      }
+      chTd.appendChild(wrap);
+      tr.appendChild(chTd);
+
       tr.appendChild(createEl(doc, "td", "", TIER_LABELS[ent.signal_tier] || ent.signal_tier));
-      tr.appendChild(createEl(doc, "td", "", String(ent.manufacturing_score)));
       tr.appendChild(createEl(doc, "td", "", String(ent.hotness_score)));
       tr.appendChild(createEl(doc, "td", "", ent.velocity ? ent.velocity.display_label : "unknown"));
       tr.appendChild(createEl(doc, "td", "", `${(ent.platforms || []).join(", ")} (×${ent.resonance_count})`));
@@ -378,12 +591,13 @@
     const domSelect = doc.getElementById("filter-domain");
     if (domSelect) {
       domSelect.replaceChildren();
-      domSelect.appendChild(createEl(doc, "option", "", "全部领域 (5大扇区)")).setAttribute("value", "all");
+      domSelect.appendChild(createEl(doc, "option", "", "全部视角（含通用趋势）")).setAttribute("value", "all");
       (bundle.domains || []).forEach((d) => {
-        const opt = createEl(doc, "option", "", d.display_name);
+        const opt = createEl(doc, "option", "", `${d.icon ? d.icon + " " : ""}${d.display_name}`);
         opt.setAttribute("value", d.key);
         domSelect.appendChild(opt);
       });
+      domSelect.value = state.activeChannel || "all";
     }
 
     const platSelect = doc.getElementById("filter-platform");
@@ -398,31 +612,41 @@
       });
     }
 
-    const pills = doc.getElementById("board-domain-filters");
-    if (pills) {
-      pills.replaceChildren();
-      const mkChip = (key, label) => {
-        const b = createEl(doc, "button", `filter-chip${state.boardDomain === key ? " active" : ""}`, label);
-        b.type = "button";
-        b.addEventListener("click", () => {
-          state.boardDomain = key;
+    const chBar = doc.getElementById("channel-bar");
+    if (chBar) {
+      chBar.replaceChildren();
+      const totalCnt = (bundle.entities || []).length;
+      const mkChip = (key, label, count) => {
+        const active = (state.activeChannel || "all") === key;
+        const btn = createEl(doc, "button", `channel-chip${active ? " active" : ""}`);
+        btn.type = "button";
+        btn.setAttribute("data-channel", key);
+        btn.appendChild(createEl(doc, "span", "", label));
+        btn.appendChild(createEl(doc, "span", "channel-count", String(count)));
+        btn.addEventListener("click", () => {
+          state.activeChannel = key;
+          const explorerSel = doc.getElementById("filter-domain");
+          if (explorerSel) explorerSel.value = key;
           populateFilterMenus(doc, bundle, state, onRerender);
           onRerender();
         });
-        return b;
+        return btn;
       };
-      pills.appendChild(mkChip("all", "全部领域"));
-      (bundle.domains || []).forEach((d) => pills.appendChild(mkChip(d.key, d.display_name)));
+      chBar.appendChild(mkChip("all", "🌐 全网大盘（不限行业）", totalCnt));
+      (bundle.domains || []).forEach((d) => {
+        const cnt = (bundle.entities || []).filter((e) => matchesChannel(e, d.key)).length;
+        const label = `${d.icon ? d.icon + " " : ""}${d.display_name}`;
+        chBar.appendChild(mkChip(d.key, label, cnt));
+      });
     }
   }
 
   async function bootDashboard() {
     const doc = global.document;
     if (!doc) return;
-    const state = { boardDomain: "all", boardsMfgOnly: false };
+    const state = { activeChannel: "all", boardsMfgOnly: false };
     let activeBundle = null;
 
-    // Tab switching
     doc.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const target = btn.getAttribute("data-tab");
@@ -434,7 +658,6 @@
       });
     });
 
-    // Theme toggle
     const themeBtn = doc.getElementById("btn-theme");
     if (themeBtn) {
       themeBtn.addEventListener("click", () => {
@@ -443,7 +666,6 @@
       });
     }
 
-    // Drawer close
     const closeDrawer = () => {
       const d = doc.getElementById("detail-drawer");
       const b = doc.getElementById("drawer-backdrop");
@@ -519,13 +741,13 @@
     }
   }
 
-  if (typeof global.window !== "undefined" && global.document && !global.__TECH_RADAR_TEST__) {
-    global.document.addEventListener("DOMContentLoaded", bootDashboard);
-  }
-
-  const exported = { safeExternalUrl, renderBundle, renderExplorerTable, populateFilterMenus };
+  const exported = { bootDashboard, renderBundle, openEntityDrawer, safeExternalUrl, trimSentence, buildChannelBoards, matchesChannel };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = exported;
   }
-  global.TechRadarApp = exported;
+  global.TechPulseApp = exported;
+
+  if (!global.__TECH_RADAR_TEST__ && typeof global.document !== "undefined") {
+    global.document.addEventListener("DOMContentLoaded", bootDashboard);
+  }
 })(typeof window !== "undefined" ? window : globalThis);

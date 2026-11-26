@@ -13,7 +13,7 @@
         <div class="brand-mark" aria-hidden="true">TP</div>
         <div>
           <h1 class="brand-title">TechPulse Radar · 技术情报雷达</h1>
-          <p class="brand-sub">面向 IT · AI · 大模型 · 计算机视觉 · 制造业生产环节 Team Leader</p>
+          <p class="brand-sub">全网技术趋势大盘（不分行业） · 自选关注频道（Agent / 大模型 / 端侧 / 视觉 / ML·DL / 知识图谱 / 制造业 / IT）</p>
         </div>
       </div>
       <div class="topbar-controls">
@@ -45,46 +45,54 @@
       <div class="kpi-grid" id="kpi-grid"></div>
     </section>
 
+    <section class="channel-bar card" aria-label="关注频道切换">
+      <div class="channel-bar-head">
+        <span class="channel-bar-title">视角切换</span>
+        <span id="active-channel-desc" class="channel-bar-desc">全网大盘不区分行业，直出当前最火、增长最快、最新发布与未来前沿；切换右侧关注频道可查看跨界重叠专题。</span>
+      </div>
+      <div id="channel-bar" class="channel-pills"></div>
+    </section>
+
     <nav class="tabs" aria-label="视图导航">
-      <button class="tab-btn active" data-tab="boards" type="button">四维情报榜单</button>
-      <button class="tab-btn" data-tab="radar" type="button">五扇区技术雷达</button>
+      <button class="tab-btn active" data-tab="boards" type="button">四维趋势榜单</button>
+      <button class="tab-btn" data-tab="radar" type="button">四象限趋势雷达</button>
       <button class="tab-btn" data-tab="explorer" type="button">全量检索台</button>
       <button class="tab-btn" data-tab="health" type="button">数据源健康度</button>
     </nav>
 
     <section id="tab-boards" class="tab-panel active">
       <div class="board-toolbar">
-        <div class="board-filter-pills" id="board-domain-filters"></div>
+        <div id="boards-channel-summary" class="board-hint">当前视角：🌐 全网技术趋势大盘（不区分行业）</div>
         <label class="toggle-label">
           <input type="checkbox" id="toggle-boards-mfg" />
-          <span>仅看制造/工业视觉高相关 (≥30分)</span>
+          <span>仅叠加制造/产线高相关 (≥30分)</span>
         </label>
       </div>
       <div class="boards-grid">
         <article class="card board-col">
           <div class="board-head">
-            <h3>最新发布 (Latest ≤72h)</h3>
+            <h3>⚡ 最新发布 (Latest ≤72h)</h3>
             <span class="board-hint">严格按真实发布时间</span>
           </div>
           <ol id="list-latest" class="signal-list"></ol>
         </article>
         <article class="card board-col">
           <div class="board-head">
-            <h3>增长最快 (Rising)</h3>
+            <h3>🚀 增长最快 (Rising)</h3>
             <span class="board-hint">实测净增速 / 有界周期增量</span>
           </div>
           <ol id="list-rising" class="signal-list"></ol>
         </article>
         <article class="card board-col">
           <div class="board-head">
-            <h3>社区高关注 (Hot)</h3>
-            <span class="board-hint">已覆盖社区热度 + 跨源共振</span>
+            <h3>🔥 社区高关注 (Hot)</h3>
+            <span class="board-hint">全网热度 + 跨源共振</span>
           </div>
           <ol id="list-hot" class="signal-list"></ol>
         </article>
         <article class="card board-col">
           <div class="board-head">
-            <h3>未来前沿 (Future Frontier)</h3>
+            <h3>🔭 未来前沿 (Future Frontier)</h3>
             <span class="board-hint">高赞论文 / 早期新仓 / 实验室前沿</span>
           </div>
           <ol id="list-future" class="signal-list"></ol>
@@ -96,16 +104,16 @@
       <div class="card radar-card">
         <div class="radar-header">
           <div>
-            <h2>五扇区交互式技术雷达</h2>
+            <h2 id="radar-heading">四象限趋势雷达（全网大盘）</h2>
             <p class="radar-disclaimer">
-              说明：同心环（重点评估 Deep-Eval / 持续跟踪 Track / 早期观察 Watch / 远期风向 Horizon）仅反映公开技术信号与领域相关性，不替代企业许可证、产线兼容或安全合规验收。
+              说明：四象限对应 增长最快 / 当前最火 / 最新发布 / 未来前沿；同心环（重点评估 Deep-Eval / 持续跟踪 Track / 早期观察 Watch / 远期风向 Horizon）仅反映公开技术信号强度，不替代企业许可证、产线兼容或安全验收。
             </p>
           </div>
           <div class="radar-legend" id="radar-legend"></div>
         </div>
         <div class="radar-layout">
           <div class="radar-svg-wrap">
-            <svg id="tech-radar-svg" viewBox="0 0 860 720" role="img" aria-label="五扇区技术雷达图"></svg>
+            <svg id="tech-radar-svg" viewBox="0 0 860 720" role="img" aria-label="四象限技术趋势雷达图"></svg>
             <div id="radar-tooltip" class="radar-tooltip hidden"></div>
           </div>
           <aside class="radar-side" id="radar-side-summary"></aside>
@@ -116,9 +124,9 @@
     <section id="tab-explorer" class="tab-panel">
       <div class="card">
         <div class="explorer-controls">
-          <input id="search-input" class="text-input" type="search" placeholder="搜索项目名、摘要、标签（如 vLLM / 缺陷检测 / TensorRT / OPC-UA）..." />
+          <input id="search-input" class="text-input" type="search" placeholder="搜索项目名、摘要、标签（如 MCP / GraphRAG / GGUF / 缺陷检测 / XGBoost）..." />
           <select id="filter-domain" class="select-input">
-            <option value="all">全部领域 (5大扇区)</option>
+            <option value="all">全部视角（含通用趋势）</option>
           </select>
           <select id="filter-tier" class="select-input">
             <option value="all">全部分级</option>
@@ -132,7 +140,7 @@
           </select>
           <label class="toggle-label">
             <input type="checkbox" id="filter-mfg-only" />
-            <span>制造聚焦 (≥30分)</span>
+            <span>叠加制造高相关 (≥30分)</span>
           </label>
         </div>
         <div class="table-wrap">
@@ -140,9 +148,8 @@
             <thead>
               <tr>
                 <th>技术项目 / 情报</th>
-                <th>主领域</th>
+                <th>自然命中频道 / 标签</th>
                 <th>分级</th>
-                <th>制造度</th>
                 <th>热度</th>
                 <th>增速依据</th>
                 <th>来源共振</th>
@@ -173,9 +180,9 @@
           </table>
         </div>
         <div class="x-guide-box">
-          <h3>关于 X (Twitter) 信号接入说明</h3>
+          <h3>关于可选社区热榜与 X (Twitter) 信号接入说明</h3>
           <p>
-            由于公共 Nitter 镜像已大面积关停，本系统默认禁用脆弱爬虫，提供三种显式通道：<code>x_api_v2</code>（需 <code>X_BEARER_TOKEN</code>，按用量计费）、<code>tavily_x_search</code>（需 <code>TAVILY_API_KEY</code>，索引搜索）及自定义合规 <code>custom_rss_urls</code>。且默认开启 <code>allow_public_export: false</code> 隔离，防止 X 内容流入公开归档。
+            系统默认启用零门槛公开源（GitHub Trending + 8 组 Rising 查询、HF Papers/Models/Spaces、Hacker News、Lobsters、arXiv、16 路工程/知识图谱/研究 RSS）。中文社区（<code>v2ex_hot</code>）、外部聚合同源（<code>external_hotlist</code> 支持自部署 <code>DailyHotApi</code> / <code>newsnow</code> JSON 接口）及 X 通道（<code>x_api_v2</code> / <code>tavily_x_search</code> / <code>custom_rss_urls</code>）可在 <code>config/sources.yaml</code> 中按需启用。
           </p>
         </div>
       </div>

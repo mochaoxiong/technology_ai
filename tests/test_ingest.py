@@ -10,26 +10,37 @@ import httpx
 from tech_radar.adapters.http_fetch import PublicFetchClient
 from tech_radar.config import (
     ArxivConfig,
+    ExternalHotlistConfig,
+    ExternalHotlistEndpointConfig,
     GitHubQueryConfig,
     GitHubRisingConfig,
     GitHubTrendingConfig,
     HackerNewsConfig,
+    LobstersConfig,
     RssFeedItemConfig,
     RssFeedsConfig,
     SimpleEndpointConfig,
+    V2exHotConfig,
     XSourceConfig,
 )
 from tech_radar.ingest.arxiv import ArxivCollector
+from tech_radar.ingest.community import (
+    ExternalHotlistCollector,
+    LobstersCollector,
+    V2exHotCollector,
+)
 from tech_radar.ingest.github_rising import GitHubRisingCollector
 from tech_radar.ingest.github_trending import GitHubTrendingCollector
 from tech_radar.ingest.hackernews import HackerNewsCollector
 from tech_radar.ingest.huggingface import (
     HuggingFaceModelsCollector,
     HuggingFacePapersCollector,
+    HuggingFaceSpacesCollector,
 )
 from tech_radar.ingest.rss_feeds import RssFeedsCollector
 from tech_radar.ingest.x_collector import XCollector
-from tech_radar.models import SourceStatus
+from tech_radar.models import EntityType, Platform, RawRecord, SourceStatus
+from tech_radar.process.identity import resolve_identities
 
 AS_OF = datetime(2026, 11, 24, 4, 0, tzinfo=UTC)
 
@@ -287,3 +298,154 @@ def test_x_collector_disabled_and_adapters() -> None:
     assert x_tav.status == SourceStatus.OK
     assert x_tav.records[0].export_restricted is True
     assert x_tav.records[0].x_tweet_id == "1888999000"
+
+
+def test_huggingface_spaces_lobsters_v2ex_and_external_hotlists() -> None:
+    spaces_json = [
+        {
+            "id": "lab/robot-demo",
+            "likes": 410,
+            "trendingScore": 145,
+            "sdk": "gradio",
+            "tags": ["robotics", "vlm"],
+            "private": False,
+            "createdAt": "2026-11-23T12:00:00Z",
+        }
+    ]
+    sp_res = HuggingFaceSpacesCollector(
+        _make_client(lambda _r: httpx.Response(200, json=spaces_json)),
+        SimpleEndpointConfig(url="https://huggingface.co/api/spaces"),
+    ).collect(AS_OF)
+    assert sp_res.status == SourceStatus.OK
+    assert sp_res.records[0].entity_type == EntityType.SPACE
+    assert sp_res.records[0].url == "https://huggingface.co/spaces/lab/robot-demo"
+    assert sp_res.records[0].metrics["hf_trending_score"] == 145.0
+
+    lob_json = [
+        {
+            "short_id": "abc123",
+            "created_at": "2026-11-23T10:00:00Z",
+            "title": "Fast Rust Knowledge Graph Engine",
+            "url": "https://github.com/org/kg-rust",
+            "score": 55,
+            "comment_count": 14,
+            "tags": ["rust", "databases"],
+            "submitter_user": "alice",
+            "short_id_url": "https://lobste.rs/s/abc123",
+        },
+        {
+            "short_id": "low1",
+            "created_at": "2026-11-23T10:00:00Z",
+            "title": "Low score story",
+            "url": "https://example.org/low",
+            "score": 2,
+            "comment_count": 0,
+        },
+    ]
+    lob_res = LobstersCollector(
+        _make_client(lambda _r: httpx.Response(200, json=lob_json)),
+        LobstersConfig(min_score=5),
+    ).collect(AS_OF)
+    assert lob_res.status == SourceStatus.OK
+    assert len(lob_res.records) == 1
+    assert lob_res.records[0].platform == Platform.LOBSTERS
+
+    # Verify Lobsters discussion adds CommunityEvidence & resonance onto target GitHub repo
+    repo_rec = RawRecord(
+        source_name="github_trending",
+        platform=Platform.GITHUB,
+        entity_type=EntityType.REPO,
+        source_record_id="org/kg-rust",
+        title="org/kg-rust",
+        url="https://github.com/org/kg-rust",
+        github_slug="org/kg-rust",
+        fetched_at_utc=AS_OF,
+        metrics={"stars_total": 400.0},
+    )
+    resolved = resolve_identities([repo_rec, lob_res.records[0]], {}, AS_OF)
+    by_id = {e.entity_id: e for e in resolved.entities}
+    target_repo = by_id["repo:slug:org/kg-rust"]
+    assert target_repo.resonance_count == 2
+    assert len(target_repo.community_evidence) == 1
+    assert target_repo.community_evidence[0].platform == Platform.LOBSTERS
+
+    # V2EX optional collector
+    v2_dis = V2exHotCollector(
+        _make_client(lambda _r: httpx.Response(200)), V2exHotConfig()
+    ).collect(AS_OF)
+    assert v2_dis.status == SourceStatus.DISABLED
+    v2_json = [
+        {
+            "id": 1001,
+            "title": "MCP Server Architecture Discussion",
+            "url": "https://www.v2ex.com/t/1001",
+            "content": "Agent protocol notes",
+            "replies": 42,
+            "deleted": 0,
+            "created": 1795573518,
+            "node": {"name": "programmer"},
+            "member": {"username": "dev1"},
+        },
+        {
+            "id": 1002,
+            "title": "Random chat",
+            "url": "https://www.v2ex.com/t/1002",
+            "replies": 99,
+            "deleted": 0,
+            "node": {"name": "random"},
+        },
+    ]
+    v2_res = V2exHotCollector(
+        _make_client(lambda _r: httpx.Response(200, json=v2_json)),
+        V2exHotConfig(enabled=True, min_replies=10),
+    ).collect(AS_OF)
+    assert v2_res.status == SourceStatus.OK
+    assert [r.source_record_id for r in v2_res.records] == ["1001"]
+
+    # ExternalHotlist supports DailyHotApi & newsnow formats
+    def hot_handler(req: httpx.Request) -> httpx.Response:
+        if "dailyhot" in str(req.url):
+            return httpx.Response(
+                200,
+                json={
+                    "code": 200,
+                    "data": [
+                        {
+                            "id": "d1",
+                            "title": "Juejin GraphRAG Guide",
+                            "desc": "Knowledge graph + LLM",
+                            "url": "https://juejin.cn/post/1",
+                            "hot": "1.5万",
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "items": [
+                    {
+                        "id": "n1",
+                        "title": "newsnow OpenVINO Edge News",
+                        "url": "https://example.org/newsnow/1",
+                        "extra": {"info": "320热度", "hover": "Edge inference benchmark"},
+                    }
+                ],
+            },
+        )
+
+    ext_res = ExternalHotlistCollector(
+        _make_client(hot_handler),
+        ExternalHotlistConfig(
+            enabled=True,
+            endpoints=[
+                ExternalHotlistEndpointConfig(name="dailyhot", url="https://agg.example.org/dailyhot"),
+                ExternalHotlistEndpointConfig(name="newsnow", url="https://agg.example.org/newsnow"),
+            ],
+        ),
+    ).collect(AS_OF)
+    assert ext_res.status == SourceStatus.OK
+    assert len(ext_res.records) == 2
+    assert ext_res.records[0].metrics["points"] == 15000.0
+    assert ext_res.records[1].metrics["points"] == 320.0

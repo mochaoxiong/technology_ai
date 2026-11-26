@@ -20,6 +20,7 @@ _PRIMARY_METRIC_BY_TYPE: dict[EntityType, tuple[str, str]] = {
     EntityType.REPO: ("stars_total", "stars"),
     EntityType.PAPER: ("upvotes", "upvotes"),
     EntityType.MODEL: ("likes", "likes"),
+    EntityType.SPACE: ("likes", "likes"),
     EntityType.DISCUSSION: ("points", "points"),
 }
 

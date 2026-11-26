@@ -84,6 +84,49 @@ class XSourceConfig(BaseModel):
     handles: list[str] = Field(default_factory=list)
 
 
+class LobstersConfig(BaseModel):
+    enabled: bool = True
+    url: str = "https://lobste.rs/hottest.json"
+    min_score: int = 5
+    max_items: int = 30
+    deadline_seconds: float = 15.0
+
+
+class V2exHotConfig(BaseModel):
+    enabled: bool = False
+    url: str = "https://www.v2ex.com/api/topics/hot.json"
+    min_replies: int = 10
+    allowed_nodes: list[str] = Field(
+        default_factory=lambda: [
+            "programmer",
+            "python",
+            "ai",
+            "create",
+            "linux",
+            "devops",
+            "cloud",
+            "hardware",
+            "rust",
+            "go",
+        ]
+    )
+    max_items: int = 20
+    deadline_seconds: float = 15.0
+
+
+class ExternalHotlistEndpointConfig(BaseModel):
+    name: str
+    url: str
+    format: str = "auto"
+    max_items: int = 20
+
+
+class ExternalHotlistConfig(BaseModel):
+    enabled: bool = False
+    deadline_seconds: float = 20.0
+    endpoints: list[ExternalHotlistEndpointConfig] = Field(default_factory=list)
+
+
 class SourcesConfig(BaseModel):
     github_trending: GitHubTrendingConfig = Field(default_factory=GitHubTrendingConfig)
     github_rising: GitHubRisingConfig = Field(default_factory=GitHubRisingConfig)
@@ -97,7 +140,15 @@ class SourcesConfig(BaseModel):
             url="https://huggingface.co/api/models?sort=trendingScore&direction=-1&limit=40"
         )
     )
+    huggingface_spaces: SimpleEndpointConfig = Field(
+        default_factory=lambda: SimpleEndpointConfig(
+            url="https://huggingface.co/api/spaces?sort=trendingScore&direction=-1&limit=30"
+        )
+    )
     hackernews: HackerNewsConfig = Field(default_factory=HackerNewsConfig)
+    lobsters: LobstersConfig = Field(default_factory=LobstersConfig)
+    v2ex_hot: V2exHotConfig = Field(default_factory=V2exHotConfig)
+    external_hotlist: ExternalHotlistConfig = Field(default_factory=ExternalHotlistConfig)
     arxiv: ArxivConfig = Field(default_factory=ArxivConfig)
     rss_feeds: RssFeedsConfig = Field(default_factory=RssFeedsConfig)
     x: XSourceConfig = Field(default_factory=XSourceConfig)
@@ -106,6 +157,9 @@ class SourcesConfig(BaseModel):
 class DomainRuleConfig(BaseModel):
     display_name: str
     sector_index: int
+    icon: str = ""
+    description: str = ""
+    match_threshold: int = 25
     strong_keywords: list[str] = Field(default_factory=list)
     medium_keywords: list[str] = Field(default_factory=list)
     weak_keywords: list[str] = Field(default_factory=list)
@@ -128,6 +182,7 @@ class DomainsConfig(BaseModel):
 class HotnessAnchors(BaseModel):
     github_stars: float = 50000.0
     hn_points: float = 600.0
+    lobsters_points: float = 120.0
     hf_upvotes: float = 120.0
     hf_likes: float = 2000.0
     rss_base: float = 30.0

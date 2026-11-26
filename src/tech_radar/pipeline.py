@@ -31,12 +31,18 @@ from tech_radar.display.release_builder import (
 )
 from tech_radar.ingest.arxiv import ArxivCollector
 from tech_radar.ingest.base import SourceCollector
+from tech_radar.ingest.community import (
+    ExternalHotlistCollector,
+    LobstersCollector,
+    V2exHotCollector,
+)
 from tech_radar.ingest.github_rising import GitHubRisingCollector
 from tech_radar.ingest.github_trending import GitHubTrendingCollector
 from tech_radar.ingest.hackernews import HackerNewsCollector
 from tech_radar.ingest.huggingface import (
     HuggingFaceModelsCollector,
     HuggingFacePapersCollector,
+    HuggingFaceSpacesCollector,
 )
 from tech_radar.ingest.rss_feeds import RssFeedsCollector
 from tech_radar.ingest.x_collector import XCollector
@@ -172,7 +178,11 @@ def build_default_collectors(cfg: AppConfig, fetcher: PublicFetchClient) -> list
         GitHubRisingCollector(fetcher, cfg.sources.github_rising),
         HuggingFacePapersCollector(fetcher, cfg.sources.huggingface_papers),
         HuggingFaceModelsCollector(fetcher, cfg.sources.huggingface_models),
+        HuggingFaceSpacesCollector(fetcher, cfg.sources.huggingface_spaces),
         HackerNewsCollector(fetcher, cfg.sources.hackernews),
+        LobstersCollector(fetcher, cfg.sources.lobsters),
+        V2exHotCollector(fetcher, cfg.sources.v2ex_hot),
+        ExternalHotlistCollector(fetcher, cfg.sources.external_hotlist),
         ArxivCollector(fetcher, cfg.sources.arxiv),
         RssFeedsCollector(fetcher, cfg.sources.rss_feeds),
         XCollector(
@@ -189,7 +199,7 @@ def _run_collectors_concurrent(
     as_of_utc: datetime,
 ) -> list[SourceResult]:
     results: list[SourceResult] = []
-    max_workers = max(1, min(6, len(collectors)))
+    max_workers = max(1, min(8, len(collectors)))
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         future_map = {pool.submit(c.collect, as_of_utc): c for c in collectors}
         for fut in as_completed(future_map):
@@ -216,23 +226,13 @@ def _select_llm_candidates(
     entities: list[CanonicalEntity],
     boards: dict[str, list[BoardEntry]],
     limit: int,
+    channel_keys: list[str] | None = None,
 ) -> list[CanonicalEntity]:
     by_id = {e.entity_id: e for e in entities}
     picked: list[CanonicalEntity] = []
     seen: set[str] = set()
 
-    # Reserve top 10 manufacturing items first, then fill round-robin across Top 15 of all 4 boards
-    mfg_extra = sorted(
-        entities,
-        key=lambda e: (-e.manufacturing_score, -e.hotness_score, e.entity_id),
-    )
-    for ent in mfg_extra:
-        if ent.manufacturing_score >= 30 and ent.entity_id not in seen:
-            seen.add(ent.entity_id)
-            picked.append(ent)
-            if len(picked) >= min(10, limit):
-                break
-
+    # 1. Global boards first (Top 15 across Rising / Hot / Latest / Future round-robin)
     for idx in range(15):
         for bkey in ("rising", "hot", "latest", "future"):
             blist = boards[bkey]
@@ -244,12 +244,32 @@ def _select_llm_candidates(
                     if len(picked) >= limit:
                         return picked
 
-    for ent in mfg_extra:
-        if ent.entity_id not in seen and ent.domain_relevance >= 25:
-            seen.add(ent.entity_id)
-            picked.append(ent)
-            if len(picked) >= limit:
-                break
+    # 2. Ensure top items in every focus channel receive deep Chinese descriptions
+    keys = channel_keys or sorted({d for e in entities for d in e.matched_domains})
+    for ch in keys:
+        ch_items = sorted(
+            [
+                e
+                for e in entities
+                if not e.is_excluded
+                and (
+                    ch in e.matched_domains
+                    or (ch == "manufacturing_physical_ai" and e.manufacturing_score >= 30)
+                )
+            ],
+            key=lambda e: (-e.hotness_score, -(e.velocity.velocity_score or 0.0), e.entity_id),
+        )
+        added_for_ch = 0
+        for ent in ch_items:
+            if ent.entity_id not in seen:
+                seen.add(ent.entity_id)
+                picked.append(ent)
+                added_for_ch += 1
+                if len(picked) >= limit:
+                    return picked
+                if added_for_ch >= 4:
+                    break
+
     return picked
 
 
@@ -298,6 +318,7 @@ def _enrich_with_llm(
             f"title: {ent.title[:240]}\n"
             f"type: {ent.entity_type.value}\n"
             f"domain: {ent.primary_domain}\n"
+            f"channels: {', '.join(ent.matched_domains) or 'general_tech'}\n"
             f"language: {ent.language or 'unknown'}\n"
             f"manufacturing_score: {ent.manufacturing_score}\n"
             f"description: {ent.description[:600]}\n"
@@ -517,7 +538,10 @@ def run_pipeline(
 
             # Stage 2.5 Deep Content Enrichment + LLM / Chinese Translation Fallback
             candidates = _select_llm_candidates(
-                ident.entities, boards, cfg.scoring.content_enrich.max_items
+                ident.entities,
+                boards,
+                cfg.scoring.content_enrich.max_items,
+                channel_keys=list(cfg.domains.domains.keys()),
             )
             do_deep = (
                 enable_deep_enrich

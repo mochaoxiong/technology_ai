@@ -69,11 +69,14 @@ class GitHubRisingCollector(SourceCollector):
 
             if resp.status_code != 200:
                 st = classify_http_error(resp.status_code, resp.text)
-                if (
+                is_rl = (
                     st == SourceStatus.RATE_LIMITED
                     or resp.headers.get("x-ratelimit-remaining") == "0"
-                ):
+                )
+                if is_rl:
                     rate_limited += 1
+                    errors.append(f"{qcfg.name}: HTTP {resp.status_code} (rate limited)")
+                    break
                 errors.append(f"{qcfg.name}: HTTP {resp.status_code}")
                 continue
 
@@ -107,11 +110,6 @@ class GitHubRisingCollector(SourceCollector):
                     else None
                 )
                 topics = [str(t) for t in (item.get("topics") or []) if isinstance(t, str)]
-                domain_hint = (
-                    "manufacturing_physical_ai"
-                    if "manufacturing" in qcfg.name
-                    else ("computer_vision" if "vision" in qcfg.name else None)
-                )
                 rec = RawRecord(
                     source_name=self.name,
                     platform=self.platform,
@@ -130,7 +128,7 @@ class GitHubRisingCollector(SourceCollector):
                     github_id=ghid,
                     github_slug=slug,
                     is_private=bool(item.get("private", False)),
-                    domain_hint=domain_hint,
+                    domain_hint=None,
                     metrics={
                         "stars_total": float(item.get("stargazers_count") or 0),
                         "forks": float(item.get("forks_count") or 0),

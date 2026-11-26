@@ -16,6 +16,7 @@ from tech_radar.models import (
     EntityRelation,
     EntityType,
     MetricObservation,
+    Platform,
     RawRecord,
     SlugUpgrade,
 )
@@ -300,6 +301,9 @@ def resolve_identities(
         if rec.entity_type == EntityType.MODEL:
             mid = (rec.hf_model_id or rec.source_record_id).lower()
             return f"model:hf:{mid}", canon_url
+        if rec.entity_type == EntityType.SPACE:
+            sid = (rec.hf_model_id or rec.source_record_id).lower()
+            return f"space:hf:{sid}", canon_url
         if rec.entity_type == EntityType.POST:
             tid = rec.x_tweet_id or rec.source_record_id
             return f"post:x:{tid}", canon_url
@@ -411,7 +415,10 @@ def resolve_identities(
     # Pass 2: discussion records (preserve discussion entity AND attach CommunityEvidence)
     for rec in pending_discussions:
         did = rec.hn_story_id or rec.source_record_id
-        eid = f"discussion:hn:{did}"
+        if rec.platform == Platform.HACKERNEWS:
+            eid = f"discussion:hn:{did}"
+        else:
+            eid = f"discussion:{rec.platform.value}:{did}"
         canon_url = canonicalize_url(rec.url)
         event_at = rec.published_at_utc or rec.created_at_utc
         activity_at = event_at or rec.fetched_at_utc
@@ -541,9 +548,7 @@ def resolve_identities(
 
 
 def _infer_event_at(rec: RawRecord) -> datetime | None:
-    if rec.entity_type == EntityType.REPO:
-        return rec.created_at_utc
-    if rec.entity_type == EntityType.MODEL:
+    if rec.entity_type in {EntityType.REPO, EntityType.MODEL, EntityType.SPACE}:
         return rec.created_at_utc
     if rec.entity_type in {EntityType.PAPER, EntityType.ARTICLE, EntityType.POST}:
         return rec.published_at_utc
