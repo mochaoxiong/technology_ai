@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,89 +11,102 @@
     <div class="topbar-inner">
       <div class="brand-group">
         <div class="brand-mark" aria-hidden="true">TP</div>
-        <div>
-          <h1 class="brand-title">TechPulse Radar · 技术情报雷达</h1>
-          <p class="brand-sub">全网技术趋势大盘（不分行业） · 自选关注频道（Agent / 大模型 / 端侧 / 视觉 / ML·DL / 知识图谱 / 制造业 / IT）</p>
+        <div class="brand-text">
+          <h1 class="brand-title">TechPulse Radar</h1>
+          <span class="brand-sub">技术情报与趋势雷达</span>
         </div>
       </div>
+
+      <nav class="tabs" aria-label="视图导航">
+        <button class="tab-btn active" data-tab="boards" type="button">情报榜单</button>
+        <button class="tab-btn" data-tab="radar" type="button">趋势雷达</button>
+        <button class="tab-btn" data-tab="explorer" type="button">全量检索</button>
+        <button class="tab-btn" data-tab="health" type="button">数据源</button>
+      </nav>
+
       <div class="topbar-controls">
-        <span id="badge-report-date" class="pill pill-neutral">加载中...</span>
-        <span id="badge-freshness" class="pill pill-neutral">--</span>
-        <span id="badge-publish-status" class="pill pill-neutral">--</span>
+        <span id="badge-report-date" class="meta-badge">加载中...</span>
+        <span id="badge-freshness" class="meta-badge">--</span>
+        <span id="badge-publish-status" class="meta-badge">--</span>
         <label class="sr-only" for="select-release">选择历史归档</label>
         <select id="select-release" class="select-input" title="切换历史发布版本"></select>
-        <button id="btn-theme" class="btn-ghost" type="button" title="切换深浅主题">切换主题</button>
+        <button id="btn-theme" class="btn-ghost" type="button" title="切换深浅主题">深色模式</button>
       </div>
     </div>
   </header>
+
+  <section class="channel-strip" aria-label="关注频道切换">
+    <div class="channel-strip-inner">
+      <div id="channel-bar" class="channel-pills"></div>
+    </div>
+  </section>
 
   <main class="container">
     <div id="degraded-banner" class="alert-banner hidden" role="alert"></div>
     <div id="error-banner" class="alert-banner alert-danger hidden" role="alert"></div>
 
-    <section class="brief-grid">
-      <article class="card brief-card">
-        <div class="card-head">
-          <h2>高管简报 (Executive Brief)</h2>
+    <section class="brief-strip card">
+      <div class="brief-top-row">
+        <div class="brief-title-group">
           <span id="brief-source-tag" class="pill pill-subtle">deterministic</span>
+          <h2 id="brief-headline" class="brief-headline">正在读取最新技术情报...</h2>
         </div>
-        <h3 id="brief-headline" class="brief-headline">正在读取最新技术情报...</h3>
-        <ul id="brief-highlights" class="brief-list"></ul>
-        <div id="brief-mfg-box" class="mfg-callout"></div>
-      </article>
-
-      <div class="kpi-grid" id="kpi-grid"></div>
-    </section>
-
-    <section class="channel-bar card" aria-label="关注频道切换">
-      <div class="channel-bar-head">
-        <span class="channel-bar-title">视角切换</span>
-        <span id="active-channel-desc" class="channel-bar-desc">全网大盘不区分行业，直出当前最火、增长最快、最新发布与未来前沿；切换右侧关注频道可查看跨界重叠专题。</span>
+        <div class="kpi-strip" id="kpi-grid"></div>
       </div>
-      <div id="channel-bar" class="channel-pills"></div>
+      <details class="brief-details">
+        <summary class="brief-summary-toggle">展开今日要点与频道说明</summary>
+        <div class="brief-bottom-row">
+          <ul id="brief-highlights" class="brief-inline-highlights"></ul>
+          <div id="brief-mfg-box" class="mfg-inline-callout"></div>
+        </div>
+        <p id="active-channel-desc" class="channel-desc-line"></p>
+      </details>
     </section>
-
-    <nav class="tabs" aria-label="视图导航">
-      <button class="tab-btn active" data-tab="boards" type="button">四维趋势榜单</button>
-      <button class="tab-btn" data-tab="radar" type="button">四象限趋势雷达</button>
-      <button class="tab-btn" data-tab="explorer" type="button">全量检索台</button>
-      <button class="tab-btn" data-tab="health" type="button">数据源健康度</button>
-    </nav>
 
     <section id="tab-boards" class="tab-panel active">
       <div class="board-toolbar">
-        <div id="boards-channel-summary" class="board-hint">当前视角：🌐 全网技术趋势大盘（不区分行业）</div>
-        <label class="toggle-label">
-          <input type="checkbox" id="toggle-boards-mfg" />
-          <span>仅叠加制造/产线高相关 (≥30分)</span>
-        </label>
+        <div id="board-view-switcher" class="segmented-control" role="tablist" aria-label="榜单视图切换">
+          <button class="seg-btn active" data-board-view="rising" type="button">增长最快</button>
+          <button class="seg-btn" data-board-view="hot" type="button">社区最火</button>
+          <button class="seg-btn" data-board-view="latest" type="button">最新发布</button>
+          <button class="seg-btn" data-board-view="future" type="button">未来前沿</button>
+          <button class="seg-btn" data-board-view="overview" type="button">四榜概览</button>
+        </div>
+        <div class="board-toolbar-right">
+          <span id="boards-channel-summary" class="board-summary-text">当前视角：全网趋势大盘</span>
+          <label class="toggle-label">
+            <input type="checkbox" id="toggle-boards-mfg" />
+            <span>仅看制造/物理AI (≥30分)</span>
+          </label>
+        </div>
       </div>
-      <div class="boards-grid">
-        <article class="card board-col">
+
+      <div id="boards-grid" class="boards-grid mode-single">
+        <article class="card board-col active-board" data-board="rising">
           <div class="board-head">
-            <h3>⚡ 最新发布 (Latest ≤72h)</h3>
-            <span class="board-hint">严格按真实发布时间</span>
-          </div>
-          <ol id="list-latest" class="signal-list"></ol>
-        </article>
-        <article class="card board-col">
-          <div class="board-head">
-            <h3>🚀 增长最快 (Rising)</h3>
-            <span class="board-hint">实测净增速 / 有界周期增量</span>
+            <h3>增长最快 (Rising)</h3>
+            <span class="board-hint">实测跨日净增速 / 有界周期增量</span>
           </div>
           <ol id="list-rising" class="signal-list"></ol>
         </article>
-        <article class="card board-col">
+        <article class="card board-col" data-board="hot">
           <div class="board-head">
-            <h3>🔥 社区高关注 (Hot)</h3>
-            <span class="board-hint">全网热度 + 跨源共振</span>
+            <h3>社区高关注 (Hot)</h3>
+            <span class="board-hint">全网社区热度 + 跨平台共振</span>
           </div>
           <ol id="list-hot" class="signal-list"></ol>
         </article>
-        <article class="card board-col">
+        <article class="card board-col" data-board="latest">
           <div class="board-head">
-            <h3>🔭 未来前沿 (Future Frontier)</h3>
-            <span class="board-hint">高赞论文 / 早期新仓 / 实验室前沿</span>
+            <h3>最新发布 (Latest ≤72h)</h3>
+            <span class="board-hint">严格按可验证首次发布时间</span>
+          </div>
+          <ol id="list-latest" class="signal-list"></ol>
+        </article>
+        <article class="card board-col" data-board="future">
+          <div class="board-head">
+            <h3>未来前沿 (Future Frontier)</h3>
+            <span class="board-hint">高赞研究论文 / 早期新仓 / 实验室前沿</span>
           </div>
           <ol id="list-future" class="signal-list"></ol>
         </article>
@@ -106,7 +119,7 @@
           <div>
             <h2 id="radar-heading">四象限趋势雷达（全网大盘）</h2>
             <p class="radar-disclaimer">
-              说明：四象限对应 增长最快 / 当前最火 / 最新发布 / 未来前沿；同心环（重点评估 Deep-Eval / 持续跟踪 Track / 早期观察 Watch / 远期风向 Horizon）仅反映公开技术信号强度，不替代企业许可证、产线兼容或安全验收。
+              四象限对应「增长最快 / 当前最火 / 最新发布 / 未来前沿」，同心环反映信号成熟度与关注优先级（Deep-Eval / Track / Watch / Horizon），不替代企业合规与产线验收。
             </p>
           </div>
           <div class="radar-legend" id="radar-legend"></div>
@@ -122,9 +135,9 @@
     </section>
 
     <section id="tab-explorer" class="tab-panel">
-      <div class="card">
+      <div class="card explorer-card">
         <div class="explorer-controls">
-          <input id="search-input" class="text-input" type="search" placeholder="搜索项目名、摘要、标签（如 MCP / GraphRAG / GGUF / 缺陷检测 / XGBoost）..." />
+          <input id="search-input" class="text-input" type="search" placeholder="搜索项目名、中文介绍、标签（如 MCP / GraphRAG / GGUF / 缺陷检测 / XGBoost）..." />
           <select id="filter-domain" class="select-input">
             <option value="all">全部视角（含通用趋势）</option>
           </select>
@@ -140,15 +153,15 @@
           </select>
           <label class="toggle-label">
             <input type="checkbox" id="filter-mfg-only" />
-            <span>叠加制造高相关 (≥30分)</span>
+            <span>制造高相关 (≥30分)</span>
           </label>
         </div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>技术项目 / 情报</th>
-                <th>自然命中频道 / 标签</th>
+                <th>技术项目 / 中文核心简介</th>
+                <th>自然命中频道</th>
                 <th>分级</th>
                 <th>热度</th>
                 <th>增速依据</th>
@@ -162,8 +175,8 @@
     </section>
 
     <section id="tab-health" class="tab-panel">
-      <div class="card">
-        <h2>数据源健康度与采集遥测</h2>
+      <div class="card health-card">
+        <h2 class="section-title">数据源健康度与采集遥测</h2>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
@@ -180,9 +193,9 @@
           </table>
         </div>
         <div class="x-guide-box">
-          <h3>关于可选社区热榜与 X (Twitter) 信号接入说明</h3>
+          <h3>可选社区热榜、X (Twitter) 与 LLM 增强配置</h3>
           <p>
-            系统默认启用零门槛公开源（GitHub Trending + 8 组 Rising 查询、HF Papers/Models/Spaces、Hacker News、Lobsters、arXiv、16 路工程/知识图谱/研究 RSS）。中文社区（<code>v2ex_hot</code>）、外部聚合同源（<code>external_hotlist</code> 支持自部署 <code>DailyHotApi</code> / <code>newsnow</code> JSON 接口）及 X 通道（<code>x_api_v2</code> / <code>tavily_x_search</code> / <code>custom_rss_urls</code>）可在 <code>config/sources.yaml</code> 中按需启用。
+            默认启用零门槛公开源（GitHub Trending + 8 组 Rising 查询、HF Papers/Models/Spaces、Hacker News、Lobsters、arXiv、16 路官方工程与研究 RSS）。可在 <code>config/sources.yaml</code> 按需开启 <code>v2ex_hot</code>、<code>external_hotlist</code>（<code>DailyHotApi</code> / <code>newsnow</code>）及 X 通道；在 <code>.env</code> 配置可用 LLM Key 后可生成更凝练的高管中文短评。
           </p>
         </div>
       </div>

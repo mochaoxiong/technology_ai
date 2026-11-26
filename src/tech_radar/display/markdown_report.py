@@ -91,20 +91,16 @@ def _channel_tags_label(ent: PublishedEntity, domain_labels: dict[str, str]) -> 
     return " / ".join(names)
 
 
-def _synthesize_cn_traits(ent: PublishedEntity, domain_labels: dict[str, str]) -> str:
-    type_label = _ENTITY_TYPE_LABELS.get(ent.entity_type, "技术项目")
-    if ent.matched_domains:
-        ch_names = "、".join(domain_labels.get(d, d) for d in ent.matched_domains[:3])
-        facts: list[str] = [f"覆盖 {ch_names} 相关{type_label}"]
-    else:
-        facts = [f"属全网热门{type_label}"]
-
+def _synthesize_cn_traits(
+    ent: PublishedEntity, domain_labels: dict[str, str], *, has_body: bool
+) -> str:
+    facts: list[str] = []
     if ent.language:
         facts.append(f"主力语言 {ent.language}")
     if ent.license_name and ent.license_name.upper() != "NOASSERTION":
-        facts.append(f"开源协议 {ent.license_name}")
+        facts.append(f"协议 {ent.license_name}")
     if ent.tags:
-        facts.append(f"核心标签涉及 {', '.join(ent.tags[:5])}")
+        facts.append(f"标签 {', '.join(ent.tags[:4])}")
     if ent.relations:
         targets = [
             r.target_entity_id.replace("repo:slug:", "").replace("repo:ghid:", "GitHub#")
@@ -114,32 +110,44 @@ def _synthesize_cn_traits(ent: PublishedEntity, domain_labels: dict[str, str]) -
     if ent.community_evidence:
         best_ev = max(ent.community_evidence, key=lambda ev: ev.points)
         plat = _PLATFORM_SHORT.get(best_ev.platform.value, best_ev.platform.value)
-        facts.append(f"{plat} 社区获 {best_ev.points} 赞与 {best_ev.comments} 条讨论")
+        facts.append(f"{plat} 社区 {best_ev.points} 赞 / {best_ev.comments} 评")
     if ent.resonance_count > 1:
-        facts.append(f"获 {'/'.join(p.value for p in ent.platforms)} 多源共振关注")
+        facts.append(f"多源共振（{'/'.join(p.value for p in ent.platforms)}）")
 
-    hint = _domain_engineering_hint(ent)
-    return f"特点与工程视角：{'，'.join(facts)}；{hint}。"
+    if not has_body:
+        type_label = _ENTITY_TYPE_LABELS.get(ent.entity_type, "技术项目")
+        if ent.matched_domains:
+            ch_names = "、".join(domain_labels.get(d, d) for d in ent.matched_domains[:2])
+            facts.insert(0, f"{ch_names}领域{type_label}")
+        facts.append(_domain_engineering_hint(ent))
+    elif not facts:
+        return ""
+
+    return f"特点：{'，'.join(facts)}。"
 
 
 def _build_item_paragraph(ent: PublishedEntity, domain_labels: dict[str, str]) -> str:
-    """Build a complete one-paragraph Chinese-first 'Core & Characteristics' description."""
+    """Build a concise, concrete Chinese 'Core & Characteristics' description without filler."""
     if ent.llm and ent.llm.zh_summary.strip():
         parts = [_ensure_sentence_end(ent.llm.zh_summary)]
         if ent.llm.manufacturing_takeaway.strip():
-            parts.append(f"工程与落地视角：{_ensure_sentence_end(ent.llm.manufacturing_takeaway)}")
+            parts.append(f"工程评估：{_ensure_sentence_end(ent.llm.manufacturing_takeaway)}")
         return " ".join(parts)
 
-    traits = _synthesize_cn_traits(ent, domain_labels)
     if ent.zh_excerpt.strip():
-        return f"{_ensure_sentence_end(ent.zh_excerpt)} {traits}"
+        traits = _synthesize_cn_traits(ent, domain_labels, has_body=True)
+        body = _ensure_sentence_end(ent.zh_excerpt)
+        return f"{body} {traits}".strip()
 
     fallback_core = ent.core_excerpt.strip() or trim_sentence(
         clean_rss_boilerplate(ent.description), max_chars=360
     )
-    if fallback_core:
-        return f"{_ensure_sentence_end(fallback_core)} {traits}"
-    return f"围绕「{ent.title}」展开的公开技术动态。{traits}"
+    if fallback_core and len(fallback_core) >= 20:
+        traits = _synthesize_cn_traits(ent, domain_labels, has_body=True)
+        return f"{_ensure_sentence_end(fallback_core)} {traits}".strip()
+
+    traits = _synthesize_cn_traits(ent, domain_labels, has_body=False)
+    return traits or f"「{ent.title}」技术信号。"
 
 
 def _format_entity_link(ent: PublishedEntity) -> str:

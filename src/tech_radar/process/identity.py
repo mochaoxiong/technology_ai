@@ -426,6 +426,7 @@ def resolve_identities(
             entity_id=eid,
             entity_type=EntityType.DISCUSSION,
             canonical_url=canon_url,
+            target_url=rec.target_url,
             title=rec.title.strip(),
             description=rec.description.strip(),
             authors=list(rec.authors),

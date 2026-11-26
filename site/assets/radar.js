@@ -3,10 +3,10 @@
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const QUADRANTS = [
-    { key: "rising", label: "🚀 增长最快 Rising", shortLabel: "增长最快 Rising", color: "#10b981" },
-    { key: "future", label: "🔭 未来前沿 Future", shortLabel: "未来前沿 Future", color: "#a78bfa" },
-    { key: "latest", label: "⚡ 最新发布 Latest", shortLabel: "最新发布 Latest", color: "#38bdf8" },
-    { key: "hot", label: "🔥 当前最火 Hot", shortLabel: "当前最火 Hot", color: "#f59e0b" }
+    { key: "rising", label: "增长最快 Rising", shortLabel: "增长最快 Rising", color: "#059669" },
+    { key: "future", label: "未来前沿 Future", shortLabel: "未来前沿 Future", color: "#7c3aed" },
+    { key: "latest", label: "最新发布 Latest", shortLabel: "最新发布 Latest", color: "#2563eb" },
+    { key: "hot", label: "当前最火 Hot", shortLabel: "当前最火 Hot", color: "#d97706" }
   ];
   const RING_ORDER = ["deep_eval", "track", "watch", "horizon"];
   const RING_LABELS = {
@@ -62,22 +62,22 @@
 
     const cx = 430;
     const cy = 360;
-    const maxR = 290;
-    const ringRadii = [82, 152, 222, maxR];
+    const maxR = 278;
+    const ringRadii = [78, 144, 212, maxR];
 
     for (let i = ringRadii.length - 1; i >= 0; i--) {
       const r = ringRadii[i];
       svg.appendChild(svgEl(doc, "circle", {
         cx, cy, r,
-        fill: i % 2 === 0 ? "rgba(56,189,248,0.03)" : "rgba(148,163,184,0.03)",
-        stroke: "#334155",
+        fill: i % 2 === 0 ? "var(--radar-fill-even)" : "var(--radar-fill-odd)",
+        stroke: "var(--radar-grid)",
         "stroke-width": i === 0 ? 1.5 : 1,
         "stroke-dasharray": i === 3 ? "4 4" : "none"
       }));
       const lbl = svgEl(doc, "text", {
         x: cx + 6,
-        y: cy - r + 14,
-        fill: "#94a3b8",
+        y: cy - r + 15,
+        fill: "var(--muted)",
         "font-size": 11,
         "font-weight": 600
       });
@@ -94,17 +94,17 @@
       const y2 = cy + Math.sin(angle) * maxR;
       svg.appendChild(svgEl(doc, "line", {
         x1: cx, y1: cy, x2: x2.toFixed(1), y2: y2.toFixed(1),
-        stroke: "#334155", "stroke-width": 1
+        stroke: "var(--radar-grid)", "stroke-width": 1
       }));
 
       const midAngle = angle + sectorSpan / 2;
-      const lx = cx + Math.cos(midAngle) * (maxR + 38);
-      const ly = cy + Math.sin(midAngle) * (maxR + 26);
+      const lx = cx + Math.cos(midAngle) * (maxR + 48);
+      const ly = cy + Math.sin(midAngle) * (maxR + 34);
       const label = svgEl(doc, "text", {
         x: lx.toFixed(1),
         y: ly.toFixed(1),
         fill: q.color,
-        "font-size": 13,
+        "font-size": 13.5,
         "font-weight": 700,
         "text-anchor": "middle"
       });
@@ -122,8 +122,8 @@
         const rIdx = Math.max(0, RING_ORDER.indexOf(ent.signal_tier));
         const innerR = rIdx === 0 ? 18 : ringRadii[rIdx - 1] + 10;
         const outerR = ringRadii[rIdx] - 10;
-        const startA = baseAngle + sIdx * sectorSpan + 0.12;
-        const endA = baseAngle + (sIdx + 1) * sectorSpan - 0.12;
+        const startA = baseAngle + sIdx * sectorSpan + 0.14;
+        const endA = baseAngle + (sIdx + 1) * sectorSpan - 0.14;
 
         const h1 = hashDeterministic(ent.entity_id + ":" + q.key + ":r");
         const h2 = hashDeterministic(ent.entity_id + ":" + q.key + ":a");
@@ -133,7 +133,7 @@
         let py = cy + Math.sin(a) * r;
 
         for (let step = 0; step < 18; step++) {
-          const hit = placed.some((p) => ((p.x - px) ** 2 + (p.y - py) ** 2) < 196);
+          const hit = placed.some((p) => ((p.x - px) ** 2 + (p.y - py) ** 2) < 210);
           if (!hit) break;
           a = startA + ((h2 + step * 0.17) % 1) * Math.max(0.1, endA - startA);
           r = innerR + ((h1 + step * 0.23) % 1) * Math.max(8, outerR - innerR);
@@ -144,13 +144,22 @@
 
         const g = svgEl(doc, "g", { style: "cursor:pointer" });
         const radius = ent.resonance_count >= 2 ? 7.5 : 5.5;
+        if (ent.resonance_count >= 2) {
+          g.appendChild(svgEl(doc, "circle", {
+            cx: px.toFixed(1),
+            cy: py.toFixed(1),
+            r: 11,
+            fill: q.color,
+            "fill-opacity": 0.16
+          }));
+        }
         const circle = svgEl(doc, "circle", {
           cx: px.toFixed(1),
           cy: py.toFixed(1),
           r: radius,
           fill: q.color,
-          stroke: "#0b111b",
-          "stroke-width": 1.5
+          stroke: "var(--surface)",
+          "stroke-width": 1.6
         });
         g.appendChild(circle);
 
@@ -171,7 +180,7 @@
           tooltipEl.appendChild(t1);
           tooltipEl.appendChild(t2);
           tooltipEl.appendChild(t3);
-          tooltipEl.style.left = `${Math.min(620, Math.max(12, px + 14))}px`;
+          tooltipEl.style.left = `${Math.min(580, Math.max(12, px + 14))}px`;
           tooltipEl.style.top = `${Math.max(12, py - 18)}px`;
           tooltipEl.classList.remove("hidden");
         });
@@ -220,14 +229,12 @@
         const ul = doc.createElement("div");
         ul.style.display = "flex";
         ul.style.flexDirection = "column";
-        ul.style.gap = "5px";
+        ul.style.gap = "3px";
         items.slice(0, 6).forEach(({ ent }) => {
           const btn = doc.createElement("button");
           btn.type = "button";
-          btn.className = "btn-ghost";
-          btn.style.textAlign = "left";
-          btn.style.fontSize = "12px";
-          btn.textContent = `[${ent.signal_tier}] ${(ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title}`;
+          btn.className = "radar-side-btn";
+          btn.textContent = `${(ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title}`;
           btn.addEventListener("click", () => onSelectEntity && onSelectEntity(ent));
           ul.appendChild(btn);
         });

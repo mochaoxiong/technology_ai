@@ -18,7 +18,11 @@ from tech_radar.adapters.content_enricher import (
 )
 from tech_radar.adapters.http_fetch import PublicFetchClient, sanitize_error_text
 from tech_radar.adapters.llm_client import LlmBudgetExceededError, LlmClient, LlmFatalError
-from tech_radar.adapters.translator import ChineseTranslator, needs_chinese_translation
+from tech_radar.adapters.translator import (
+    ChineseTranslator,
+    needs_chinese_translation,
+    polish_technical_chinese,
+)
 from tech_radar.adapters.webhook_client import WebhookClient
 from tech_radar.config import AppConfig, PublishGateConfig
 from tech_radar.display.markdown_report import render_markdown_report
@@ -641,14 +645,22 @@ def run_pipeline(
                     src = core_excerpt_by_id.get(ent.entity_id) or clean_rss_boilerplate(
                         ent.description
                     )
-                    if src and needs_chinese_translation(src):
+                    if not src:
+                        continue
+                    if needs_chinese_translation(src):
                         to_translate[ent.entity_id] = src
+                    else:
+                        zh_excerpt_by_id[ent.entity_id] = trim_sentence(
+                            polish_technical_chinese(src), 420
+                        )
                 if to_translate:
-                    zh_excerpt_by_id = active_translator.translate_batch(
-                        items=to_translate,
-                        store=store,
-                        now_utc=now_utc,
-                        deadline_seconds=cfg.scoring.content_enrich.translate_deadline_seconds,
+                    zh_excerpt_by_id.update(
+                        active_translator.translate_batch(
+                            items=to_translate,
+                            store=store,
+                            now_utc=now_utc,
+                            deadline_seconds=cfg.scoring.content_enrich.translate_deadline_seconds,
+                        )
                     )
 
             llm_telemetry = llm_telemetry.model_copy(

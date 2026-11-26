@@ -397,3 +397,48 @@ def test_overlapping_focus_channels_and_industry_agnostic_global_boards() -> Non
     # Crypto spam stays strictly excluded even with huge star metrics
     assert crypto_spam.is_excluded is True
     assert crypto_spam.entity_id not in {b.entity_id for lst in boards.values() for b in lst}
+
+
+def test_global_boards_filter_non_tech_discussions() -> None:
+    cfg = load_app_config(Path("config"))
+    classifier = DomainClassifier(cfg.domains)
+
+    off_topic_hn = CanonicalEntity(
+        entity_id="discussion:hn:8801",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=8801",
+        title="72-hour fasting can reset your immune system, study shows",
+        description="",
+        published_at_utc=AS_OF - timedelta(hours=3),
+        event_at_utc=AS_OF - timedelta(hours=3),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS],
+        metrics={"points": 210.0, "num_comments": 95.0},
+    )
+    tech_hn = CanonicalEntity(
+        entity_id="discussion:hn:8802",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=8802",
+        title="Nfs2root: A 12-year-old pre-auth remote root in the Linux kernel NFS server",
+        description="",
+        published_at_utc=AS_OF - timedelta(hours=3),
+        event_at_utc=AS_OF - timedelta(hours=3),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS],
+        metrics={"points": 84.0, "num_comments": 18.0},
+    )
+
+    ents = [off_topic_hn, tech_hn]
+    compute_velocities(ents, [], [], AS_OF, cfg.scoring)
+    classifier.classify(ents)
+    compute_hotness_and_frontier(ents, classifier, AS_OF, cfg.scoring)
+    boards = build_boards_and_tiers(ents, AS_OF, cfg.scoring)
+
+    latest_ids = {b.entity_id for b in boards["latest"]}
+    hot_ids = {b.entity_id for b in boards["hot"]}
+    assert "discussion:hn:8801" not in latest_ids
+    assert "discussion:hn:8801" not in hot_ids
+    assert "discussion:hn:8802" in latest_ids
+    assert "discussion:hn:8802" in hot_ids

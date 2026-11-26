@@ -333,11 +333,11 @@ class FakeDocument {
       "badge-report-date", "badge-freshness", "badge-publish-status",
       "degraded-banner", "error-banner", "brief-source-tag", "brief-headline",
       "brief-highlights", "brief-mfg-box", "kpi-grid", "channel-bar", "active-channel-desc",
-      "boards-channel-summary", "list-latest", "list-rising",
-      "list-hot", "list-future", "tech-radar-svg", "radar-heading", "radar-legend",
+      "boards-channel-summary", "boards-grid", "board-view-switcher", "list-latest",
+      "list-rising", "list-hot", "list-future", "tech-radar-svg", "radar-heading", "radar-legend",
       "radar-tooltip", "radar-side-summary",
       "explorer-tbody", "health-tbody", "search-input", "filter-domain", "filter-tier",
-      "filter-platform", "filter-mfg-only", "board-domain-filters",
+      "filter-platform", "filter-mfg-only", "board-domain-filters", "btn-theme",
       "detail-drawer", "drawer-backdrop", "drawer-title", "drawer-body"
     ];
     ids.forEach((id) => {
@@ -377,6 +377,7 @@ appMod.renderBundle(
 const xssEnt = bundle.entities.find((e) => e.title.includes("<script>"));
 assert(xssEnt, "XSS test entity must exist in bundle");
 assert.strictEqual(xssEnt.url, null, "javascript: URL must be stripped by backend allowlist too");
+appMod.openEntityDrawer(doc, bundle, xssEnt);
 
 // Verify safeExternalUrl rejects dangerous protocols directly
 assert.strictEqual(appMod.safeExternalUrl("javascript:alert(1)"), null);

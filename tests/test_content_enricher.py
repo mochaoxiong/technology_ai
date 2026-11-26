@@ -15,7 +15,11 @@ from tech_radar.adapters.content_enricher import (
     extract_readme_context,
 )
 from tech_radar.adapters.http_fetch import PublicFetchClient
-from tech_radar.adapters.translator import ChineseTranslator, needs_chinese_translation
+from tech_radar.adapters.translator import (
+    ChineseTranslator,
+    needs_chinese_translation,
+    polish_technical_chinese,
+)
 from tech_radar.models import CanonicalEntity, EntityType, Platform
 from tech_radar.storage.sqlite_store import SqliteStore
 
@@ -34,6 +38,7 @@ license: apache-2.0
 <!-- header comment -->
 # DefectVision
 [![Build](https://img.shields.io/badge/build-passing-green)](https://example.com)
+[![Downloads][atomgit-downloads-shield]][atomgit-downloads-url]
 
 High-throughput industrial surface defect inspection engine built on TensorRT and ONNX Runtime.
 
@@ -48,6 +53,8 @@ pip install defectvision
 """
     deep, excerpt = extract_readme_context(md)
     assert "img.shields.io" not in deep
+    assert "atomgit-downloads-url" not in deep
+    assert "][" not in deep
     assert "pip install" not in deep
     assert "base_model:" not in deep
     assert "industrial surface defect inspection engine" in excerpt
@@ -241,3 +248,76 @@ def test_chinese_translator_primary_fallback_and_cache(tmp_path: Path) -> None:
             now_utc=AS_OF,
         )
         assert out_fb["e2"] == "基于回退接口翻译的工业视觉系统。"
+
+
+def test_chinese_terminology_polish_sponsor_removal_and_discussion_target(tmp_path: Path) -> None:
+    dirty = "使用火爬本地运行法学硕士与环路变压器，为座席生成无美人鱼污水的图表。"
+    clean = polish_technical_chinese(dirty)
+    assert "Firecrawl 本地版" in clean
+    assert "大语言模型(LLM)" in clean
+    assert "循环 Transformer" in clean
+    assert "AI Agent" in clean
+    assert "低质量 Mermaid 图表" in clean
+
+    readme_with_sponsor = """
+# FastDownloader
+## Sponsors
+Thanks to Swiftproxy residential proxy network providing 90M IPs for web scraping!
+## Overview
+High-speed multi-connection file downloader with HTTP/3 resume support and verification.
+"""
+    deep, excerpt = extract_readme_context(readme_with_sponsor)
+    assert "Swiftproxy" not in deep
+    assert "HTTP/3 resume support" in excerpt
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if "raw.githubusercontent.com" in req.headers.get("host", ""):
+            return httpx.Response(200, text=readme_with_sponsor)
+        return httpx.Response(
+            200,
+            text=(
+                "<html><body><article><p>"
+                "Technical breakdown of a pre-auth remote root flaw in the Linux NFS server."
+                "</p></article></body></html>"
+            ),
+        )
+
+    fetcher = PublicFetchClient(
+        resolver=_pub_resolver,
+        transport=httpx.MockTransport(handler),
+        max_retries=0,
+    )
+    enricher = DeepContentEnricher(fetcher)
+
+    repo_with_desc = CanonicalEntity(
+        entity_id="repo:ghid:901",
+        entity_type=EntityType.REPO,
+        canonical_url="https://github.com/acme/fast-dl",
+        title="acme/fast-dl",
+        description="Cross-platform accelerated HTTP/3 download manager in Python.",
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.GITHUB],
+    )
+    hn_disc = CanonicalEntity(
+        entity_id="discussion:hn:9001",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=9001",
+        target_url="https://security.example.org/nfs2root",
+        title="Nfs2root in Linux NFS server",
+        description="",
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS],
+    )
+    with SqliteStore(tmp_path / "radar.db") as store:
+        res = enricher.enrich_candidates(
+            candidates=[repo_with_desc, hn_disc],
+            store=store,
+            as_of_utc=AS_OF,
+        )
+        assert res.core_excerpt_by_id["repo:ghid:901"].startswith(
+            "Cross-platform accelerated HTTP/3 download manager in Python."
+        )
+        assert "Swiftproxy" not in res.core_excerpt_by_id["repo:ghid:901"]
+        assert "pre-auth remote root flaw" in res.core_excerpt_by_id["discussion:hn:9001"]

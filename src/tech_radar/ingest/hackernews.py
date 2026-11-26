@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import html
 import json
+import re
 import time
 import urllib.parse
 from datetime import datetime, timedelta
+
+from bs4 import BeautifulSoup
 
 from tech_radar.adapters.http_fetch import PublicFetchClient, sanitize_error_text
 from tech_radar.config import HackerNewsConfig
@@ -16,6 +20,15 @@ from tech_radar.ingest.base import (
     parse_iso_utc,
 )
 from tech_radar.models import EntityType, Platform, RawRecord, SourceResult, SourceStatus
+
+_WS_RE = re.compile(r"\s+")
+
+
+def _clean_story_text(raw: object) -> str:
+    if not raw or not isinstance(raw, str):
+        return ""
+    text = BeautifulSoup(html.unescape(raw), "html.parser").get_text(" ", strip=True)
+    return _WS_RE.sub(" ", text).strip()[:600]
 
 
 class HackerNewsCollector(SourceCollector):
@@ -103,7 +116,7 @@ class HackerNewsCollector(SourceCollector):
                     title=str(hit["title"]).strip(),
                     url=f"https://news.ycombinator.com/item?id={oid}",
                     target_url=target_url,
-                    description=str(hit.get("story_text") or "")[:600],
+                    description=_clean_story_text(hit.get("story_text")),
                     authors=[author] if author else [],
                     published_at_utc=pub_at,
                     created_at_utc=pub_at,

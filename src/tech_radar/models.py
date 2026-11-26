@@ -218,6 +218,7 @@ class CanonicalEntity(BaseModel):
     entity_id: str
     entity_type: EntityType
     canonical_url: str
+    target_url: str | None = None
     title: str
     description: str = ""
     authors: list[str] = Field(default_factory=list)

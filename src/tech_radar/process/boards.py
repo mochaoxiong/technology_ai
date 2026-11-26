@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import UTC, datetime, timedelta
 
 from tech_radar.config import ScoringConfig
@@ -23,6 +24,18 @@ _BASIS_PRIORITY = {
     VelocityBasis.STARS_7D: 2,
     VelocityBasis.NONE: 3,
 }
+
+_TECH_DISCUSSION_RE = re.compile(
+    r"\b(ai|llm|llms|model|models|gpu|cpu|npu|linux|ubuntu|macos|kernel|compiler|rust|python|"
+    r"c\+\+|golang|typescript|javascript|open[- ]source|software|security|vulnerab|exploit|root|"
+    r"nfs|database|sql|cloud|robot|robotics|chip|nvidia|anthropic|openai|qwen|deepseek|claude|"
+    r"gemini|github|network|server|algorithm|lean|verification|data center|browser|coding|"
+    r"developer|programming|docker|kubernetes|hardware|silicon|semiconductor|protocol|agent|"
+    r"vision|neural|tensor|inference|quantiz|rag|graph|pytorch|benchmark|memory|cache|storage|"
+    r"wasm|webassembly|terminal|cli|api|sdk|framework|runtime|vllm|llama|gguf|cuda|onnx|"
+    r"opencv|plc|factory|manufacturing|drone|git|ssh|tls|ssl|dns|ebpf|http)\b",
+    re.I,
+)
 
 
 def _log_norm(value: float, anchor: float, weight: float) -> float:
@@ -153,6 +166,10 @@ def _eligible_global(ent: CanonicalEntity, min_rel: int) -> bool:
     ):
         return True
     if ent.entity_type == EntityType.DISCUSSION:
+        text = f"{ent.title} {ent.description} {' '.join(ent.tags)}"
+        is_tech = ent.domain_relevance >= 15 or bool(_TECH_DISCUSSION_RE.search(text))
+        if not is_tech:
+            return False
         if Platform.LOBSTERS in ent.platforms:
             return m.get("points", 0.0) >= 25.0
         if Platform.V2EX in ent.platforms:
