@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import math
-import re
 from datetime import UTC, datetime, timedelta
 
-from tech_radar.config import ScoringConfig
+from tech_radar.config import HotnessAnchors, ScoringConfig
 from tech_radar.models import (
     BoardEntry,
     CanonicalEntity,
@@ -17,6 +16,7 @@ from tech_radar.models import (
     VelocityStatus,
 )
 from tech_radar.process.classifier import DomainClassifier
+from tech_radar.process.grounding import has_unambiguous_tech_grounding
 
 _BASIS_PRIORITY = {
     VelocityBasis.MEASURED_DELTA: 0,
@@ -25,23 +25,44 @@ _BASIS_PRIORITY = {
     VelocityBasis.NONE: 3,
 }
 
-_TECH_DISCUSSION_RE = re.compile(
-    r"\b(ai|llm|llms|model|models|gpu|cpu|npu|linux|ubuntu|macos|kernel|compiler|rust|python|"
-    r"c\+\+|golang|typescript|javascript|open[- ]source|software|security|vulnerab|exploit|root|"
-    r"nfs|database|sql|cloud|robot|robotics|chip|nvidia|anthropic|openai|qwen|deepseek|claude|"
-    r"gemini|github|network|server|algorithm|lean|verification|data center|browser|coding|"
-    r"developer|programming|docker|kubernetes|hardware|silicon|semiconductor|protocol|agent|"
-    r"vision|neural|tensor|inference|quantiz|rag|graph|pytorch|benchmark|memory|cache|storage|"
-    r"wasm|webassembly|terminal|cli|api|sdk|framework|runtime|vllm|llama|gguf|cuda|onnx|"
-    r"opencv|plc|factory|manufacturing|drone|git|ssh|tls|ssl|dns|ebpf|http)\b",
-    re.I,
-)
+
+_EV_LABELS: dict[Platform, str] = {
+    Platform.HACKERNEWS: "HN",
+    Platform.LOBSTERS: "Lobsters",
+    Platform.REDDIT: "Reddit",
+    Platform.DEVTO: "DEV.to",
+    Platform.V2EX: "V2EX",
+}
 
 
 def _log_norm(value: float, anchor: float, weight: float) -> float:
     if value <= 0 or anchor <= 0:
         return 0.0
     return min(weight, weight * math.log1p(value) / math.log1p(anchor))
+
+
+def _platform_points_anchor(platform: Platform, ha: HotnessAnchors) -> float:
+    if platform == Platform.LOBSTERS:
+        return ha.lobsters_points
+    if platform == Platform.REDDIT:
+        return ha.reddit_upvotes
+    if platform == Platform.DEVTO:
+        return ha.devto_reactions
+    if platform == Platform.V2EX:
+        return ha.v2ex_replies
+    return ha.hn_points
+
+
+def _discussion_anchor(platforms: list[Platform], ha: HotnessAnchors) -> float:
+    if Platform.HACKERNEWS in platforms:
+        return ha.hn_points
+    if Platform.REDDIT in platforms:
+        return ha.reddit_upvotes
+    if Platform.LOBSTERS in platforms:
+        return ha.lobsters_points
+    if Platform.V2EX in platforms:
+        return ha.v2ex_replies
+    return ha.hn_points
 
 
 def compute_hotness_and_frontier(
@@ -72,22 +93,22 @@ def compute_hotness_and_frontier(
             base = _log_norm(likes, ha.hf_likes, 76.0)
         elif ent.entity_type == EntityType.DISCUSSION:
             pts = float(ent.metrics.get("points", 0.0))
-            anchor = (
-                ha.lobsters_points
-                if (Platform.LOBSTERS in ent.platforms and Platform.HACKERNEWS not in ent.platforms)
-                else ha.hn_points
-            )
-            base = _log_norm(pts, anchor, 76.0)
+            base = _log_norm(pts, _discussion_anchor(ent.platforms, ha), 76.0)
+        elif ent.entity_type == EntityType.ARTICLE and ent.metrics.get("reactions", 0.0) > 0:
+            reacts = float(ent.metrics.get("reactions", 0.0))
+            devto_score = _log_norm(reacts, ha.devto_reactions, 72.0)
+            rss_floor = min(35.0, ha.rss_base) if Platform.RSS in ent.platforms else 0.0
+            base = max(rss_floor, devto_score)
         else:
             # RSS / Community / X post baseline
             base = min(35.0, ha.rss_base)
 
         if ent.community_evidence:
-            best_ev = max(ent.community_evidence, key=lambda ev: ev.points)
-            ev_anchor = (
-                ha.lobsters_points if best_ev.platform == Platform.LOBSTERS else ha.hn_points
+            best_boost = max(
+                _log_norm(float(ev.points), _platform_points_anchor(ev.platform, ha), 24.0)
+                for ev in ent.community_evidence
             )
-            base = min(76.0, base + _log_norm(float(best_ev.points), ev_anchor, 24.0))
+            base = min(76.0, base + best_boost)
 
         resonance_bonus = min(24.0, max(0, ent.resonance_count - 1) * 12.0)
         ent.hotness_score = round(min(100.0, base + resonance_bonus), 2)
@@ -146,7 +167,7 @@ def compute_hotness_and_frontier(
 
 
 def _has_positive_engagement(ent: CanonicalEntity) -> bool:
-    for k in ("stars_total", "upvotes", "likes", "points", "stars_24h", "stars_7d"):
+    for k in ("stars_total", "upvotes", "likes", "points", "reactions", "stars_24h", "stars_7d"):
         if ent.metrics.get(k, 0.0) > 0.0:
             return True
     return bool(ent.community_evidence and max(e.points for e in ent.community_evidence) > 0)
@@ -167,14 +188,23 @@ def _eligible_global(ent: CanonicalEntity, min_rel: int) -> bool:
         return True
     if ent.entity_type == EntityType.DISCUSSION:
         text = f"{ent.title} {ent.description} {' '.join(ent.tags)}"
-        is_tech = ent.domain_relevance >= 15 or bool(_TECH_DISCUSSION_RE.search(text))
+        is_tech = ent.domain_relevance >= 15 or has_unambiguous_tech_grounding(ent, text)
         if not is_tech:
             return False
         if Platform.LOBSTERS in ent.platforms:
             return m.get("points", 0.0) >= 25.0
         if Platform.V2EX in ent.platforms:
             return m.get("points", 0.0) >= 20.0
+        if Platform.REDDIT in ent.platforms:
+            return m.get("points", 0.0) >= 50.0
         return m.get("points", 0.0) >= 60.0
+    if (
+        ent.entity_type == EntityType.ARTICLE
+        and Platform.DEVTO in ent.platforms
+        and m.get("reactions", 0.0) >= 35.0
+    ):
+        text = f"{ent.title} {ent.description} {' '.join(ent.tags)}"
+        return ent.domain_relevance >= 15 or has_unambiguous_tech_grounding(ent, text)
     if ent.entity_type in {EntityType.MODEL, EntityType.SPACE} and (
         m.get("likes", 0.0) >= 50.0 or m.get("hf_trending_score", 0.0) >= 20.0
     ):
@@ -190,9 +220,13 @@ def _metric_summary(ent: CanonicalEntity) -> str:
         parts.append(f"▲ {int(ent.metrics['upvotes'])} upvotes")
     if "likes" in ent.metrics:
         parts.append(f"♥ {int(ent.metrics['likes'])} likes")
+    elif "reactions" in ent.metrics:
+        parts.append(f"♥ {int(ent.metrics['reactions'])} reactions")
     if "points" in ent.metrics:
         pts = int(ent.metrics["points"])
-        if Platform.LOBSTERS in ent.platforms and Platform.HACKERNEWS not in ent.platforms:
+        if Platform.REDDIT in ent.platforms and Platform.HACKERNEWS not in ent.platforms:
+            parts.append(f"Reddit {pts} pts")
+        elif Platform.LOBSTERS in ent.platforms and Platform.HACKERNEWS not in ent.platforms:
             parts.append(f"Lobsters {pts} pts")
         elif Platform.V2EX in ent.platforms and Platform.HACKERNEWS not in ent.platforms:
             parts.append(f"V2EX {pts} 回复")
@@ -200,7 +234,7 @@ def _metric_summary(ent: CanonicalEntity) -> str:
             parts.append(f"HN {pts} pts")
     if ent.community_evidence:
         best_ev = max(ent.community_evidence, key=lambda ev: ev.points)
-        ev_label = "Lobsters" if best_ev.platform == Platform.LOBSTERS else "HN"
+        ev_label = _EV_LABELS.get(best_ev.platform, best_ev.platform.value)
         parts.append(f"{ev_label} +{best_ev.points} pts")
     if ent.resonance_count > 1:
         parts.append(f"共振×{ent.resonance_count}")
@@ -268,6 +302,7 @@ def build_boards_and_tiers(
                 e.metrics.get("points", 0.0),
                 e.metrics.get("upvotes", 0.0),
                 e.metrics.get("likes", 0.0),
+                e.metrics.get("reactions", 0.0),
             ),
             -e.activity_at_utc.astimezone(UTC).timestamp(),
             e.entity_id,

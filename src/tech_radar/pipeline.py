@@ -36,6 +36,7 @@ from tech_radar.ingest.community import (
     LobstersCollector,
     V2exHotCollector,
 )
+from tech_radar.ingest.devto import DevToCollector
 from tech_radar.ingest.github_rising import GitHubRisingCollector
 from tech_radar.ingest.github_trending import GitHubTrendingCollector
 from tech_radar.ingest.hackernews import HackerNewsCollector
@@ -44,6 +45,7 @@ from tech_radar.ingest.huggingface import (
     HuggingFacePapersCollector,
     HuggingFaceSpacesCollector,
 )
+from tech_radar.ingest.reddit import RedditCollector
 from tech_radar.ingest.rss_feeds import RssFeedsCollector
 from tech_radar.ingest.x_collector import XCollector
 from tech_radar.models import (
@@ -184,6 +186,13 @@ def build_default_collectors(cfg: AppConfig, fetcher: PublicFetchClient) -> list
         HuggingFaceSpacesCollector(fetcher, cfg.sources.huggingface_spaces),
         HackerNewsCollector(fetcher, cfg.sources.hackernews),
         LobstersCollector(fetcher, cfg.sources.lobsters),
+        DevToCollector(fetcher, cfg.sources.devto),
+        RedditCollector(
+            fetcher,
+            cfg.sources.reddit,
+            client_id=cfg.secrets.reddit_client_id,
+            client_secret=cfg.secrets.reddit_client_secret,
+        ),
         V2exHotCollector(fetcher, cfg.sources.v2ex_hot),
         ExternalHotlistCollector(fetcher, cfg.sources.external_hotlist),
         ArxivCollector(fetcher, cfg.sources.arxiv),

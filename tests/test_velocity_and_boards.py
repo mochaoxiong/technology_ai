@@ -442,3 +442,92 @@ def test_global_boards_filter_non_tech_discussions() -> None:
     assert "discussion:hn:8801" not in hot_ids
     assert "discussion:hn:8802" in latest_ids
     assert "discussion:hn:8802" in hot_ids
+
+
+def test_polysemous_entity_grounding_and_multi_platform_community_scoring() -> None:
+    cfg = load_app_config(Path("config"))
+    classifier = DomainClassifier(cfg.domains)
+
+    # Counterexample 1: hits "agents" + "memory" + "skills" (45 raw pts in ai_agent), but non-tech!
+    real_estate_polysemy = CanonicalEntity(
+        entity_id="discussion:hn:9901",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=9901",
+        title="Why top real estate agents rely on memory skills during house tours",
+        description="Negotiation workflow and planning tips for property brokers.",
+        published_at_utc=AS_OF - timedelta(hours=4),
+        event_at_utc=AS_OF - timedelta(hours=4),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS],
+        metrics={"points": 260.0, "num_comments": 110.0},
+    )
+    # Counterexample 2: hits "vision" + "visual" + "tracking" + "camera" in non-tech sports context
+    eye_therapy_polysemy = CanonicalEntity(
+        entity_id="article:url:eye9902",
+        entity_type=EntityType.ARTICLE,
+        canonical_url="https://dev.to/health/eye-tracking-drills",
+        title="Daily vision exercises for visual tracking and memory",
+        description="Simple eye focus habits away from your desk.",
+        published_at_utc=AS_OF - timedelta(hours=5),
+        event_at_utc=AS_OF - timedelta(hours=5),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.DEVTO],
+        metrics={"reactions": 90.0, "num_comments": 12.0},
+    )
+    # Positive 1: same words ("memory", "sandbox", "agents") grounded by "coding" + GitHub target!
+    grounded_agent_disc = CanonicalEntity(
+        entity_id="discussion:reddit:rd501",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://www.reddit.com/r/LocalLLaMA/comments/rd501/agent_sandbox/",
+        target_url="https://github.com/acme/agent-sandbox",
+        title="Memory sandbox for autonomous coding agents",
+        description=" isolated Linux container runtime for local tool execution.",
+        published_at_utc=AS_OF - timedelta(hours=4),
+        event_at_utc=AS_OF - timedelta(hours=4),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.REDDIT],
+        metrics={"points": 180.0, "num_comments": 45.0},
+    )
+    # Positive 2: DEV.to engineering benchmark with high reactions
+    devto_rag = CanonicalEntity(
+        entity_id="article:url:devto_rag1",
+        entity_type=EntityType.ARTICLE,
+        canonical_url="https://dev.to/ai/graphrag-pgvector-benchmark",
+        title="Hybrid GraphRAG with pgvector and Neo4j in production",
+        description="Latency and recall evaluation across 1M technical documents.",
+        published_at_utc=AS_OF - timedelta(hours=6),
+        event_at_utc=AS_OF - timedelta(hours=6),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.DEVTO],
+        tags=["rag", "postgres"],
+        metrics={"reactions": 85.0, "num_comments": 14.0},
+    )
+
+    ents = [real_estate_polysemy, eye_therapy_polysemy, grounded_agent_disc, devto_rag]
+    compute_velocities(ents, [], [], AS_OF, cfg.scoring)
+    classifier.classify(ents)
+    compute_hotness_and_frontier(ents, classifier, AS_OF, cfg.scoring)
+    boards = build_boards_and_tiers(ents, AS_OF, cfg.scoring)
+
+    assert real_estate_polysemy.domain_relevance == 0
+    assert real_estate_polysemy.matched_domains == []
+    assert eye_therapy_polysemy.domain_relevance == 0
+    assert eye_therapy_polysemy.matched_domains == []
+
+    assert "ai_agent" in grounded_agent_disc.matched_domains
+    assert "kg_rag" in devto_rag.matched_domains
+    assert devto_rag.hotness_score > 50.0
+
+    all_board_ids = {b.entity_id for lst in boards.values() for b in lst}
+    assert "discussion:hn:9901" not in all_board_ids
+    assert "article:url:eye9902" not in all_board_ids
+    assert "discussion:reddit:rd501" in all_board_ids
+    assert "article:url:devto_rag1" in all_board_ids
+
+    hot_map = {b.entity_id: b for b in boards["hot"]}
+    assert "Reddit 180 pts" in hot_map["discussion:reddit:rd501"].metric_summary
+    assert "♥ 85 reactions" in hot_map["article:url:devto_rag1"].metric_summary

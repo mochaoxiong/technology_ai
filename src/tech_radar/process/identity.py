@@ -168,7 +168,15 @@ def _metric_unit(metric_name: str) -> str:
         return "stars_24h"
     if metric_name == "stars_7d":
         return "stars_7d"
-    if metric_name in {"forks", "upvotes", "likes", "downloads", "points", "num_comments"}:
+    if metric_name in {
+        "forks",
+        "upvotes",
+        "likes",
+        "downloads",
+        "points",
+        "num_comments",
+        "reactions",
+    }:
         return metric_name
     return "score"
 
@@ -312,6 +320,7 @@ def resolve_identities(
 
     # Pass 1: all non-discussion records
     pending_discussions: list[RawRecord] = []
+    pending_grounded_articles: list[tuple[str, str, RawRecord]] = []
     for rec in sorted_records:
         if rec.entity_type == EntityType.DISCUSSION:
             pending_discussions.append(rec)
@@ -326,6 +335,7 @@ def resolve_identities(
                 entity_id=eid,
                 entity_type=rec.entity_type,
                 canonical_url=canon_url,
+                target_url=rec.target_url,
                 title=rec.title.strip(),
                 description=rec.description.strip(),
                 authors=list(dict.fromkeys(rec.authors)),
@@ -412,6 +422,69 @@ def resolve_identities(
                 target_id = bound.canonical_id if bound is not None else alias_k
                 relations_set.add((eid, "references_repo", target_id))
 
+        if rec.platform == Platform.DEVTO and rec.target_url:
+            pending_grounded_articles.append((eid, canon_url, rec))
+
+    def _attach_community_target(
+        source_eid: str,
+        discussion_id: str,
+        discussion_url: str,
+        rec: RawRecord,
+        *,
+        add_discusses_relation: bool = True,
+    ) -> None:
+        if not rec.target_url:
+            return
+        norm_target = canonicalize_url(rec.target_url)
+        target_eid = url_to_entity_id.get(norm_target)
+        if target_eid is None:
+            ax = extract_arxiv_from_url(norm_target)
+            if ax and f"paper:arxiv:{ax}" in entities_by_id:
+                target_eid = f"paper:arxiv:{ax}"
+        if target_eid is None:
+            gs = extract_github_slug_from_url(norm_target)
+            if gs:
+                ak = f"repo:slug:{gs.lower()}"
+                bound = active_alias_target.get(ak)
+                cand = bound.canonical_id if bound is not None else ak
+                if cand in entities_by_id:
+                    target_eid = cand
+
+        if target_eid is None or target_eid == source_eid or target_eid not in entities_by_id:
+            return
+        target = entities_by_id[target_eid]
+        if add_discusses_relation:
+            relations_set.add((source_eid, "discusses", target_eid))
+        pts_val = rec.metrics.get("points", rec.metrics.get("reactions", 0.0))
+        ev = CommunityEvidence(
+            platform=rec.platform,
+            discussion_id=discussion_id,
+            title=rec.title.strip(),
+            discussion_url=discussion_url,
+            points=int(pts_val),
+            comments=int(rec.metrics.get("num_comments", 0)),
+            created_at_utc=rec.published_at_utc,
+        )
+        if not any(
+            existing_ev.platform == ev.platform and existing_ev.discussion_id == ev.discussion_id
+            for existing_ev in target.community_evidence
+        ):
+            target.community_evidence.append(ev)
+        if rec.platform not in target.platforms:
+            target.platforms.append(rec.platform)
+            target.platforms.sort(key=lambda p: p.value)
+            target.resonance_count = len(target.platforms)
+
+    # Pass 1.5: grounded community articles (e.g. dev.to deep dives referencing a repo/paper)
+    for art_eid, art_canon_url, art_rec in pending_grounded_articles:
+        _attach_community_target(
+            art_eid,
+            art_rec.source_record_id,
+            art_canon_url,
+            art_rec,
+            add_discusses_relation=not bool(art_rec.linked_github_url),
+        )
+
     # Pass 2: discussion records (preserve discussion entity AND attach CommunityEvidence)
     for rec in pending_discussions:
         did = rec.hn_story_id or rec.source_record_id
@@ -439,50 +512,11 @@ def resolve_identities(
             platforms=[rec.platform],
             resonance_count=1,
             source_names=[rec.source_name],
+            domain_hints=[rec.domain_hint] if rec.domain_hint else [],
             metrics=dict(rec.metrics),
         )
         entities_by_id[eid] = disc_ent
-
-        if rec.target_url:
-            norm_target = canonicalize_url(rec.target_url)
-            target_eid = url_to_entity_id.get(norm_target)
-            if target_eid is None:
-                # Try arXiv ID match
-                ax = extract_arxiv_from_url(norm_target)
-                if ax and f"paper:arxiv:{ax}" in entities_by_id:
-                    target_eid = f"paper:arxiv:{ax}"
-            if target_eid is None:
-                # Try GitHub slug match
-                gs = extract_github_slug_from_url(norm_target)
-                if gs:
-                    ak = f"repo:slug:{gs.lower()}"
-                    bound = active_alias_target.get(ak)
-                    cand = bound.canonical_id if bound is not None else ak
-                    if cand in entities_by_id:
-                        target_eid = cand
-
-            if target_eid is not None and target_eid in entities_by_id:
-                target = entities_by_id[target_eid]
-                relations_set.add((eid, "discusses", target_eid))
-                ev = CommunityEvidence(
-                    platform=rec.platform,
-                    discussion_id=did,
-                    title=rec.title.strip(),
-                    discussion_url=canon_url,
-                    points=int(rec.metrics.get("points", 0)),
-                    comments=int(rec.metrics.get("num_comments", 0)),
-                    created_at_utc=rec.published_at_utc,
-                )
-                if not any(
-                    existing_ev.platform == ev.platform
-                    and existing_ev.discussion_id == ev.discussion_id
-                    for existing_ev in target.community_evidence
-                ):
-                    target.community_evidence.append(ev)
-                if rec.platform not in target.platforms:
-                    target.platforms.append(rec.platform)
-                    target.platforms.sort(key=lambda p: p.value)
-                    target.resonance_count = len(target.platforms)
+        _attach_community_target(eid, did, canon_url, rec)
 
     # Attach relations sorted deterministically
     rels_by_source: dict[str, list[EntityRelation]] = {}

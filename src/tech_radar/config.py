@@ -92,6 +92,66 @@ class LobstersConfig(BaseModel):
     deadline_seconds: float = 15.0
 
 
+class DevToConfig(BaseModel):
+    enabled: bool = True
+    base_url: str = "https://dev.to/api/articles"
+    tags: list[str] = Field(
+        default_factory=lambda: [
+            "llm",
+            "machinelearning",
+            "computervision",
+            "rag",
+            "ai",
+            "devops",
+            "kubernetes",
+            "rust",
+        ]
+    )
+    excluded_tags: list[str] = Field(
+        default_factory=lambda: [
+            "beginners",
+            "codenewbie",
+            "watercooler",
+            "discuss",
+            "career",
+            "memes",
+            "jokes",
+            "challenge",
+        ]
+    )
+    top_days: int = 7
+    per_tag: int = 12
+    min_reactions: int = 8
+    max_items: int = 35
+    deadline_seconds: float = 35.0
+
+
+class RedditConfig(BaseModel):
+    enabled: bool = True
+    mode: str = "auto"
+    allow_public_json: bool = False
+    oauth_token_url: str = "https://www.reddit.com/api/v1/access_token"
+    oauth_base_url: str = "https://oauth.reddit.com"
+    public_base_url: str = "https://www.reddit.com"
+    subreddits: list[str] = Field(
+        default_factory=lambda: [
+            "LocalLLaMA",
+            "MachineLearning",
+            "computervision",
+            "robotics",
+            "PLC",
+            "rag",
+            "kubernetes",
+        ]
+    )
+    sort: str = "hot"
+    per_subreddit: int = 12
+    min_upvotes: int = 20
+    min_interval_seconds: float = 1.1
+    max_items: int = 40
+    deadline_seconds: float = 30.0
+
+
 class V2exHotConfig(BaseModel):
     enabled: bool = False
     url: str = "https://www.v2ex.com/api/topics/hot.json"
@@ -147,6 +207,8 @@ class SourcesConfig(BaseModel):
     )
     hackernews: HackerNewsConfig = Field(default_factory=HackerNewsConfig)
     lobsters: LobstersConfig = Field(default_factory=LobstersConfig)
+    devto: DevToConfig = Field(default_factory=DevToConfig)
+    reddit: RedditConfig = Field(default_factory=RedditConfig)
     v2ex_hot: V2exHotConfig = Field(default_factory=V2exHotConfig)
     external_hotlist: ExternalHotlistConfig = Field(default_factory=ExternalHotlistConfig)
     arxiv: ArxivConfig = Field(default_factory=ArxivConfig)
@@ -183,6 +245,9 @@ class HotnessAnchors(BaseModel):
     github_stars: float = 50000.0
     hn_points: float = 600.0
     lobsters_points: float = 120.0
+    reddit_upvotes: float = 400.0
+    devto_reactions: float = 120.0
+    v2ex_replies: float = 120.0
     hf_upvotes: float = 120.0
     hf_likes: float = 2000.0
     rss_base: float = 30.0
@@ -273,6 +338,8 @@ class RuntimeSecrets(BaseModel):
     allow_local_llm: bool = False
     x_bearer_token: str | None = None
     tavily_api_key: str | None = None
+    reddit_client_id: str | None = None
+    reddit_client_secret: str | None = None
     webhook_url: str | None = None
     webhook_channel: str = "generic"
     webhook_allowed_hosts: list[str] = Field(default_factory=list)
@@ -338,6 +405,8 @@ def load_secrets_from_env() -> RuntimeSecrets:
         allow_local_llm=_env_truthy("TECH_RADAR_ALLOW_LOCAL_LLM"),
         x_bearer_token=os.environ.get("X_BEARER_TOKEN", "").strip() or None,
         tavily_api_key=os.environ.get("TAVILY_API_KEY", "").strip() or None,
+        reddit_client_id=os.environ.get("REDDIT_CLIENT_ID", "").strip() or None,
+        reddit_client_secret=os.environ.get("REDDIT_CLIENT_SECRET", "").strip() or None,
         webhook_url=os.environ.get("TECH_RADAR_WEBHOOK_URL", "").strip() or None,
         webhook_channel=(
             os.environ.get("TECH_RADAR_WEBHOOK_CHANNEL", "").strip().lower() or "generic"

@@ -81,6 +81,8 @@ jobs:
           TECH_RADAR_LLM_MODEL: ${{ secrets.TECH_RADAR_LLM_MODEL }}
           X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
+          REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
           TECH_RADAR_WEBHOOK_URL: ${{ secrets.TECH_RADAR_WEBHOOK_URL }}
           TECH_RADAR_WEBHOOK_CHANNEL: ${{ secrets.TECH_RADAR_WEBHOOK_CHANNEL }}
         run: |

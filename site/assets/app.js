@@ -13,11 +13,21 @@
     huggingface: "Hugging Face",
     hackernews: "Hacker News",
     lobsters: "Lobsters",
+    devto: "DEV.to",
+    reddit: "Reddit",
     arxiv: "arXiv",
     rss: "工程博客/RSS",
     v2ex: "V2EX",
     community: "社区热榜",
     x: "X"
+  };
+
+  const EVIDENCE_LABELS = {
+    hackernews: "HN",
+    lobsters: "Lobsters",
+    reddit: "Reddit",
+    devto: "DEV.to",
+    v2ex: "V2EX"
   };
 
   function safeExternalUrl(raw) {
@@ -96,10 +106,16 @@
     const parts = [];
     if (m.stars_total !== undefined) parts.push(`★ ${Math.round(m.stars_total).toLocaleString()}`);
     if (m.upvotes !== undefined) parts.push(`▲ ${Math.round(m.upvotes)} 赞`);
-    if (m.likes !== undefined) parts.push(`♥ ${Math.round(m.likes)} 喜欢`);
+    if (m.likes !== undefined) {
+      parts.push(`♥ ${Math.round(m.likes)} 喜欢`);
+    } else if (m.reactions !== undefined) {
+      parts.push(`♥ ${Math.round(m.reactions)} 反应`);
+    }
     if (m.points !== undefined) {
       const pts = Math.round(m.points);
-      if (plats.includes("lobsters") && !plats.includes("hackernews")) {
+      if (plats.includes("reddit") && !plats.includes("hackernews")) {
+        parts.push(`Reddit ${pts} pts`);
+      } else if (plats.includes("lobsters") && !plats.includes("hackernews")) {
         parts.push(`Lobsters ${pts} pts`);
       } else if (plats.includes("v2ex") && !plats.includes("hackernews")) {
         parts.push(`V2EX ${pts} 回复`);
@@ -109,7 +125,7 @@
     }
     if (Array.isArray(ent.community_evidence) && ent.community_evidence.length > 0) {
       const best = ent.community_evidence.reduce((a, b) => (b.points > a.points ? b : a));
-      const lbl = best.platform === "lobsters" ? "Lobsters" : "HN";
+      const lbl = EVIDENCE_LABELS[best.platform] || best.platform || "HN";
       parts.push(`${lbl} +${best.points}`);
     }
     if ((ent.resonance_count || 1) > 1) {

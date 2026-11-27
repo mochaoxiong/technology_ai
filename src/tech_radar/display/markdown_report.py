@@ -24,6 +24,8 @@ _ENTITY_TYPE_LABELS = {
 _PLATFORM_SHORT = {
     "hackernews": "HN",
     "lobsters": "Lobsters",
+    "reddit": "Reddit",
+    "devto": "DEV.to",
     "v2ex": "V2EX",
     "community": "Community",
 }

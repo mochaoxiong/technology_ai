@@ -90,7 +90,7 @@ def sanitize_url_for_log(url: str) -> str:
 
 def sanitize_error_text(exc: Exception) -> str:
     text = f"{type(exc).__name__}: {exc}"
-    for marker in ("Bearer ", "token=", "api_key=", "apikey="):
+    for marker in ("Bearer ", "Basic ", "token=", "api_key=", "apikey=", "client_secret="):
         if marker.lower() in text.lower():
             return f"{type(exc).__name__}: <redacted>"
     return text[:240]
@@ -205,14 +205,19 @@ class PublicFetchClient:
         headers: dict[str, str],
         extensions: dict[str, Any],
         json_body: dict[str, Any] | None,
+        form_body: dict[str, str] | None,
         bearer_token: str | None,
         allowed_bearer_host: str | None,
+        auth_header: str | None,
+        allowed_auth_host: str | None,
         parsed_host: str,
         timeout: float,
     ) -> tuple[int, dict[str, str], bytes]:
         req_headers = dict(headers)
         if bearer_token and allowed_bearer_host and parsed_host == allowed_bearer_host.lower():
             req_headers["Authorization"] = f"Bearer {bearer_token}"
+        elif auth_header and allowed_auth_host and parsed_host == allowed_auth_host.lower():
+            req_headers["Authorization"] = auth_header
 
         client_kwargs: dict[str, Any] = {
             "follow_redirects": False,
@@ -222,14 +227,21 @@ class PublicFetchClient:
         if self._transport is not None:
             client_kwargs["transport"] = self._transport
 
+        stream_kwargs: dict[str, Any] = {
+            "headers": req_headers,
+            "extensions": extensions,
+        }
+        if form_body is not None:
+            stream_kwargs["data"] = form_body
+        elif json_body is not None:
+            stream_kwargs["json"] = json_body
+
         with (
             httpx.Client(**client_kwargs) as client,
             client.stream(
                 method,
                 url,
-                headers=req_headers,
-                json=json_body,
-                extensions=extensions,
+                **stream_kwargs,
             ) as resp,
         ):
             chunks: list[bytes] = []
@@ -249,8 +261,11 @@ class PublicFetchClient:
         *,
         headers: dict[str, str] | None = None,
         json_body: dict[str, Any] | None = None,
+        form_body: dict[str, str] | None = None,
         bearer_token: str | None = None,
         allowed_bearer_host: str | None = None,
+        auth_header: str | None = None,
+        allowed_auth_host: str | None = None,
         deadline_monotonic: float | None = None,
     ) -> FetchResponse:
         current_url = url
@@ -300,8 +315,11 @@ class PublicFetchClient:
                         headers=req_headers,
                         extensions=extensions,
                         json_body=json_body,
+                        form_body=form_body,
                         bearer_token=bearer_token,
                         allowed_bearer_host=allowed_bearer_host,
+                        auth_header=auth_header,
+                        allowed_auth_host=allowed_auth_host,
                         parsed_host=host,
                         timeout=per_try_timeout,
                     )
@@ -331,6 +349,7 @@ class PublicFetchClient:
                 if status_code in {301, 302, 303} and method.upper() == "POST":
                     method = "GET"
                     json_body = None
+                    form_body = None
                 current_url = next_url
                 redirects_left -= 1
                 continue
@@ -377,5 +396,25 @@ class PublicFetchClient:
             json_body=json_body,
             bearer_token=bearer_token,
             allowed_bearer_host=allowed_bearer_host,
+            deadline_monotonic=deadline_monotonic,
+        )
+
+    def post_form(
+        self,
+        url: str,
+        *,
+        form_body: dict[str, str],
+        headers: dict[str, str] | None = None,
+        auth_header: str | None = None,
+        allowed_auth_host: str | None = None,
+        deadline_monotonic: float | None = None,
+    ) -> FetchResponse:
+        return self.request(
+            "POST",
+            url,
+            headers=headers,
+            form_body=form_body,
+            auth_header=auth_header,
+            allowed_auth_host=allowed_auth_host,
             deadline_monotonic=deadline_monotonic,
         )

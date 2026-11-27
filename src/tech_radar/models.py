@@ -14,6 +14,8 @@ class Platform(StrEnum):
     HUGGINGFACE = "huggingface"
     HACKERNEWS = "hackernews"
     LOBSTERS = "lobsters"
+    DEVTO = "devto"
+    REDDIT = "reddit"
     V2EX = "v2ex"
     COMMUNITY = "community"
     ARXIV = "arxiv"

@@ -2,6 +2,9 @@ hotness_anchors:
   github_stars: 400000.0
   hn_points: 600.0
   lobsters_points: 120.0
+  reddit_upvotes: 400.0
+  devto_reactions: 120.0
+  v2ex_replies: 120.0
   hf_upvotes: 120.0
   hf_likes: 2000.0
   rss_base: 30.0

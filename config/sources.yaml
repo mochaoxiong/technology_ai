@@ -66,6 +66,55 @@ lobsters:
   max_items: 30
   deadline_seconds: 15
 
+# Keyless, GitHub-Actions-safe Forem technical articles & community evidence (inspired by last30days-skill)
+devto:
+  enabled: true
+  base_url: "https://dev.to/api/articles"
+  tags:
+    - llm
+    - machinelearning
+    - computervision
+    - rag
+    - ai
+    - devops
+    - kubernetes
+    - rust
+  excluded_tags:
+    - beginners
+    - codenewbie
+    - watercooler
+    - discuss
+    - career
+    - memes
+    - jokes
+    - challenge
+  top_days: 7
+  per_tag: 12
+  min_reactions: 8
+  max_items: 35
+  deadline_seconds: 35
+
+# Compliant Subreddit technical stream: uses official OAuth2 in CI (REDDIT_CLIENT_ID + REDDIT_CLIENT_SECRET),
+# or optional paced public JSON locally when allow_public_json=true
+reddit:
+  enabled: true
+  mode: "auto"
+  allow_public_json: false
+  subreddits:
+    - LocalLLaMA
+    - MachineLearning
+    - computervision
+    - robotics
+    - PLC
+    - rag
+    - kubernetes
+  sort: "hot"
+  per_subreddit: 12
+  min_upvotes: 20
+  min_interval_seconds: 1.1
+  max_items: 40
+  deadline_seconds: 30
+
 # Optional Chinese tech community discussion stream (enable to include V2EX hot tech threads)
 v2ex_hot:
   enabled: false

@@ -88,6 +88,31 @@ def test_ssrf_ip_pinning_cgnat_redirect_and_credential_scoping() -> None:
     assert second_req.headers["host"] == "other.example.org"
     assert "authorization" not in {k.lower() for k in second_req.headers}
 
+    # Verify host-scoped Basic auth on post_form NEVER leaks across cross-host redirects!
+    def form_redirect_handler(req: httpx.Request) -> httpx.Response:
+        seen_requests.append(req)
+        if req.headers.get("host") == "www.reddit.com":
+            return httpx.Response(302, headers={"Location": "https://other.example.org/after"})
+        return httpx.Response(200, json={"ok": True})
+
+    form_client = PublicFetchClient(
+        allow_proxy_env=False,
+        resolver=lambda _h, _p: ["93.184.216.34"],
+        transport=httpx.MockTransport(form_redirect_handler),
+        max_retries=0,
+    )
+    seen_requests.clear()
+    f_resp = form_client.post_form(
+        "https://www.reddit.com/api/v1/access_token",
+        form_body={"grant_type": "client_credentials"},
+        auth_header="Basic SUPER_SECRET_B64",
+        allowed_auth_host="www.reddit.com",
+    )
+    assert f_resp.status_code == 200
+    assert len(seen_requests) == 2
+    assert seen_requests[0].headers.get("authorization") == "Basic SUPER_SECRET_B64"
+    assert "authorization" not in {k.lower() for k in seen_requests[1].headers}
+
 
 class _MixedPrivacyCollector(SourceCollector):
     def __init__(self, source_name: str, platform: Platform, canary: str) -> None:

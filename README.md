@@ -12,17 +12,18 @@
 [层1：输入 Ingest]                     [层2：处理 Process]                    [层3：展示 Display]
 ├─ GitHub Trending (daily/weekly)     ├─ 隐私与导出隔离 (private/X硬隔离)      ├─ 不可变发布包 (site/releases/<run_id>/)
 ├─ GitHub Rising (8组精准新仓检索)    ├─ 强类型实体身份 & 跨源共振计数         ├─ 单一原子指针 (site/data/manifest.json)
-├─ HF Papers / Models / Spaces        ├─ 可审计净增速 (实测delta/有界周期)      ├─ 全网4象限趋势雷达 + 8关注频道切换 UI
-├─ Hacker News & Lobsters (JSON)      ├─ 8大可重叠关注频道 + 制造相关性打分     ├─ 分段中文日报 (全网趋势 + 频道速递)
-├─ arXiv Atom (cv/cl/ai/ro/lg, ≥3.1s) ├─ Stage 2.5 正文提取 & 中文翻译兜底      ├─ 详情抽屉含 Star History 曲线跳转
-├─ 官方工程/KG/研究 RSS (16源)        └─ OpenAI/Anthropic LLM只读精炼(可选)    └─ 发布后可选通知 (飞书/钉钉/企微)
-└─ 可选社区 (V2EX / DailyHotApi / newsnow / X)
+├─ HF Papers / Models / Spaces        ├─ 实体锚定 & 多义词去噪 (Grounding)     ├─ 全网4象限趋势雷达 + 8关注频道切换 UI
+├─ HN / Lobsters / DEV.to (免Key)     ├─ 可审计净增速 (实测delta/有界周期)      ├─ 分段中文日报 (全网趋势 + 频道速递)
+├─ arXiv Atom (cv/cl/ai/ro/lg, ≥3.1s) ├─ 8大可重叠关注频道 + 制造相关性打分     ├─ 详情抽屉含 Star History 曲线跳转
+├─ 官方工程/KG/研究 RSS (16源)        ├─ Stage 2.5 正文提取 & 中文翻译兜底      └─ 发布后可选通知 (飞书/钉钉/企微)
+└─ 可选社区 (Reddit OAuth / V2EX / DailyHotApi / X) └─ OpenAI/Anthropic LLM只读精炼(可选)
 ```
 
 ### 参考的 GitHub 成熟项目设计理念
 - **`Thysrael/Horizon`**：多源抽象接口、`Profile` 化垂直筛选、纯 Markdown 情报沉淀与 AI 解读增强；
 - **`sansan0/TrendRadar`**：GitHub Actions + GitHub Pages 零服务器定时托管、多渠道企业办公通知（飞书/钉钉/企微）；
 - **`frankzch/ai-news-brief`**：SimHash/近重复去重与高频技术信噪比过滤；
+- **`mvanhorn/last30days-skill`**：`dev.to` 免密钥技术文章共振、实体首词锚定（Entity Grounding，阻断合集贴与泛化多义词误吸）及社区限速/OAuth 采集规范；
 - **`zalando/tech-radar`**：纯静态零构建交互式 SVG 象限与同心环雷达图；
 - **显式排除的失效依赖**：
   - 不使用 **OSSInsight API**（官方已于 2026-11-20 公告将于 2026-12-04 停止公共 API），改用 GitHub Trending + GitHub Search + 跨运行净增速历史检查点自算真实趋势；
@@ -89,7 +90,7 @@ tech-radar rollback --run-id <RUN_ID>
 
 ## 4. 社区热榜、X (Twitter) 与 LLM / Webhook 可选配置
 
-- **可选社区与热榜适配器**：在 `config/sources.yaml` 中内置 `lobsters`（已默认启用 JSON 热榜）与 `v2ex_hot`（中文社区热门，按节点白名单过滤）、`external_hotlist`（兼容自部署 `DailyHotApi` / `newsnow` JSON 接口）。
+- **可选社区与热榜适配器**：在 `config/sources.yaml` 中默认启用 `lobsters`（JSON 热榜）与 `devto`（Forem 公开免 Key API，自动剔除新手水贴与短链垃圾并做跨源代码仓共振锚定）；同时内置 `reddit`（支持 GitHub Actions 安全的 `REDDIT_CLIENT_ID` + `REDDIT_CLIENT_SECRET` 官方 OAuth2 模式，或本地开启 `allow_public_json: true` 限速抓取 `r/LocalLLaMA`、`r/computervision`、`r/PLC` 等技术版块）、`v2ex_hot`（中文社区热门节点白名单）及 `external_hotlist`（兼容自部署 `DailyHotApi` / `newsnow` JSON 接口）。
 - **X 适配器**：在 `config/sources.yaml` 配置 `x.mode: auto`，按优先级支持 `X_BEARER_TOKEN`（官方按量计费 API v2）、`TAVILY_API_KEY`（索引检索，无完整时间线或可比互动指标）或自定义合规 `custom_rss_urls`。默认 `allow_public_export: false`，即使本地启用也不写入公开网页或 Git 归档。
 - **Stage 2.5 中文增强与 LLM 只读精炼**：默认内置 GitHub README / HF Model·Space Card / 文章正文提取及 SQLite 缓存中文翻译；配置 `.env` 中的 `TECH_RADAR_LLM_API_KEY`、`TECH_RADAR_LLM_BASE_URL`、`TECH_RADAR_LLM_MODEL` 与 `TECH_RADAR_LLM_PROTOCOL`（支持 OpenAI 兼容与 Anthropic `/v1/messages` 双协议，或本地 Ollama 配合 `TECH_RADAR_ALLOW_LOCAL_LLM=1`）即可由大模型精炼高管级中文点评，仅补充表达层摘要，绝不篡改排名、指标或分级。
 - **Webhook 推送**：设置 `TECH_RADAR_WEBHOOK_URL` 与 `TECH_RADAR_WEBHOOK_CHANNEL`（`feishu` / `dingtalk` / `wecom` / `generic`），仅在发布指针原子切换成功后触发，按 `(run_id, channel)` 去重。

@@ -10,6 +10,7 @@ import httpx
 from tech_radar.adapters.http_fetch import PublicFetchClient
 from tech_radar.config import (
     ArxivConfig,
+    DevToConfig,
     ExternalHotlistConfig,
     ExternalHotlistEndpointConfig,
     GitHubQueryConfig,
@@ -17,6 +18,7 @@ from tech_radar.config import (
     GitHubTrendingConfig,
     HackerNewsConfig,
     LobstersConfig,
+    RedditConfig,
     RssFeedItemConfig,
     RssFeedsConfig,
     SimpleEndpointConfig,
@@ -29,6 +31,7 @@ from tech_radar.ingest.community import (
     LobstersCollector,
     V2exHotCollector,
 )
+from tech_radar.ingest.devto import DevToCollector
 from tech_radar.ingest.github_rising import GitHubRisingCollector
 from tech_radar.ingest.github_trending import GitHubTrendingCollector
 from tech_radar.ingest.hackernews import HackerNewsCollector
@@ -37,6 +40,7 @@ from tech_radar.ingest.huggingface import (
     HuggingFacePapersCollector,
     HuggingFaceSpacesCollector,
 )
+from tech_radar.ingest.reddit import RedditCollector
 from tech_radar.ingest.rss_feeds import RssFeedsCollector
 from tech_radar.ingest.x_collector import XCollector
 from tech_radar.models import EntityType, Platform, RawRecord, SourceStatus
@@ -449,3 +453,272 @@ def test_huggingface_spaces_lobsters_v2ex_and_external_hotlists() -> None:
     assert len(ext_res.records) == 2
     assert ext_res.records[0].metrics["points"] == 15000.0
     assert ext_res.records[1].metrics["points"] == 320.0
+
+
+def test_devto_collector_filtering_grounding_and_resonance() -> None:
+    llm_articles = [
+        {
+            "id": 5001,
+            "title": "Benchmarking SGLang 0.4 KV Cache Quantization",
+            "description": (
+                "Full latency numbers for https://github.com/sgl-project/sglang "
+                "compared against https://github.com/other-org/baseline-engine."
+            ),
+            "url": "https://dev.to/eng/benchmarking-sglang-04",
+            "canonical_url": "https://dev.to/eng/benchmarking-sglang-04",
+            "published_at": "2026-11-23T15:00:00Z",
+            "positive_reactions_count": 48,
+            "public_reactions_count": 52,
+            "comments_count": 9,
+            "tag_list": ["llm", "inference"],
+            "user": {"username": "perf_eng"},
+        },
+        {
+            "id": 5002,
+            "title": "Tell us your beginner story on CodeNewbie!",
+            "description": "Community thread",
+            "url": "https://dev.to/staff/codenewbie-story",
+            "canonical_url": "https://dev.to/staff/codenewbie-story",
+            "published_at": "2026-11-23T12:00:00Z",
+            "positive_reactions_count": 220,
+            "comments_count": 88,
+            "tag_list": ["ai", "codenewbie"],
+            "user": {"username": "staff"},
+        },
+        {
+            "id": 5003,
+            "title": "Free AI Credits Promo",
+            "description": "Sign up via https://bit.ly/spam-promo right now",
+            "url": "https://dev.to/spam/promo",
+            "canonical_url": "https://dev.to/spam/promo",
+            "published_at": "2026-11-23T12:00:00Z",
+            "positive_reactions_count": 95,
+            "comments_count": 2,
+            "tag_list": ["llm"],
+        },
+        {
+            "id": 5004,
+            "title": "Top 10 AI Repos You Must Know This Week",
+            "description": (
+                "Check out https://github.com/alpha-org/tool-one and "
+                "https://github.com/beta-org/tool-two for workflows."
+            ),
+            "url": "https://dev.to/list/top-10-repos",
+            "canonical_url": "https://dev.to/list/top-10-repos",
+            "published_at": "2026-11-23T14:00:00Z",
+            "positive_reactions_count": 30,
+            "comments_count": 4,
+            "tag_list": ["llm"],
+        },
+        {
+            "id": 5005,
+            "title": "MCP Server Sandboxing Patterns",
+            "description": "Crossposted architecture guide for MCP agents.",
+            "url": "https://dev.to/sec/mcp-sandboxing",
+            "canonical_url": "https://simonwillison.net/2026/Nov/23/mcp-sandbox/",
+            "published_at": "2026-11-23T16:00:00Z",
+            "positive_reactions_count": 36,
+            "comments_count": 6,
+            "tag_list": "llm, mcp, security",
+        },
+    ]
+
+    col = DevToCollector(
+        _make_client(lambda _r: httpx.Response(200, json=llm_articles)),
+        DevToConfig(tags=["llm", "ai"], min_reactions=10),
+    )
+    res = col.collect(AS_OF)
+    assert res.status == SourceStatus.OK
+    by_rec_id = {r.source_record_id: r for r in res.records}
+    # 5002 dropped via excluded_tags, 5003 dropped via bit.ly shortener, deduped across 2 tags
+    assert set(by_rec_id) == {"5001", "5004", "5005"}
+    # 5001 grounded strictly to sgl-project/sglang (not baseline-engine!)
+    assert by_rec_id["5001"].target_url == "https://github.com/sgl-project/sglang"
+    assert by_rec_id["5001"].linked_github_url == "https://github.com/sgl-project/sglang"
+    # 5004 multi-repo listicle MUST NOT bind an ungrounded target_url
+    assert by_rec_id["5004"].target_url is None
+    # 5005 preserves external blog canonical_url for cross-platform RSS deduplication
+    assert by_rec_id["5005"].url == "https://simonwillison.net/2026/Nov/23/mcp-sandbox/"
+
+    # Verify cross-source resonance: dev.to grounded article boosts sglang & merges with RSS blog
+    sglang_repo = RawRecord(
+        source_name="github_rising",
+        platform=Platform.GITHUB,
+        entity_type=EntityType.REPO,
+        source_record_id="7701",
+        title="sgl-project/sglang",
+        url="https://github.com/sgl-project/sglang",
+        github_id=7701,
+        github_slug="sgl-project/sglang",
+        fetched_at_utc=AS_OF,
+        metrics={"stars_total": 18000.0},
+    )
+    rss_post = RawRecord(
+        source_name="Simon Willison",
+        platform=Platform.RSS,
+        entity_type=EntityType.ARTICLE,
+        source_record_id="rss-mcp-1",
+        title="MCP Server Sandboxing Patterns",
+        url="https://simonwillison.net/2026/Nov/23/mcp-sandbox/?utm_source=rss",
+        fetched_at_utc=AS_OF,
+    )
+    resolved = resolve_identities([*res.records, sglang_repo, rss_post], {}, AS_OF)
+    ents_by_id = {e.entity_id: e for e in resolved.entities}
+    repo_ent = ents_by_id["repo:ghid:7701"]
+    assert repo_ent.resonance_count == 2
+    assert Platform.DEVTO in repo_ent.platforms
+    assert repo_ent.community_evidence[0].platform == Platform.DEVTO
+    assert repo_ent.community_evidence[0].points == 52
+
+    merged_blogs = [
+        e for e in resolved.entities if "simonwillison.net" in e.canonical_url
+    ]
+    assert len(merged_blogs) == 1
+    assert merged_blogs[0].resonance_count == 2
+    assert set(merged_blogs[0].platforms) == {Platform.DEVTO, Platform.RSS}
+
+
+def test_reddit_collector_oauth_public_pacing_and_selfpost_grounding() -> None:
+    # 1. Default auto mode without credentials and allow_public_json=False stays cleanly DISABLED
+    dis = RedditCollector(
+        _make_client(lambda _r: httpx.Response(500)),
+        RedditConfig(mode="auto", allow_public_json=False),
+    ).collect(AS_OF)
+    assert dis.status == SourceStatus.DISABLED
+
+    # 2. Official OAuth2 flow + strict credential scoping + self-post Entity Grounding
+    seen_reqs: list[httpx.Request] = []
+    listing_payload = {
+        "kind": "Listing",
+        "data": {
+            "children": [
+                {
+                    "kind": "t3",
+                    "data": {
+                        "id": "rd101",
+                        "subreddit": "LocalLLaMA",
+                        "title": "[P] llama.cpp Vulkan FP8 inference backend benchmark",
+                        "selftext": (
+                            "We merged the FP8 kernel into https://github.com/ggml-org/llama.cpp "
+                            "and compared memory against https://github.com/vllm-project/vllm."
+                        ),
+                        "is_self": True,
+                        "permalink": "/r/LocalLLaMA/comments/rd101/llamacpp_vulkan_fp8/",
+                        "ups": 340,
+                        "num_comments": 82,
+                        "created_utc": 1795480000,
+                        "author": "ggml_dev",
+                        "link_flair_text": "Resources",
+                        "stickied": False,
+                    },
+                },
+                {
+                    "kind": "t3",
+                    "data": {
+                        "id": "rd_sticky",
+                        "subreddit": "LocalLLaMA",
+                        "title": "Weekly Megathread",
+                        "is_self": True,
+                        "ups": 900,
+                        "num_comments": 500,
+                        "stickied": True,
+                    },
+                },
+                {
+                    "kind": "t3",
+                    "data": {
+                        "id": "rd_meme",
+                        "subreddit": "LocalLLaMA",
+                        "title": "When your GPU runs out of VRAM",
+                        "is_self": False,
+                        "url_overridden_by_dest": "https://i.redd.it/meme.png",
+                        "ups": 1200,
+                        "num_comments": 95,
+                        "link_flair_text": "Meme / Funny",
+                    },
+                },
+            ]
+        },
+    }
+
+    def oauth_handler(req: httpx.Request) -> httpx.Response:
+        seen_reqs.append(req)
+        host = req.headers.get("host", "")
+        if host == "www.reddit.com" and req.url.path == "/api/v1/access_token":
+            assert req.headers.get("authorization", "").startswith("Basic ")
+            assert b"grant_type=client_credentials" in req.content
+            return httpx.Response(
+                200, json={"access_token": "rd_tok_secret", "token_type": "bearer"}
+            )
+        if host == "oauth.reddit.com":
+            assert req.headers.get("authorization") == "Bearer rd_tok_secret"
+            return httpx.Response(200, json=listing_payload)
+        return httpx.Response(404)
+
+    rd_oauth = RedditCollector(
+        _make_client(oauth_handler),
+        RedditConfig(subreddits=["LocalLLaMA"], min_upvotes=20),
+        client_id="cid_test",
+        client_secret="csec_test",
+    ).collect(AS_OF)
+    assert rd_oauth.status == SourceStatus.OK
+    assert len(rd_oauth.records) == 1
+    rec = rd_oauth.records[0]
+    assert rec.source_record_id == "rd101"
+    assert rec.target_url == "https://github.com/ggml-org/llama.cpp"
+    assert rec.domain_hint == "edge_inference"
+    assert "rd_tok_secret" not in rd_oauth.message
+
+    # Verify Reddit discussion attaches CommunityEvidence & resonance to llama.cpp (and NOT vllm!)
+    llama_repo = RawRecord(
+        source_name="github_trending",
+        platform=Platform.GITHUB,
+        entity_type=EntityType.REPO,
+        source_record_id="ggml-org/llama.cpp",
+        title="ggml-org/llama.cpp",
+        url="https://github.com/ggml-org/llama.cpp",
+        github_slug="ggml-org/llama.cpp",
+        fetched_at_utc=AS_OF,
+        metrics={"stars_total": 85000.0},
+    )
+    vllm_repo = RawRecord(
+        source_name="github_trending",
+        platform=Platform.GITHUB,
+        entity_type=EntityType.REPO,
+        source_record_id="vllm-project/vllm",
+        title="vllm-project/vllm",
+        url="https://github.com/vllm-project/vllm",
+        github_slug="vllm-project/vllm",
+        fetched_at_utc=AS_OF,
+        metrics={"stars_total": 45000.0},
+    )
+    res_id = resolve_identities([rec, llama_repo, vllm_repo], {}, AS_OF)
+    by_eid = {e.entity_id: e for e in res_id.entities}
+    assert by_eid["repo:slug:ggml-org/llama.cpp"].resonance_count == 2
+    assert by_eid["repo:slug:ggml-org/llama.cpp"].community_evidence[0].platform == Platform.REDDIT
+    assert by_eid["repo:slug:vllm-project/vllm"].resonance_count == 1
+
+    # 3. Local public_json mode enforces >= 1.1s pacing across subreddits
+    now_t = [50.0]
+    sleeps: list[float] = []
+
+    def fake_clock() -> float:
+        return now_t[0]
+
+    def fake_sleep(sec: float) -> None:
+        sleeps.append(round(sec, 2))
+        now_t[0] += sec
+
+    rd_pub = RedditCollector(
+        _make_client(lambda _r: httpx.Response(200, json=listing_payload)),
+        RedditConfig(
+            mode="auto",
+            allow_public_json=True,
+            subreddits=["LocalLLaMA", "PLC"],
+            min_interval_seconds=1.1,
+        ),
+        clock=fake_clock,
+        sleeper=fake_sleep,
+    ).collect(AS_OF)
+    assert rd_pub.status == SourceStatus.OK
+    assert sleeps == [1.1]
