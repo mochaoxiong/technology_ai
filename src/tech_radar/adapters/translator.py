@@ -35,6 +35,7 @@ _CACHE_LANG = "zh-CN-v4"
 
 _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("法学硕士", "大语言模型(LLM)"),
+    ("变形金刚", "Transformers"),
     ("环路变压器", "循环 Transformer"),
     ("循环变压器", "循环 Transformer"),
     ("解码器专用转换器", "Decoder-only Transformer"),

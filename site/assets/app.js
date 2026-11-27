@@ -500,7 +500,7 @@
     bodyEl.appendChild(velSec);
 
     const domSec = createEl(doc, "div", "drawer-section");
-    domSec.appendChild(createEl(doc, "h4", "", "九大技术支柱匹配度"));
+    domSec.appendChild(createEl(doc, "h4", "", "八大技术支柱匹配度"));
     const sortedDomains = (bundle.domains || []).slice().sort((a, b) => {
       const sa = (ent.domain_scores && ent.domain_scores[a.key]) || 0;
       const sb = (ent.domain_scores && ent.domain_scores[b.key]) || 0;

@@ -617,11 +617,14 @@ High-throughput MCP server and web crawling engine for enterprise AI agents.
 
     # Short English prose triggers translation & extended polish cleans ZWS + MT glitches
     assert needs_chinese_translation("No LLM API key needed") is True
-    dirty = "Adob\u200b\u200be 发布多模式模型，支持错误查找与精益 4 证明以及代币生成。"
+    dirty = (
+        "Adob\u200b\u200be 发布多模式模型，支持错误查找与精益 4 证明以及基于变形金刚的代币生成。"
+    )
     polished = polish_technical_chinese(dirty)
     assert "\u200b" not in polished
     assert "Adobe" in polished
     assert "多模态模型" in polished
     assert "漏洞挖掘" in polished
     assert "Lean 4" in polished
+    assert "Transformers" in polished
     assert "Token 生成" in polished

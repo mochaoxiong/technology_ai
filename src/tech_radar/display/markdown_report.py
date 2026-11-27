@@ -32,20 +32,22 @@ _PLATFORM_SHORT = {
 
 _ENGINEERING_HINTS = {
     "manufacturing_physical_ai": (
-        "与制造业产线、工业视觉或物理AI场景高度契合，建议纳入工程验证候选"
+        "与 SMT/AOI 产线质检、工位互联（Hermes/SMEMA/Modbus/OPC-UA）或物理AI契合，"
+        "建议纳入验证候选"
     ),
     "ai_agent": (
-        "聚焦 AI Agent 智能体编排、MCP/工具协议或自动化工作流，可评估用于研发与产线协同提效"
+        "聚焦 AI Agent 编排、MCP/PydanticAI 工具链、AI Coding 评测或 GUI/Browser 自动化，"
+        "可评估用于研发与智慧工位提效"
     ),
     "llm_foundation": (
         "聚焦基座大模型、推理对齐与微调技术演进，可作为团队模型选型与内部知识底座参考"
     ),
     "edge_inference": (
-        "聚焦端侧大模型量化压缩、本地私有化推理引擎与算力加速，"
-        "有助于降低产线边缘部署延迟与显存成本"
+        "聚焦端侧小模型（SLM/GGUF）、llama.cpp/TensorRT/ONNX 本地推理与局域网网关，"
+        "有助于降低工位端侧部署延迟"
     ),
     "multimodal_vision": (
-        "聚焦计算机视觉、多模态生成与全双工语音交互，可评估向产线检测与现场交互迁移"
+        "聚焦计算机视觉、AOI 光学/热成像工业检测、VLM 多模态理解与交互，可评估向产线视觉检测迁移"
     ),
     "ml_dl_core": (
         "聚焦机器学习、深度学习算法、科学智能或时序/异常检测能力，可评估用于良率分析与预测性维护"
@@ -54,10 +56,8 @@ _ENGINEERING_HINTS = {
         "聚焦数据库、知识图谱、GraphRAG 与文档检索解析工程，可评估用于设备故障知识库与 SOP 问答"
     ),
     "systems_devtools": (
-        "聚焦云原生、操作系统内核、研发工具链与基础设施演进，适合关注系统稳定性与研发提效建设"
-    ),
-    "security_safety": (
-        "聚焦系统漏洞攻防、身份安全、供应链防护及大模型越狱与安全评测，建议纳入生产安全审计参考"
+        "聚焦 Python/FastAPI/uv 工程基座、桌面-Web 壳层、Playwright 测试与基础设施，"
+        "可评估用于工具链与 HMI 升级"
     ),
     "general_tech": (
         "属全网高关注通用技术创新或工程工具，建议结合团队工具链与工程实践持续观察"
@@ -249,7 +249,7 @@ def render_markdown_report(bundle: RadarBundle) -> str:
             )
 
     # Part 2: Overlapping Watchlist Channels (grouped across 3 strategic layers)
-    lines.extend(["## 第二部分：九大技术支柱与分层关注频道（允许跨界重叠）", ""])
+    lines.extend(["## 第二部分：八大技术支柱与分层关注频道（允许跨界重叠）", ""])
     ordered_domains = sorted(bundle.domains, key=lambda d: d.sector_index)
     last_group = ""
     for dom in ordered_domains:

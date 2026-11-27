@@ -533,8 +533,10 @@ def test_polysemous_entity_grounding_and_multi_platform_community_scoring() -> N
     assert "♥ 85 reactions" in hot_map["article:url:devto_rag1"].metric_summary
 
 
-def test_nine_pillar_taxonomy_and_model_digit_normalization() -> None:
+def test_eight_pillar_edge_ai_taxonomy_and_cybersecurity_exclusion() -> None:
     cfg = load_app_config(Path("config"))
+    assert len(cfg.domains.domains) == 8
+    assert "security_safety" not in cfg.domains.domains
     classifier = DomainClassifier(cfg.domains)
 
     qwen_model = CanonicalEntity(
@@ -575,10 +577,13 @@ def test_nine_pillar_taxonomy_and_model_digit_normalization() -> None:
         entity_type=EntityType.DISCUSSION,
         canonical_url="https://news.ycombinator.com/item?id=9910",
         title="1Password Security Incident",
-        description="Vulnerability root cause analysis involving corporate GitHub access",
+        description="Cybersecurity bug bounty and penetration testing incident report",
+        published_at_utc=AS_OF - timedelta(hours=3),
+        event_at_utc=AS_OF - timedelta(hours=3),
         activity_at_utc=AS_OF,
         last_seen_utc=AS_OF,
         platforms=[Platform.HACKERNEWS],
+        metrics={"points": 320.0, "num_comments": 95.0},
     )
     firecrawl_repo = _repo(
         "repo:ghid:9911",
@@ -590,12 +595,62 @@ def test_nine_pillar_taxonomy_and_model_digit_normalization() -> None:
         stars=90_000.0,
         created_at=AS_OF - timedelta(days=300),
     )
+    smt_aoi = _repo(
+        "repo:ghid:9912",
+        "smt-ai/hermes-aoi-inspector",
+        (
+            "SMT automated optical inspection and thermal camera defect detection "
+            "with IPC-HERMES and Modbus PLC integration"
+        ),
+        stars=420.0,
+        created_at=AS_OF - timedelta(hours=10),
+        stars_24h=75.0,
+    )
+    agent_workstation = _repo(
+        "repo:ghid:9913",
+        "workstation/pydantic-mcp-ui",
+        (
+            "Domain-native AI agent orchestrator built with Pydantic-AI, MCP tools, "
+            "FastAPI desktop shell, and Playwright UI automation"
+        ),
+        stars=950.0,
+        created_at=AS_OF - timedelta(days=3),
+        stars_24h=140.0,
+    )
+    edge_gateway = _repo(
+        "repo:ghid:9914",
+        "edge/llama-lan-gateway",
+        (
+            "Desktop LLM and llama.cpp server LAN OpenAI-compatible gateway "
+            "running GGUF quantized small language models offline"
+        ),
+        stars=680.0,
+        created_at=AS_OF - timedelta(days=4),
+        stars_24h=85.0,
+    )
 
-    ents = [qwen_model, depth_model, tts_space, sec_incident, firecrawl_repo]
+    ents = [
+        qwen_model,
+        depth_model,
+        tts_space,
+        sec_incident,
+        firecrawl_repo,
+        smt_aoi,
+        agent_workstation,
+        edge_gateway,
+    ]
+    compute_velocities(ents, [], [], AS_OF, cfg.scoring)
     classifier.classify(ents)
+    compute_hotness_and_frontier(ents, classifier, AS_OF, cfg.scoring)
+    boards = build_boards_and_tiers(ents, AS_OF, cfg.scoring)
 
     assert {"llm_foundation", "multimodal_vision"} <= set(qwen_model.matched_domains)
     assert "multimodal_vision" in depth_model.matched_domains
     assert "multimodal_vision" in tts_space.matched_domains
-    assert "security_safety" in sec_incident.matched_domains
+    assert sec_incident.is_excluded is True
+    assert sec_incident.entity_id not in {b.entity_id for lst in boards.values() for b in lst}
     assert "data_knowledge" in firecrawl_repo.matched_domains
+    assert {"manufacturing_physical_ai", "multimodal_vision"} <= set(smt_aoi.matched_domains)
+    assert smt_aoi.manufacturing_score >= 60
+    assert {"ai_agent", "systems_devtools"} <= set(agent_workstation.matched_domains)
+    assert "edge_inference" in edge_gateway.matched_domains

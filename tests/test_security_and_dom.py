@@ -294,7 +294,7 @@ def test_real_node_dom_xss_and_markdown_structural_safety(tmp_path: Path) -> Non
     assert "**概述**：" in report_md
     assert "**核心与特点**：" in report_md
     assert "(Latest ≤72h)" in report_md
-    assert "## 第二部分：九大技术支柱与分层关注频道" in report_md
+    assert "## 第二部分：八大技术支柱与分层关注频道" in report_md
 
     # 2. Execute actual site/assets/radar.js + site/assets/app.js in Node against real DOM harness!
     node_script = tmp_path / "verify_dom.cjs"

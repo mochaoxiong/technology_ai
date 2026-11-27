@@ -20,21 +20,21 @@ github_rising:
   deadline_seconds: 50
   queries:
     - name: agent_ecosystem
-      q: '("ai agent" OR "multi-agent" OR mcp OR "coding agent" OR "computer use")'
+      q: '("ai agent" OR "multi-agent" OR mcp OR "coding agent" OR "pydantic-ai")'
     - name: llm_foundation
       q: '(llm OR "reasoning model" OR "fine-tuning" OR lora OR grpo)'
     - name: edge_inference
       q: '(gguf OR "llama.cpp" OR vllm OR quantization OR openvino)'
     - name: cv_multimodal
-      q: '("computer vision" OR "object detection" OR segmentation OR tts OR vlm)'
+      q: '("computer vision" OR "object detection" OR segmentation OR vlm OR opencv)'
     - name: ml_dl_core
       q: '("machine learning" OR "deep learning" OR "time series" OR "anomaly detection" OR "graph neural")'
     - name: data_knowledge
       q: '("knowledge graph" OR graphrag OR rag OR ontology OR duckdb)'
     - name: manufacturing_physical_ai
-      q: '("industrial vision" OR "defect detection" OR "physical ai" OR embodied OR robotics)'
-    - name: systems_security
-      q: '(kubernetes OR ebpf OR cybersecurity OR "red team" OR opentelemetry)'
+      q: '("industrial vision" OR "defect detection" OR "physical ai" OR modbus OR "opc-ua")'
+    - name: desktop_systems_devtools
+      q: '(fastapi OR playwright OR "ui automation" OR opentelemetry OR kubernetes)'
 
 huggingface_papers:
   enabled: true
@@ -76,8 +76,8 @@ devto:
     - computervision
     - rag
     - ai
+    - python
     - devops
-    - kubernetes
     - rust
   excluded_tags:
     - beginners

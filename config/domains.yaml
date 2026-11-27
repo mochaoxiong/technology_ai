@@ -1,10 +1,9 @@
 tie_break_priority:
   - manufacturing_physical_ai
-  - security_safety
   - ai_agent
   - multimodal_vision
-  - data_knowledge
   - edge_inference
+  - data_knowledge
   - ml_dl_core
   - llm_foundation
   - systems_devtools
@@ -71,11 +70,11 @@ domains:
       - weights
 
   ai_agent:
-    display_name: "AI Agent 与智能体"
+    display_name: "AI Agent 与 AI 编程工程"
     group: "ai_models"
     group_label: "AI 模型与智能体"
     icon: "🤖"
-    description: "多智能体编排、MCP/Skills 协议、Coding Agent、GUI/Browser 自动化与智能体记忆/沙盒。"
+    description: "多智能体编排、MCP/Skills/PydanticAI、AI Coding 与评测框架、Playwright/Windows GUI 自动化与主动巡检。"
     sector_index: 1
     match_threshold: 25
     strong_keywords:
@@ -85,10 +84,21 @@ domains:
       - agentic
       - coding agent
       - coding agents
+      - ai coding
+      - eval harness
+      - agent evaluation
       - model context protocol
       - mcp
+      - pydantic-ai
+      - pydantic ai
       - computer use
       - browser use
+      - ui automation
+      - gui automation
+      - windows automation
+      - desktop automation
+      - proactive agent
+      - watchdog agent
       - langgraph
       - autogen
       - crewai
@@ -127,11 +137,11 @@ domains:
       - automation
 
   multimodal_vision:
-    display_name: "多模态、视觉与语音"
+    display_name: "工业视觉、多模态与语音"
     group: "ai_models"
     group_label: "AI 模型与智能体"
     icon: "👁️"
-    description: "计算机视觉（检测/分割/深度/3D）、VLM 多模态理解、图像/视频/3D 生成（Flux/ComfyUI）及全双工语音合成/识别。"
+    description: "计算机视觉（检测/分割/深度/3D）、AOI 光学/热成像/工业相机质检、VLM 多模态理解及图像/视频/语音生成。"
     sector_index: 2
     match_threshold: 25
     strong_keywords:
@@ -173,6 +183,18 @@ domains:
       - defect detection
       - surface inspection
       - visual inspection
+      - aoi
+      - automated optical inspection
+      - optical inspection
+      - thermal inspection
+      - infrared inspection
+      - thermal camera
+      - industrial camera
+      - machine vision
+      - label inspection
+      - solder inspection
+      - pcb inspection
+      - vision inspection
     medium_keywords:
       - multimodal
       - video understanding
@@ -189,6 +211,10 @@ domains:
       - video editing
       - video clipping
       - quality inspection
+      - thermal
+      - infrared
+      - camera sdk
+      - line scan
       - speech
       - voice
       - audio
@@ -266,16 +292,19 @@ domains:
       - theorem
 
   edge_inference:
-    display_name: "算力底座与端侧推理"
+    display_name: "端侧大模型与本地推理"
     group: "infra_data"
     group_label: "算力、数据与工程"
     icon: "⚡"
-    description: "端侧小模型（SLM/GGUF）、量化剪枝、llama.cpp/vLLM/SGLang/TensorRT/MLX 引擎、CPU/GPU/NPU 内核优化与本地部署。"
+    description: "端侧小模型（SLM/GGUF）、llama.cpp/vLLM/TensorRT/ONNX/OpenVINO 引擎、量化压缩与局域网本地推理网关。"
     sector_index: 4
     match_threshold: 25
     strong_keywords:
       - llama.cpp
+      - llama-server
+      - llama.cpp server
       - gguf
+      - ggml
       - vllm
       - sglang
       - tensorrt
@@ -289,9 +318,15 @@ domains:
       - gptq
       - fp8
       - int4
+      - int8
       - speculative decoding
       - kv cache
       - local llm
+      - local gateway
+      - openai-compatible
+      - small language model
+      - desktop llm
+      - edge llm
       - on-device
       - flashattention
       - ollama
@@ -390,11 +425,11 @@ domains:
       - dataset
 
   systems_devtools:
-    display_name: "系统架构、云原生与研发工具"
+    display_name: "软件工程、桌面端与基础设施"
     group: "infra_data"
     group_label: "算力、数据与工程"
     icon: "🖥️"
-    description: "Linux 内核/容器/Wasm/Nix、Kubernetes/DevOps/可观测性、Rust/C++/Zig 系统编程、CLI/IDE 与开源生产力工具。"
+    description: "Python/FastAPI/uv/Rust/TypeScript 工具链、桌面-Web 壳层与工业 HMI、Playwright E2E 测试、云原生与可观测性。"
     sector_index: 6
     match_threshold: 25
     strong_keywords:
@@ -416,11 +451,29 @@ domains:
       - developer tools
       - remote desktop
       - self-hosted
+      - fastapi
+      - playwright
+      - e2e testing
+      - desktop app
+      - hmi
+      - portable app
+      - uv
+      - mypy
+      - pytest
+      - pywin32
+      - ui automation
     medium_keywords:
       - docker
       - container
       - observability
       - distributed systems
+      - python
+      - uvicorn
+      - webview
+      - electron
+      - tauri
+      - packaging
+      - windows desktop
       - rust
       - golang
       - typescript
@@ -453,66 +506,13 @@ domains:
       - desktop
       - productivity
 
-  security_safety:
-    display_name: "网络安全、攻防与 AI 安全"
-    group: "infra_data"
-    group_label: "算力、数据与工程"
-    icon: "🛡️"
-    description: "系统漏洞（CVE/0-day）、内存损坏与内核安全、红队与渗透工具链、身份认证安全及大模型越狱/安全对齐评测。"
-    sector_index: 7
-    match_threshold: 25
-    strong_keywords:
-      - cybersecurity
-      - security incident
-      - zero-day
-      - zero day
-      - vulnerability
-      - vulnerabilities
-      - red team
-      - red-teaming
-      - red teaming
-      - bug hunting
-      - bug bounty
-      - penetration testing
-      - remote code execution
-      - memory corruption
-      - privilege escalation
-      - zero trust
-      - jailbreak
-      - prompt injection
-      - ai safety
-      - supply chain security
-      - tls fingerprint
-    medium_keywords:
-      - security
-      - exploit
-      - cve
-      - authentication
-      - cryptography
-      - ransomware
-      - malware
-      - sandbox escape
-      - guardrails
-      - attack matrix
-      - audit
-      - 1password
-      - root cause analysis
-      - password
-      - anti-bot
-    weak_keywords:
-      - breach
-      - incident
-      - firewall
-      - encryption
-      - tls
-
   manufacturing_physical_ai:
-    display_name: "工业制造、机器人与物理 AI"
+    display_name: "工业制造、产线互联与物理 AI"
     group: "industry_physical"
     group_label: "产业与物理世界"
     icon: "🏭"
-    description: "产线自动化、工业视觉质检、预测性维护、具身与工业机器人、VLA 控制策略、数字孪生仿真与 OPC-UA/PLC/MES。"
-    sector_index: 8
+    description: "SMT/AOI 电子制造与质检、IPC-HERMES/SMEMA/Modbus/OPC-UA/PLC/MES 协议互联、工位自动化、HIL 仿真与物理 AI/机器人。"
+    sector_index: 7
     match_threshold: 25
     strong_keywords:
       - manufacturing
@@ -534,6 +534,26 @@ domains:
       - factory automation
       - vision-language-action
       - vla
+      - smt
+      - surface mount
+      - aoi
+      - automated optical inspection
+      - reflow oven
+      - reflow
+      - ipc-hermes
+      - hermes 9852
+      - smema
+      - modbus
+      - smart workstation
+      - thermal inspection
+      - industrial camera
+      - machine vision
+      - hardware-in-the-loop
+      - hil simulation
+      - barcode scanner
+      - equipment integration
+      - line changeover
+      - shop floor
     medium_keywords:
       - robotics
       - robot
@@ -552,6 +572,14 @@ domains:
       - ros2
       - isaac
       - cosmos
+      - workstation
+      - production line
+      - pcb
+      - thermal
+      - infrared
+      - serial port
+      - rs485
+      - industrial automation
     weak_keywords:
       - edge
       - iot
@@ -585,6 +613,21 @@ manufacturing_relevance_terms:
     - industrial robot
     - digital twin
     - isaac
+    - smt
+    - aoi
+    - automated optical inspection
+    - reflow
+    - ipc-hermes
+    - smema
+    - modbus
+    - machine vision
+    - thermal inspection
+    - industrial camera
+    - smart workstation
+    - hardware-in-the-loop
+    - hil
+    - production line
+    - pcb
   medium:
     - tensorrt
     - onnx
@@ -604,6 +647,14 @@ manufacturing_relevance_terms:
     - point cloud
     - ros2
     - sensor fusion
+    - opencv
+    - barcode
+    - workstation
+    - serial port
+    - gguf
+    - local llm
+    - playwright
+    - ui automation
   weak:
     - edge
     - low latency
@@ -653,3 +704,18 @@ exclude_keywords:
   - sports betting
   - token presale
   - web3 wallet
+  - cybersecurity
+  - red team
+  - red-teaming
+  - red teaming
+  - penetration testing
+  - bug bounty
+  - bug hunting
+  - ransomware
+  - malware
+  - phishing
+  - security incident
+  - vulnerability disclosure
+  - ctf writeup
+  - zero-day
+  - 0-day

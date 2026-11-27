@@ -35,9 +35,9 @@ _TAG_DOMAIN_HINTS: dict[str, str] = {
     "machinelearning": "ml_dl_core",
     "computervision": "multimodal_vision",
     "rag": "data_knowledge",
+    "python": "systems_devtools",
     "devops": "systems_devtools",
-    "kubernetes": "systems_devtools",
-    "security": "security_safety",
+    "rust": "systems_devtools",
 }
 
 
