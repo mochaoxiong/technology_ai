@@ -120,18 +120,61 @@
   }
 
   function pickDescriptionText(ent) {
-    const zhSummary = ent.llm && ent.llm.zh_summary ? ent.llm.zh_summary.trim() : "";
+    const zhSummary = ent.llm && (ent.llm.zh_overview || ent.llm.zh_summary)
+      ? (ent.llm.zh_overview || ent.llm.zh_summary).trim()
+      : "";
     if (zhSummary) return zhSummary;
+    const zhOverview = (ent.zh_overview || "").trim();
+    if (zhOverview) return zhOverview;
     const zhExcerpt = (ent.zh_excerpt || "").trim();
     if (zhExcerpt) return zhExcerpt;
+    const overview = (ent.overview || "").trim();
+    if (overview) return overview;
     const core = (ent.core_excerpt || "").trim();
     if (core) return core;
     const rawDesc = trimSentence(ent.description, 320);
     if (rawDesc) return rawDesc;
     const platNames = (ent.platforms || []).map((p) => PLATFORM_NAMES[p] || p).join("/");
     const tags = (ent.tags || []).slice(0, 4).join("、");
-    if (tags) return `${platNames} 收录热点项目，核心涉及 ${tags}。点击查看详情与原始链接。`;
-    return `${platNames || "公开社区"}高关注技术动态，点击查看原讨论与出处链接。`;
+    if (tags) return `${platNames} 收录热点项目，核心涉及 ${tags}。`;
+    return `${platNames || "公开社区"}高关注技术动态。`;
+  }
+
+  function pickStructuredSummary(ent) {
+    if (ent.llm && (ent.llm.zh_overview || ent.llm.zh_summary)) {
+      const ov = (ent.llm.zh_overview || ent.llm.zh_summary || "").trim();
+      const feats = Array.isArray(ent.llm.zh_features)
+        ? ent.llm.zh_features.map((s) => String(s || "").trim()).filter(Boolean)
+        : [];
+      return {
+        overview: ov,
+        features: feats.slice(0, 3),
+        takeaway: (ent.llm.manufacturing_takeaway || "").trim()
+      };
+    }
+    const zhOv = (ent.zh_overview || "").trim();
+    const zhFeats = Array.isArray(ent.zh_features)
+      ? ent.zh_features.map((s) => String(s || "").trim()).filter(Boolean)
+      : [];
+    if (zhOv || zhFeats.length > 0) {
+      return {
+        overview: zhOv || pickDescriptionText(ent),
+        features: zhFeats.slice(0, 3),
+        takeaway: ""
+      };
+    }
+    const ov = (ent.overview || "").trim();
+    const feats = Array.isArray(ent.features)
+      ? ent.features.map((s) => String(s || "").trim()).filter(Boolean)
+      : [];
+    if (ov || feats.length > 0) {
+      return {
+        overview: ov || pickDescriptionText(ent),
+        features: feats.slice(0, 3),
+        takeaway: ""
+      };
+    }
+    return { overview: pickDescriptionText(ent), features: [], takeaway: "" };
   }
 
   function buildChannelBoards(bundle, activeChannel, mfgOnly) {
@@ -291,13 +334,24 @@
     }
     bodyEl.appendChild(pills);
 
+    const summary = pickStructuredSummary(ent);
     const descSec = createEl(doc, "div", "drawer-section");
-    descSec.appendChild(createEl(doc, "h4", "", "核心与特点"));
-    descSec.appendChild(createEl(doc, "p", "", pickDescriptionText(ent)));
-    if (ent.llm && ent.llm.manufacturing_takeaway) {
+    descSec.appendChild(createEl(doc, "h4", "", "核心概述"));
+    descSec.appendChild(createEl(doc, "p", "", summary.overview));
+    if (summary.features.length > 0) {
+      const fh = createEl(doc, "h4", "", "核心特点与亮点");
+      fh.style.marginTop = "12px";
+      descSec.appendChild(fh);
+      const fUl = createEl(doc, "ul", "drawer-features");
+      summary.features.forEach((ft) => {
+        fUl.appendChild(createEl(doc, "li", "", ft));
+      });
+      descSec.appendChild(fUl);
+    }
+    if (summary.takeaway) {
       const callout = createEl(doc, "div", "mfg-inline-callout");
       callout.style.marginTop = "8px";
-      callout.textContent = `工程与产线评估：${ent.llm.manufacturing_takeaway}`;
+      callout.textContent = `工程与产线评估：${summary.takeaway}`;
       descSec.appendChild(callout);
     }
     bodyEl.appendChild(descSec);
@@ -522,11 +576,22 @@
         top.appendChild(rightMetrics);
         bodyCol.appendChild(top);
 
-        const descText = pickDescriptionText(ent);
-        bodyCol.appendChild(createEl(doc, "p", "signal-desc", descText));
+        const summary = pickStructuredSummary(ent);
+        const ovP = createEl(doc, "p", "signal-overview");
+        ovP.appendChild(createEl(doc, "span", "overview-tag", "概述"));
+        ovP.appendChild(createEl(doc, "span", "", summary.overview));
+        bodyCol.appendChild(ovP);
 
-        if (ent.llm && ent.llm.manufacturing_takeaway) {
-          bodyCol.appendChild(createEl(doc, "p", "signal-takeaway", `工程评估：${ent.llm.manufacturing_takeaway}`));
+        if (summary.features.length > 0) {
+          const featUl = createEl(doc, "ul", "signal-features");
+          summary.features.slice(0, 3).forEach((ft) => {
+            featUl.appendChild(createEl(doc, "li", "", ft));
+          });
+          bodyCol.appendChild(featUl);
+        }
+
+        if (summary.takeaway) {
+          bodyCol.appendChild(createEl(doc, "p", "signal-takeaway", `工程评估：${summary.takeaway}`));
         }
 
         const metaLine = createEl(doc, "div", "signal-meta-line");
@@ -623,7 +688,7 @@
       if (platVal !== "all" && !(ent.platforms || []).includes(platVal)) return false;
       if (mfgOnly && (ent.manufacturing_score || 0) < 30) return false;
       if (q) {
-        const hay = `${ent.title} ${ent.description} ${ent.core_excerpt || ""} ${ent.zh_excerpt || ""} ${(ent.tags || []).join(" ")} ${(ent.llm && ent.llm.zh_title) || ""}`.toLowerCase();
+        const hay = `${ent.title} ${ent.description} ${ent.overview || ""} ${ent.zh_overview || ""} ${(ent.features || []).join(" ")} ${(ent.zh_features || []).join(" ")} ${ent.core_excerpt || ""} ${ent.zh_excerpt || ""} ${(ent.tags || []).join(" ")} ${(ent.llm && (ent.llm.zh_title + " " + (ent.llm.zh_overview || ""))) || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -634,7 +699,7 @@
       const tr = createEl(doc, "tr");
       const titleTd = createEl(doc, "td");
       titleTd.appendChild(createSafeLinkOrSpan(doc, (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title, ent.url, "signal-title"));
-      const subDesc = trimSentence(pickDescriptionText(ent), 110);
+      const subDesc = trimSentence(pickStructuredSummary(ent).overview, 110);
       if (subDesc) {
         titleTd.appendChild(createEl(doc, "div", "explorer-sub-desc", subDesc));
       }
@@ -824,7 +889,7 @@
     }
   }
 
-  const exported = { bootDashboard, renderBundle, openEntityDrawer, safeExternalUrl, trimSentence, buildChannelBoards, matchesChannel };
+  const exported = { bootDashboard, renderBundle, openEntityDrawer, safeExternalUrl, trimSentence, buildChannelBoards, matchesChannel, pickStructuredSummary };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = exported;
   }

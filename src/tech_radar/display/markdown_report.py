@@ -126,28 +126,42 @@ def _synthesize_cn_traits(
     return f"特点：{'，'.join(facts)}。"
 
 
-def _build_item_paragraph(ent: PublishedEntity, domain_labels: dict[str, str]) -> str:
-    """Build a concise, concrete Chinese 'Core & Characteristics' description without filler."""
-    if ent.llm and ent.llm.zh_summary.strip():
-        parts = [_ensure_sentence_end(ent.llm.zh_summary)]
-        if ent.llm.manufacturing_takeaway.strip():
-            parts.append(f"工程评估：{_ensure_sentence_end(ent.llm.manufacturing_takeaway)}")
-        return " ".join(parts)
+def _render_item_summary_lines(
+    ent: PublishedEntity, domain_labels: dict[str, str]
+) -> list[str]:
+    """Render crisp Chinese Overview sentence + structured Features bullets."""
+    if ent.llm and (ent.llm.zh_overview.strip() or ent.llm.zh_summary.strip()):
+        ov = (ent.llm.zh_overview or ent.llm.zh_summary).strip()
+        feats = [f.strip() for f in ent.llm.zh_features if f.strip()][:3]
+        takeaway = ent.llm.manufacturing_takeaway.strip()
+    else:
+        ov = (
+            ent.zh_overview.strip()
+            or ent.overview.strip()
+            or ent.zh_excerpt.strip()
+            or ent.core_excerpt.strip()
+            or trim_sentence(clean_rss_boilerplate(ent.description), max_chars=240)
+        )
+        raw_feats = (
+            ent.zh_features if (ent.zh_overview.strip() or ent.zh_features) else ent.features
+        )
+        feats = [f.strip() for f in raw_feats if f.strip()][:3]
+        takeaway = ""
 
-    if ent.zh_excerpt.strip():
-        traits = _synthesize_cn_traits(ent, domain_labels, has_body=True)
-        body = _ensure_sentence_end(ent.zh_excerpt)
-        return f"{body} {traits}".strip()
-
-    fallback_core = ent.core_excerpt.strip() or trim_sentence(
-        clean_rss_boilerplate(ent.description), max_chars=360
-    )
-    if fallback_core and len(fallback_core) >= 20:
-        traits = _synthesize_cn_traits(ent, domain_labels, has_body=True)
-        return f"{_ensure_sentence_end(fallback_core)} {traits}".strip()
-
-    traits = _synthesize_cn_traits(ent, domain_labels, has_body=False)
-    return traits or f"「{ent.title}」技术信号。"
+    lines: list[str] = []
+    if ov:
+        lines.append(f"- **概述**：{escape_md_text(_ensure_sentence_end(ov))}")
+    if feats:
+        lines.append("- **核心与特点**：")
+        for feat in feats:
+            lines.append(f"  - {escape_md_text(feat)}")
+    else:
+        traits = _synthesize_cn_traits(ent, domain_labels, has_body=bool(ov))
+        fallback_line = traits or f"「{ent.title}」高关注技术动态。"
+        lines.append(f"- **核心与特点**：{escape_md_text(fallback_line)}")
+    if takeaway:
+        lines.append(f"- **工程评估**：{escape_md_text(_ensure_sentence_end(takeaway))}")
+    return lines
 
 
 def _format_entity_link(ent: PublishedEntity) -> str:
@@ -218,12 +232,11 @@ def render_markdown_report(bundle: RadarBundle) -> str:
                 if ent.manufacturing_score >= 30
                 else ""
             )
-            paragraph = escape_md_text(_build_item_paragraph(ent, domain_labels))
             lines.extend(
                 [
                     f"#### {item.rank}. {link_md}",
                     f"- **标签 / 分级 / 依据**：`{ch_tags}` · `{tier}` · {basis}{mfg_part}",
-                    f"- **核心与特点**：{paragraph}",
+                    *_render_item_summary_lines(ent, domain_labels),
                     "",
                 ]
             )
@@ -269,12 +282,11 @@ def render_markdown_report(bundle: RadarBundle) -> str:
             ]
             if dom.key == "manufacturing_physical_ai" and ent.manufacturing_score > 0:
                 meta_bits.insert(0, f"制造相关 `{ent.manufacturing_score}`")
-            paragraph = escape_md_text(_build_item_paragraph(ent, domain_labels))
             lines.extend(
                 [
                     f"#### {idx}. {link_md}",
                     f"- **信号指标**：{' · '.join(meta_bits)}",
-                    f"- **核心与特点**：{paragraph}",
+                    *_render_item_summary_lines(ent, domain_labels),
                     "",
                 ]
             )

@@ -196,6 +196,8 @@ class LlmPresentation(BaseModel):
 
     zh_title: str
     zh_summary: str
+    zh_overview: str = ""
+    zh_features: list[str] = Field(default_factory=list)
     manufacturing_takeaway: str = ""
     provider: str = ""
     model: str = ""
@@ -255,6 +257,10 @@ class CanonicalEntity(BaseModel):
     signal_tier: SignalTier = SignalTier.WATCH
     core_excerpt: str = ""
     zh_excerpt: str = ""
+    overview: str = ""
+    features: list[str] = Field(default_factory=list)
+    zh_overview: str = ""
+    zh_features: list[str] = Field(default_factory=list)
     llm: LlmPresentation | None = None
 
 
@@ -312,6 +318,10 @@ class PublishedEntity(BaseModel):
     signal_tier: SignalTier
     core_excerpt: str = ""
     zh_excerpt: str = ""
+    overview: str = ""
+    features: list[str] = Field(default_factory=list)
+    zh_overview: str = ""
+    zh_features: list[str] = Field(default_factory=list)
     llm: LlmPresentation | None = None
 
 

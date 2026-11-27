@@ -11,6 +11,12 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
+from tech_radar.adapters.content_enricher import (
+    _is_near_duplicate,
+    _is_noise_sentence,
+    clean_rss_boilerplate,
+    trim_sentence,
+)
 from tech_radar.adapters.http_fetch import PublicFetchClient
 from tech_radar.storage.sqlite_store import SqliteStore
 
@@ -18,7 +24,12 @@ _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _ASCII_ALPHA_RE = re.compile(r"[A-Za-z]")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
-_CACHE_LANG = "zh-CN-v2"
+_LATEX_SUP2_RE = re.compile(r"\$\^2\$")
+_LATEX_SUP3_RE = re.compile(r"\$\^3\$")
+_LATEX_TIMES_RE = re.compile(r"\$\\times\$")
+_AGENT_JOIN_RE = re.compile(r"Agent([工具的与和在可])")
+_README_JOIN_RE = re.compile(r"README([跟踪使用提供包含支持])")
+_CACHE_LANG = "zh-CN-v3"
 
 _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("法学硕士", "大语言模型(LLM)"),
@@ -26,13 +37,22 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("循环变压器", "循环 Transformer"),
     ("解码器专用转换器", "Decoder-only Transformer"),
     ("解码器转换器", "Decoder Transformer"),
+    ("美人鱼的污点", "低质量 Mermaid 图表"),
     ("美人鱼污水", "低质量 Mermaid 图表"),
+    ("没有美人鱼 slop", "无低质量 Mermaid 图表"),
+    ("没有美人鱼的污点", "无低质量 Mermaid 图表"),
+    ("美人鱼 slop", "低质量 Mermaid 图表"),
     ("美人鱼图表", "Mermaid 图表"),
     ("火爬本地", "Firecrawl 本地版"),
     ("火行云", "Firecrawl Cloud"),
     ("火爬", "Firecrawl"),
     ("编码代理", "编程 Agent"),
     ("人工智能代理", "AI Agent"),
+    ("AI 代理", "AI Agent"),
+    ("AI代理", "AI Agent"),
+    ("您的代理", "您的 Agent"),
+    ("成为代理", "成为 Agent"),
+    ("和代理", "与 Agent"),
     ("自主代理", "自主 Agent"),
     ("个人代理", "个人 Agent"),
     ("搜索代理", "搜索 Agent"),
@@ -43,6 +63,15 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("软件代理原生化", "软件 Agent 原生化"),
     ("多代理", "多 Agent"),
     ("座席", "AI Agent"),
+    ("错误搜寻", "漏洞挖掘"),
+    ("斜线命令", "斜杠命令"),
+    ("参与文件夹脚手架", "渗透项目脚手架"),
+    ("编辑图设计", "出版级图表设计"),
+    ("研究神器", "研究复现仓库"),
+    ("令牌配额", "Token 配额"),
+    ("令牌嵌入", "Token 嵌入"),
+    ("NASM 程序集", "NASM 汇编语言"),
+    ("麻省理工学院许可", "MIT 开源协议"),
     ("模型重量", "模型权重"),
     ("长视野", "长程(Long-Horizon)"),
     ("实体视觉", "具身视觉"),
@@ -61,30 +90,36 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
 )
 
 _TOKEN_TERM_RE = re.compile(
-    r"(?:(?<=零)|(?<=思考)|(?<=推理)|(?<=输出)|(?<=输入)|(?<=万)|(?<=千)|(?<=百万))\s*代币"
+    r"(?:(?<=零)|(?<=思考)|(?<=推理)|(?<=输出)|(?<=输入)|(?<=万)|(?<=千)|(?<=百万)|(?<=\d))\s*(?:个\s*)?(?:代币|令牌)"
 )
 
 
 def polish_technical_chinese(text: str) -> str:
     """Fix common machine-translation errors on AI, Agent, LLM, and engineering terminology."""
     out = html.unescape(_HTML_TAG_RE.sub(" ", (text or "").strip()))
+    out = _LATEX_SUP2_RE.sub("²", out)
+    out = _LATEX_SUP3_RE.sub("³", out)
+    out = _LATEX_TIMES_RE.sub("×", out)
     out = out.replace("[!", "").replace("](", " ").replace("...", "…")
     for wrong, right in _TERM_REPLACEMENTS:
         out = out.replace(wrong, right)
     out = _TOKEN_TERM_RE.sub(" Token", out)
+    out = _AGENT_JOIN_RE.sub(r"Agent \1", out)
+    out = _README_JOIN_RE.sub(r"README \1", out)
+    out = out.replace("。。", "。").replace(".。", "。")
     return _WS_RE.sub(" ", out).strip()
 
 
 def needs_chinese_translation(text: str) -> bool:
-    """Return True if text is predominantly non-Chinese prose worth translating."""
+    """Return True if text is predominantly non-Chinese prose or low-CJK bilingual mix."""
     s = (text or "").strip()
     if not s:
         return False
     ascii_cnt = len(_ASCII_ALPHA_RE.findall(s))
-    if ascii_cnt < 18:
+    if ascii_cnt < 20:
         return False
     cjk_cnt = len(_CJK_RE.findall(s))
-    return (cjk_cnt / max(1, len(s))) < 0.18
+    return (cjk_cnt / max(1, ascii_cnt + cjk_cnt)) < 0.28
 
 
 def text_hash_key(text: str) -> str:
@@ -92,26 +127,37 @@ def text_hash_key(text: str) -> str:
 
 
 class ChineseTranslator:
-    """Translates English technical summaries to Chinese with SQLite caching."""
+    """Translates English technical summaries & structured fields with SQLite caching."""
 
     def __init__(self, fetcher: PublicFetchClient) -> None:
         self._fetcher = fetcher
 
     def _translate_via_gtx(self, text: str, deadline_monotonic: float) -> str | None:
-        q = urllib.parse.quote(text[:1100])
+        q = urllib.parse.quote(text[:1400])
         url = (
             "https://translate.googleapis.com/translate_a/single"
             f"?client=gtx&sl=auto&tl=zh-CN&dt=t&q={q}"
         )
-        resp = self._fetcher.get(url, deadline_monotonic=deadline_monotonic)
-        if resp.status_code != 200:
-            return None
-        data = json.loads(resp.text)
-        if not isinstance(data, list) or not data or not isinstance(data[0], list):
-            return None
-        parts = [str(seg[0]) for seg in data[0] if isinstance(seg, list) and seg and seg[0]]
-        joined = "".join(parts).strip()
-        return joined or None
+        for attempt in range(2):
+            if time.monotonic() >= deadline_monotonic:
+                return None
+            try:
+                resp = self._fetcher.get(url, deadline_monotonic=deadline_monotonic)
+                if resp.status_code != 200:
+                    if resp.status_code >= 500 and attempt == 0:
+                        continue
+                    return None
+                data = json.loads(resp.text)
+                if not isinstance(data, list) or not data or not isinstance(data[0], list):
+                    return None
+                parts = [str(seg[0]) for seg in data[0] if isinstance(seg, list) and seg and seg[0]]
+                joined = "".join(parts).strip()
+                return joined or None
+            except Exception:
+                if attempt == 0:
+                    continue
+                return None
+        return None
 
     def _translate_via_mymemory(self, text: str, deadline_monotonic: float) -> str | None:
         params = urllib.parse.urlencode({"q": text[:480], "langpair": "en|zh-CN"})
@@ -128,12 +174,9 @@ class ChineseTranslator:
     def _fetch_translation(self, text: str, deadline_monotonic: float) -> tuple[str, str] | None:
         if time.monotonic() >= deadline_monotonic:
             return None
-        try:
-            res = self._translate_via_gtx(text, deadline_monotonic)
-            if res:
-                return res, "gtx"
-        except Exception:
-            pass
+        res = self._translate_via_gtx(text, deadline_monotonic)
+        if res:
+            return res, "gtx"
         if time.monotonic() >= deadline_monotonic:
             return None
         try:
@@ -208,4 +251,158 @@ class ChineseTranslator:
                 provider=provider,
                 created_at_utc=now_utc,
             )
+
         return results
+
+    def _translate_packed_item(
+        self,
+        segments: list[str],
+        deadline_monotonic: float,
+    ) -> tuple[list[str], list[tuple[str, str, str]]] | None:
+        """Translate multiple short segments in one newline-joined call, falling back 1-by-1."""
+        cache_writes: list[tuple[str, str, str]] = []
+        if len(segments) == 1:
+            out = self._fetch_translation(segments[0], deadline_monotonic)
+            if out is None:
+                return None
+            zh_text, provider = out
+            polished = polish_technical_chinese(zh_text)
+            cache_writes.append((text_hash_key(segments[0]), polished, provider))
+            return [polished], cache_writes
+
+        joined = "\n".join(seg.replace("\n", " ").strip() for seg in segments)
+        out = self._fetch_translation(joined, deadline_monotonic)
+        if out is not None:
+            zh_joined, provider = out
+            lines = [ln.strip() for ln in zh_joined.splitlines() if ln.strip()]
+            if len(lines) == len(segments):
+                polished_lines = [polish_technical_chinese(ln) for ln in lines]
+                cache_writes.append((text_hash_key(joined), "\n".join(polished_lines), provider))
+                for src_seg, zh_seg in zip(segments, polished_lines, strict=True):
+                    cache_writes.append((text_hash_key(src_seg), zh_seg, provider))
+                return polished_lines, cache_writes
+
+        # Fallback per segment if the provider merged newlines
+        out_segments: list[str] = []
+        any_ok = False
+        for seg in segments:
+            seg_out = self._fetch_translation(seg, deadline_monotonic)
+            if seg_out is not None:
+                any_ok = True
+                p_seg = polish_technical_chinese(seg_out[0])
+                out_segments.append(p_seg)
+                cache_writes.append((text_hash_key(seg), p_seg, seg_out[1]))
+            else:
+                out_segments.append(polish_technical_chinese(seg))
+        if not any_ok:
+            return None
+        return out_segments, cache_writes
+
+    def translate_structured_batch(
+        self,
+        *,
+        items: dict[str, tuple[str, list[str]]],
+        store: SqliteStore,
+        now_utc: datetime,
+        deadline_seconds: float = 50.0,
+    ) -> dict[str, tuple[str, list[str]]]:
+        """Translate entity_id -> (overview, features) cleanly with SQLite cache & dedup."""
+        slot_values: dict[str, list[str]] = {}
+        pending: list[tuple[str, list[int], list[str]]] = []
+        completed_keys: set[str] = set()
+
+        for key, (raw_ov, raw_feats) in items.items():
+            slots: list[str] = [clean_rss_boilerplate(raw_ov)]
+            slots.extend(clean_rss_boilerplate(f) for f in raw_feats if f and f.strip())
+
+            need_idxs: list[int] = []
+            need_texts: list[str] = []
+            for idx, txt in enumerate(slots):
+                if not txt:
+                    continue
+                if not needs_chinese_translation(txt):
+                    slots[idx] = polish_technical_chinese(txt)
+                    continue
+                cached = store.get_translation_cache(text_hash_key(txt), _CACHE_LANG)
+                if cached is not None:
+                    slots[idx] = polish_technical_chinese(cached)
+                else:
+                    need_idxs.append(idx)
+                    need_texts.append(txt)
+
+            # Check whole packed cache hit when >= 2 segments missed individually
+            if len(need_texts) >= 2:
+                packed_key = "\n".join(t.replace("\n", " ").strip() for t in need_texts)
+                packed_hit = store.get_translation_cache(text_hash_key(packed_key), _CACHE_LANG)
+                if packed_hit is not None:
+                    lines = [ln.strip() for ln in packed_hit.splitlines() if ln.strip()]
+                    if len(lines) == len(need_texts):
+                        for idx, ln in zip(need_idxs, lines, strict=True):
+                            slots[idx] = polish_technical_chinese(ln)
+                        need_idxs = []
+                        need_texts = []
+
+            slot_values[key] = slots
+            if need_idxs:
+                pending.append((key, need_idxs, need_texts))
+            else:
+                completed_keys.add(key)
+
+        if pending:
+            deadline = time.monotonic() + deadline_seconds
+            to_cache: list[tuple[str, str, str]] = []
+            consecutive_failures = 0
+
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                fut_map = {
+                    pool.submit(self._translate_packed_item, texts, deadline): (key, idxs)
+                    for key, idxs, texts in pending
+                }
+                for fut in as_completed(fut_map):
+                    key, idxs = fut_map[fut]
+                    try:
+                        out = fut.result()
+                    except Exception:
+                        out = None
+                    if out is None:
+                        consecutive_failures += 1
+                        if consecutive_failures >= 8:
+                            for rem in fut_map:
+                                rem.cancel()
+                            break
+                        continue
+                    consecutive_failures = 0
+                    translated_segs, writes = out
+                    for idx, zh_seg in zip(idxs, translated_segs, strict=True):
+                        slot_values[key][idx] = zh_seg
+                    completed_keys.add(key)
+                    to_cache.extend(writes)
+
+            for thash, zh_text, provider in to_cache:
+                store.put_translation_cache(
+                    text_hash=thash,
+                    target_lang=_CACHE_LANG,
+                    translated_text=zh_text,
+                    provider=provider,
+                    created_at_utc=now_utc,
+                )
+
+        # Normalize, polish, and deduplicate only actually completed/Chinese items
+        structured_results: dict[str, tuple[str, list[str]]] = {}
+        for key, slots in slot_values.items():
+            if key not in completed_keys:
+                continue
+            zh_ov = trim_sentence(polish_technical_chinese(slots[0] if slots else ""), 220)
+            zh_feats: list[str] = []
+            for raw_f in slots[1:]:
+                polished_f = trim_sentence(polish_technical_chinese(raw_f), 150)
+                if not polished_f or _is_noise_sentence(polished_f):
+                    continue
+                if _is_near_duplicate(polished_f, [zh_ov, *zh_feats]):
+                    continue
+                zh_feats.append(polished_f)
+                if len(zh_feats) >= 3:
+                    break
+            structured_results[key] = (zh_ov, zh_feats)
+
+        return structured_results

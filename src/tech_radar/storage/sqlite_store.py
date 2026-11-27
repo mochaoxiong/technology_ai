@@ -113,6 +113,9 @@ CREATE TABLE IF NOT EXISTS content_cache (
     source_url TEXT NOT NULL,
     deep_text TEXT NOT NULL,
     core_excerpt TEXT NOT NULL,
+    overview TEXT NOT NULL DEFAULT '',
+    features_json TEXT NOT NULL DEFAULT '[]',
+    extractor_version TEXT NOT NULL DEFAULT 'v1',
     fetched_at_utc TEXT NOT NULL
 );
 
@@ -139,6 +142,21 @@ class SqliteStore:
         self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(_SCHEMA_SQL)
+        self._ensure_content_cache_columns()
+
+    def _ensure_content_cache_columns(self) -> None:
+        cols = {
+            str(r["name"])
+            for r in self._conn.execute("PRAGMA table_info(content_cache)").fetchall()
+        }
+        migrations = (
+            ("overview", "TEXT NOT NULL DEFAULT ''"),
+            ("features_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("extractor_version", "TEXT NOT NULL DEFAULT 'v1'"),
+        )
+        for col, col_def in migrations:
+            if col not in cols:
+                self._conn.execute(f"ALTER TABLE content_cache ADD COLUMN {col} {col_def}")
 
     def close(self) -> None:
         self._conn.close()
@@ -546,6 +564,67 @@ class SqliteStore:
             ) VALUES (?, ?, ?, ?, ?)
             """,
             (entity_id, source_url[:500], deep_text, core_excerpt, fmt_utc(fetched_at_utc)),
+        )
+
+    def get_structured_content_cache(
+        self,
+        *,
+        entity_id: str,
+        min_fetched_at_utc: datetime,
+        expected_version: str = "v4",
+    ) -> tuple[str, str, list[str], str] | None:
+        row = self._conn.execute(
+            "SELECT deep_text, overview, features_json, core_excerpt FROM content_cache "
+            "WHERE entity_id = ? AND fetched_at_utc >= ? AND extractor_version = ?",
+            (entity_id, fmt_utc(min_fetched_at_utc), expected_version),
+        ).fetchone()
+        if not row:
+            return None
+        try:
+            raw_features = json.loads(row["features_json"] or "[]")
+            features = (
+                [str(x) for x in raw_features if str(x).strip()]
+                if isinstance(raw_features, list)
+                else []
+            )
+        except Exception:
+            features = []
+        return (
+            str(row["deep_text"]),
+            str(row["overview"]),
+            features,
+            str(row["core_excerpt"]),
+        )
+
+    def put_structured_content_cache(
+        self,
+        *,
+        entity_id: str,
+        source_url: str,
+        deep_text: str,
+        overview: str,
+        features: list[str],
+        core_excerpt: str,
+        fetched_at_utc: datetime,
+        extractor_version: str = "v4",
+    ) -> None:
+        self._conn.execute(
+            """
+            INSERT OR REPLACE INTO content_cache (
+                entity_id, source_url, deep_text, core_excerpt,
+                overview, features_json, extractor_version, fetched_at_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                entity_id,
+                source_url[:500],
+                deep_text,
+                core_excerpt,
+                overview,
+                json.dumps(features, ensure_ascii=False),
+                extractor_version,
+                fmt_utc(fetched_at_utc),
+            ),
         )
 
     def get_translation_cache(self, text_hash: str, target_lang: str) -> str | None:

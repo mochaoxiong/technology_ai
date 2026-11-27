@@ -406,3 +406,100 @@ def test_llm_http_402_fail_fast_with_deep_enrich_and_chinese_fallback(tmp_path: 
     )
     assert "402" in report_md
     assert "面向工厂的实时 TensorRT 表面缺陷检测框架" in report_md
+
+
+def test_llm_structured_overview_and_features(tmp_path: Path) -> None:
+    cfg = load_app_config(Path("config"))
+    cfg.scoring.llm.max_llm_items = 1
+    cfg.scoring.llm.max_total_calls = 2
+
+    def llm_handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        user_msg = body["messages"][1]["content"]
+        if "<untrusted_item>" in user_msg:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "zh_title": "产线 TensorRT 视觉引擎",
+                                        "zh_overview": "面向工业产线的低延迟表面缺陷视觉检测框架。",
+                                        "zh_features": [
+                                            "基于 TensorRT INT8 量化实现 5ms 级边缘推理",
+                                            "支持产线 OPC-UA 告警协议联动",
+                                        ],
+                                        "manufacturing_takeaway": (
+                                            "适合部署在 SMT/机加工质检工控机。"
+                                        ),
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "headline": "今日制造视觉结构化摘要",
+                                    "highlights": ["重点1"],
+                                    "manufacturing_focus": "关注边缘量化质检。",
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    client = LlmClient(
+        api_key="sk-test",
+        base_url="https://api.openai.com/v1",
+        model="gpt-4o-mini",
+        max_total_calls=2,
+        max_retries=0,
+        transport=httpx.MockTransport(llm_handler),
+    )
+    cols = [
+        _SampleCollector("github_trending", Platform.GITHUB, 4),
+        _SampleCollector("github_rising", Platform.GITHUB, 4),
+        _SampleCollector("huggingface_papers", Platform.HUGGINGFACE, 4),
+    ]
+    paths = PipelinePaths.from_root(tmp_path)
+    out = run_pipeline(
+        cfg=cfg,
+        paths=paths,
+        as_of_utc=AS_OF,
+        run_id="r-struct-llm",
+        enable_llm=True,
+        enable_notify=False,
+        collectors=cols,
+        llm_client=client,
+    )
+    assert out.exit_code == 0
+
+    bundle = RadarBundle.model_validate_json(
+        (paths.site_dir / "releases" / "r-struct-llm" / "bundle.json").read_text(encoding="utf-8")
+    )
+    enriched = [e for e in bundle.entities if e.llm is not None]
+    assert len(enriched) == 1
+    llm_obj = enriched[0].llm
+    assert llm_obj is not None
+    assert llm_obj.zh_overview == "面向工业产线的低延迟表面缺陷视觉检测框架。"
+    assert len(llm_obj.zh_features) == 2
+    assert "TensorRT INT8" in llm_obj.zh_summary
+
+    report_md = (paths.site_dir / "releases" / "r-struct-llm" / "report.md").read_text(
+        encoding="utf-8"
+    )
+    assert "**概述**" in report_md
+    assert "**核心与特点**" in report_md
+    assert "TensorRT INT8 量化" in report_md

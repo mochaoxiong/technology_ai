@@ -120,6 +120,10 @@ def project_published_entity(ent: CanonicalEntity) -> PublishedEntity:
         signal_tier=ent.signal_tier,
         core_excerpt=ent.core_excerpt[:900],
         zh_excerpt=ent.zh_excerpt[:900],
+        overview=ent.overview[:400],
+        features=[f[:220] for f in ent.features[:4]],
+        zh_overview=ent.zh_overview[:400],
+        zh_features=[f[:220] for f in ent.zh_features[:4]],
         llm=ent.llm,
     )
 
@@ -137,6 +141,10 @@ def assemble_radar_bundle(
     llm_presentations: dict[str, LlmPresentation] | None = None,
     core_excerpt_by_id: dict[str, str] | None = None,
     zh_excerpt_by_id: dict[str, str] | None = None,
+    overview_by_id: dict[str, str] | None = None,
+    features_by_id: dict[str, list[str]] | None = None,
+    zh_overview_by_id: dict[str, str] | None = None,
+    zh_features_by_id: dict[str, list[str]] | None = None,
     llm_telemetry: LlmTelemetry | None = None,
     executive_brief: ExecutiveBrief | None = None,
     dropped_private_count: int = 0,
@@ -146,6 +154,10 @@ def assemble_radar_bundle(
     pres_map = llm_presentations or {}
     core_map = core_excerpt_by_id or {}
     zh_map = zh_excerpt_by_id or {}
+    ov_map = overview_by_id or {}
+    feat_map = features_by_id or {}
+    zh_ov_map = zh_overview_by_id or {}
+    zh_feat_map = zh_features_by_id or {}
 
     published_entities: list[PublishedEntity] = []
     for ent in entities:
@@ -155,6 +167,10 @@ def assemble_radar_bundle(
                 "llm": pres_map.get(ent.entity_id),
                 "core_excerpt": core_map.get(ent.entity_id, ent.core_excerpt),
                 "zh_excerpt": zh_map.get(ent.entity_id, ent.zh_excerpt),
+                "overview": ov_map.get(ent.entity_id, ent.overview),
+                "features": feat_map.get(ent.entity_id, ent.features),
+                "zh_overview": zh_ov_map.get(ent.entity_id, ent.zh_overview),
+                "zh_features": zh_feat_map.get(ent.entity_id, ent.zh_features),
             }
         )
         published_entities.append(project_published_entity(copied))

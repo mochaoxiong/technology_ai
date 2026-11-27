@@ -262,10 +262,11 @@ def test_real_node_dom_xss_and_markdown_structural_safety(tmp_path: Path) -> Non
     bundle = RadarBundle.model_validate_json(bundle_path.read_text(encoding="utf-8"))
     report_md = render_markdown_report(bundle)
 
-    # 1. Verify Markdown safety & rich per-item paragraph presence across Global & Channel sections
+    # 1. Verify Markdown safety & structured Overview + Features safety across sections
     assert not re.search(r"<(?:script|img|iframe|svg|object|embed)\b", report_md, re.I)
     assert "](javascript:" not in report_md.lower()
     assert "&lt;script&gt;" in report_md
+    assert "**概述**：" in report_md
     assert "**核心与特点**：" in report_md
     assert "(Latest ≤72h)" in report_md
     assert "## 第二部分：自选关注频道速递" in report_md
@@ -373,10 +374,13 @@ appMod.renderBundle(
   { activeChannel: "manufacturing_physical_ai", boardsMfgOnly: false }
 );
 
-// Also trigger drawer open on the XSS entity
+// Also trigger drawer open & structured summary rendering on XSS payloads
 const xssEnt = bundle.entities.find((e) => e.title.includes("<script>"));
 assert(xssEnt, "XSS test entity must exist in bundle");
 assert.strictEqual(xssEnt.url, null, "javascript: URL must be stripped by backend allowlist too");
+xssEnt.zh_overview = "<script>alert('ov')</script>概述文本";
+xssEnt.zh_features = ["<img src=x onerror=alert('ft')>安全特点"];
+appMod.renderBundle(doc, bundle, { activeChannel: "all", boardsMfgOnly: false });
 appMod.openEntityDrawer(doc, bundle, xssEnt);
 
 // Verify safeExternalUrl rejects dangerous protocols directly
@@ -399,6 +403,10 @@ const fullText = Array.from(doc.byId.values()).map((n) => n.textContent).join("\
 assert(
   fullText.includes("<script>alert(2)</script>"),
   "XSS payload should appear strictly as literal text"
+);
+assert(
+  fullText.includes("<script>alert('ov')</script>"),
+  "Structured zh_overview XSS payload must remain literal text"
 );
 console.log("NODE_DOM_XSS_OK nodes=" + doc.allNodes.length);
 """,

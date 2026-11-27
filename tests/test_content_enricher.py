@@ -321,3 +321,257 @@ High-speed multi-connection file downloader with HTTP/3 resume support and verif
         )
         assert "Swiftproxy" not in res.core_excerpt_by_id["repo:ghid:901"]
         assert "pre-auth remote root flaw" in res.core_excerpt_by_id["discussion:hn:9001"]
+
+
+def test_structured_repo_chinese_lead_nav_stripping_and_dedup(tmp_path: Path) -> None:
+    readme_map = {
+        "acme/autoclip": (
+            "# AutoClip\n\n"
+            "English · 简体中文 · 繁體中文 · 日本語 · Quick Start\n\n"
+            "Free, MIT-licensed, zero subscriptions. If you find this useful, star the repo!\n\n"
+            "## Features\n"
+            "- 本地优先长视频智能高光提取与竖屏重构，自动生成多语言字幕。\n"
+        ),
+        "acme/diagram": (
+            "# Diagram\n\n"
+            "Website · Gallery\n\n"
+            "- 52 diagram types.\n"
+            "- Self-contained HTML + SVG output.\n"
+            "- Automatic edge routing and responsive typography without external runtime.\n"
+        ),
+        "acme/noisy": (
+            "# WeightDbg\n\n"
+            "Jusheng Zhang¹ · Keze Wang² · Liang Lin¹\n"
+            "¹ Stanford University · ² X-Era AI\n"
+            "Paper · First release · Experiment logs · Reproduce · 中文\n\n"
+            "English · 简体中文 · Quick Start · Benchmarks · MCP Tools · Changelog\n\n"
+            "Edits 65 token embedding rows in pre-trained VLA weights to fix instruction faults.\n"
+        ),
+    }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        for slug, body in readme_map.items():
+            if f"/{slug}/" in path:
+                return httpx.Response(200, text=body)
+        return httpx.Response(500, text="upstream failed")
+
+    fetcher = PublicFetchClient(
+        resolver=_pub_resolver,
+        transport=httpx.MockTransport(handler),
+        max_retries=0,
+    )
+    enricher = DeepContentEnricher(fetcher)
+
+    cn_repo = CanonicalEntity(
+        entity_id="repo:ghid:1001",
+        entity_type=EntityType.REPO,
+        canonical_url="https://github.com/acme/autoclip",
+        title="acme/autoclip",
+        description=(
+            "AutoClip｜一个链接，一键出片。开源 AI 视频剪辑桌面工具，将播客、访谈等长视频"
+            "自动剪成短视频，生成字幕和封面，适配抖音与 YouTube Shorts。"
+            "Open-source AI video clipping & content repurposing."
+        ),
+        language="TypeScript",
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.GITHUB],
+    )
+    dedup_repo = CanonicalEntity(
+        entity_id="repo:ghid:1002",
+        entity_type=EntityType.REPO,
+        canonical_url="https://github.com/acme/diagram",
+        title="acme/diagram",
+        description=(
+            "Editorial diagram design for coding agents. "
+            "52 diagram types. Self-contained HTML + SVG. No shadows. No Mermaid slop."
+        ),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.GITHUB],
+    )
+    noisy_repo = CanonicalEntity(
+        entity_id="repo:ghid:1003",
+        entity_type=EntityType.REPO,
+        canonical_url="https://github.com/acme/noisy",
+        title="acme/noisy",
+        description="short",
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.GITHUB],
+    )
+    dead_disc = CanonicalEntity(
+        entity_id="discussion:hn:9999",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=9999",
+        target_url="https://blocked.example.org/post",
+        title="OpenAI cuts GPT-6.2 usage limits by 40%",
+        description="",
+        tags=["llm"],
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS],
+    )
+
+    with SqliteStore(tmp_path / "radar.db") as store:
+        # Pre-seed stale v1 cache entry to confirm v3 automatically bypasses it
+        store.put_content_cache(
+            entity_id="repo:ghid:1001",
+            source_url="https://github.com/acme/autoclip",
+            deep_text="stale",
+            core_excerpt="stale v1 excerpt",
+            fetched_at_utc=AS_OF,
+        )
+        res = enricher.enrich_candidates(
+            candidates=[cn_repo, dedup_repo, noisy_repo, dead_disc],
+            store=store,
+            as_of_utc=AS_OF,
+        )
+
+    assert "AutoClip｜一个链接，一键出片" in res.overview_by_id["repo:ghid:1001"]
+    assert "content repurposing" not in res.overview_by_id["repo:ghid:1001"]
+    assert "简体中文" not in " ".join(res.features_by_id["repo:ghid:1001"])
+
+    assert res.overview_by_id["repo:ghid:1002"] == "Editorial diagram design for coding agents."
+    diag_feats = res.features_by_id["repo:ghid:1002"]
+    assert sum("52 diagram types" in f for f in diag_feats) == 1
+    assert any("Automatic edge routing" in f for f in diag_feats)
+
+    noisy_ov = res.overview_by_id["repo:ghid:1003"]
+    assert "Edits 65 token embedding rows" in noisy_ov
+    assert "Stanford University" not in noisy_ov
+    assert "Quick Start" not in noisy_ov
+
+    assert res.overview_by_id["discussion:hn:9999"] == "OpenAI cuts GPT-6.2 usage limits by 40%"
+    assert res.features_by_id["discussion:hn:9999"]
+
+
+def test_mixed_bilingual_translation_and_extended_polish(tmp_path: Path) -> None:
+    # Bilingual slogan with dominant English prose must still trigger translation
+    assert (
+        needs_chinese_translation(
+            "The only downloader you need. 下载器的集大成者。"
+            "Smart chunking without file merging and real-browser TLS fingerprints."
+        )
+        is True
+    )
+    dirty = (
+        "RoboEvo$^2$ 提供AI 代理错误搜寻与斜线命令，"
+        "生成没有美人鱼的污点的图，降低令牌配额并基于 NASM 程序集运行。"
+    )
+    cleaned = polish_technical_chinese(dirty)
+    assert "RoboEvo²" in cleaned
+    assert "AI Agent" in cleaned
+    assert "漏洞挖掘" in cleaned
+    assert "斜杠命令" in cleaned
+    assert "低质量 Mermaid 图表" in cleaned
+    assert "Token 配额" in cleaned
+    assert "NASM 汇编语言" in cleaned
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if "translate.googleapis.com" in req.headers.get("host", ""):
+            q = httpx.QueryParams(req.url.query).get("q", "")
+            if "\n" in q:
+                return httpx.Response(
+                    200,
+                    text=json.dumps(
+                        [
+                            [
+                                ["智能分块无合并高速下载器。\n", "src1", None, None, 3],
+                                ["自动检测带宽。\n", "src2", None, None, 3],
+                                ["真实浏览器 TLS 指纹防反爬。", "src3", None, None, 3],
+                            ]
+                        ]
+                    ),
+                )
+        return httpx.Response(404)
+
+    fetcher = PublicFetchClient(
+        resolver=_pub_resolver,
+        transport=httpx.MockTransport(handler),
+        max_retries=0,
+    )
+    translator = ChineseTranslator(fetcher)
+
+    with SqliteStore(tmp_path / "radar.db") as store:
+        res = translator.translate_structured_batch(
+            items={
+                "e1": (
+                    "Smart chunking downloader without file merging.",
+                    [
+                        "Auto-detects bandwidth.",
+                        "Real-browser TLS fingerprints.",
+                    ],
+                )
+            },
+            store=store,
+            now_utc=AS_OF,
+        )
+    zh_ov, zh_feats = res["e1"]
+    assert zh_ov == "智能分块无合并高速下载器。"
+    assert zh_feats == ["自动检测带宽。", "真实浏览器 TLS 指纹防反爬。"]
+
+
+def test_v4_cleanup_lobsters_tags_generic_meta_and_failed_translate(tmp_path: Path) -> None:
+    assert (
+        clean_rss_boilerplate("The proof is based on Alpoege's, with Claude (https://alpo.ge/p.pdf).")
+        == "The proof is based on Alpoege's, with Claude."
+    )
+    assert (
+        clean_rss_boilerplate(
+            '"CLI-Anything: Making ALL Software Agent-Native" -- CLI-Hub: https://clianything.cc/'
+        )
+        == "CLI-Anything: Making ALL Software Agent-Native"
+    )
+    assert (
+        clean_rss_boilerplate("A short Lean 4 proof of GRH - lsernau/grh-lean")
+        == "A short Lean 4 proof of GRH"
+    )
+
+    blog_html = """
+    <html><head>
+      <meta name="description" content="Miscellaneous bits and bobs from the tech world">
+    </head><body><article>
+      <p>The custom llama-cpp-rdna-boosts fork raises AMD decode speed from 35 to 55 tokens/s.</p>
+    </article></body></html>
+    """
+    _, blog_excerpt = extract_article_context(blog_html)
+    assert "bits and bobs" not in blog_excerpt.lower()
+    assert "35 to 55 tokens/s" in blog_excerpt
+
+    def fail_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="unavailable")
+
+    fetcher = PublicFetchClient(
+        resolver=_pub_resolver,
+        transport=httpx.MockTransport(fail_handler),
+        max_retries=0,
+    )
+    enricher = DeepContentEnricher(fetcher)
+    lob_disc = CanonicalEntity(
+        entity_id="discussion:lob:123",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://lobste.rs/s/abc",
+        target_url="https://broken.example.org/ansible",
+        title="Ansible Fails waiting for privilege escalation on Ubuntu 26",
+        description="Tags: devops, linux",
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.LOBSTERS],
+    )
+    with SqliteStore(tmp_path / "radar.db") as store:
+        eres = enricher.enrich_candidates(candidates=[lob_disc], store=store, as_of_utc=AS_OF)
+        assert eres.overview_by_id["discussion:lob:123"] == (
+            "Ansible Fails waiting for privilege escalation on Ubuntu 26"
+        )
+        assert eres.features_by_id["discussion:lob:123"] == ["涉及方向：devops, linux"]
+
+        # Failed translation on English text must NOT emit untranslated English as zh_overview
+        translator = ChineseTranslator(fetcher)
+        tres = translator.translate_structured_batch(
+            items={"discussion:lob:123": ("English discussion title", ["Feature one"])},
+            store=store,
+            now_utc=AS_OF,
+        )
+        assert tres == {}

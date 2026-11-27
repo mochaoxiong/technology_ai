@@ -28,9 +28,9 @@ llm:
   max_llm_items: 55
   max_total_calls: 56
   max_input_chars: 3200
-  max_output_tokens: 700
+  max_output_tokens: 800
   max_retries: 1
-  prompt_version: "v3"
+  prompt_version: "v4"
   schema_version: "v1"
 
 content_enrich:
@@ -38,7 +38,7 @@ content_enrich:
   deadline_seconds: 45.0
   cache_hours: 72
   translate_enabled: true
-  translate_deadline_seconds: 35.0
+  translate_deadline_seconds: 50.0
 
 checkpoint:
   retention_days: 30
