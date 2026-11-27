@@ -357,6 +357,8 @@ class DomainMeta(BaseModel):
     key: str
     display_name: str
     sector_index: int
+    group: str = "ai_models"
+    group_label: str = ""
     icon: str = ""
     description: str = ""
 

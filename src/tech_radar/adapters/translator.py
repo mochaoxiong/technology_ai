@@ -27,9 +27,11 @@ _WS_RE = re.compile(r"\s+")
 _LATEX_SUP2_RE = re.compile(r"\$\^2\$")
 _LATEX_SUP3_RE = re.compile(r"\$\^3\$")
 _LATEX_TIMES_RE = re.compile(r"\$\\times\$")
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+_DANGLING_ELLIPSIS_RE = re.compile(r"(?:\s*[+\-/,:、，]|\s*(?:以及|和|与))\s*…$")
 _AGENT_JOIN_RE = re.compile(r"Agent([工具的与和在可])")
 _README_JOIN_RE = re.compile(r"README([跟踪使用提供包含支持])")
-_CACHE_LANG = "zh-CN-v3"
+_CACHE_LANG = "zh-CN-v4"
 
 _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("法学硕士", "大语言模型(LLM)"),
@@ -64,10 +66,26 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("多代理", "多 Agent"),
     ("座席", "AI Agent"),
     ("错误搜寻", "漏洞挖掘"),
+    ("错误查找", "漏洞挖掘"),
     ("斜线命令", "斜杠命令"),
     ("参与文件夹脚手架", "渗透项目脚手架"),
     ("编辑图设计", "出版级图表设计"),
     ("研究神器", "研究复现仓库"),
+    ("精益 4", "Lean 4"),
+    ("精益4", "Lean 4"),
+    ("多模式模型", "多模态模型"),
+    ("多模式", "多模态"),
+    ("硬底片", "难负样本(Hard Negatives)"),
+    ("即时精炼", "提示词精炼"),
+    ("LLM 转数", "LLM 调用轮次"),
+    ("本机 UI 或差异", "原生界面或代码 Diff"),
+    ("本机读取", "原生读取"),
+    ("代币生成", "Token 生成"),
+    ("输入标记", "输入 Token"),
+    ("集线器/代理", "Hub/Agent 控制面"),
+    ("交易代理", "交易 Agent"),
+    ("编码部分", "编程分类"),
+    ("边缘搜索", "Marginalia 搜索引擎"),
     ("令牌配额", "Token 配额"),
     ("令牌嵌入", "Token 嵌入"),
     ("NASM 程序集", "NASM 汇编语言"),
@@ -96,7 +114,8 @@ _TOKEN_TERM_RE = re.compile(
 
 def polish_technical_chinese(text: str) -> str:
     """Fix common machine-translation errors on AI, Agent, LLM, and engineering terminology."""
-    out = html.unescape(_HTML_TAG_RE.sub(" ", (text or "").strip()))
+    raw = _ZERO_WIDTH_RE.sub("", (text or "").strip())
+    out = html.unescape(_HTML_TAG_RE.sub(" ", raw))
     out = _LATEX_SUP2_RE.sub("²", out)
     out = _LATEX_SUP3_RE.sub("³", out)
     out = _LATEX_TIMES_RE.sub("×", out)
@@ -107,18 +126,21 @@ def polish_technical_chinese(text: str) -> str:
     out = _AGENT_JOIN_RE.sub(r"Agent \1", out)
     out = _README_JOIN_RE.sub(r"README \1", out)
     out = out.replace("。。", "。").replace(".。", "。")
+    out = _DANGLING_ELLIPSIS_RE.sub("…", out)
     return _WS_RE.sub(" ", out).strip()
 
 
 def needs_chinese_translation(text: str) -> bool:
-    """Return True if text is predominantly non-Chinese prose or low-CJK bilingual mix."""
+    """Return True if text is non-Chinese prose or low-CJK bilingual mix."""
     s = (text or "").strip()
     if not s:
         return False
     ascii_cnt = len(_ASCII_ALPHA_RE.findall(s))
+    cjk_cnt = len(_CJK_RE.findall(s))
+    if cjk_cnt == 0:
+        return ascii_cnt >= 10 and (" " in s or ascii_cnt >= 20)
     if ascii_cnt < 20:
         return False
-    cjk_cnt = len(_CJK_RE.findall(s))
     return (cjk_cnt / max(1, ascii_cnt + cjk_cnt)) < 0.28
 
 

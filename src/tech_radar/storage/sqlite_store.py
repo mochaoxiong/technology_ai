@@ -571,7 +571,7 @@ class SqliteStore:
         *,
         entity_id: str,
         min_fetched_at_utc: datetime,
-        expected_version: str = "v4",
+        expected_version: str = "v5",
     ) -> tuple[str, str, list[str], str] | None:
         row = self._conn.execute(
             "SELECT deep_text, overview, features_json, core_excerpt FROM content_cache "
@@ -606,7 +606,7 @@ class SqliteStore:
         features: list[str],
         core_excerpt: str,
         fetched_at_utc: datetime,
-        extractor_version: str = "v4",
+        extractor_version: str = "v5",
     ) -> None:
         self._conn.execute(
             """

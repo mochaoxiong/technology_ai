@@ -115,6 +115,20 @@
     const domainNameMap = new Map((bundle.domains || []).map((d) => [d.key, d.display_name]));
     const buckets = resolveQuadrantBuckets(bundle, channelBoards);
     const placed = [];
+    const blipMap = new Map();
+    const sideBtnMap = new Map();
+
+    const setHighlight = (eid, active) => {
+      const blip = blipMap.get(eid);
+      if (blip && blip.focusRing) {
+        blip.focusRing.setAttribute("opacity", active ? "0.9" : "0");
+      }
+      const btn = sideBtnMap.get(eid);
+      if (btn && btn.classList) {
+        if (active) btn.classList.add("is-active");
+        else btn.classList.remove("is-active");
+      }
+    };
 
     QUADRANTS.forEach((q, sIdx) => {
       const qItems = buckets[q.key] || [];
@@ -132,8 +146,8 @@
         let px = cx + Math.cos(a) * r;
         let py = cy + Math.sin(a) * r;
 
-        for (let step = 0; step < 18; step++) {
-          const hit = placed.some((p) => ((p.x - px) ** 2 + (p.y - py) ** 2) < 210);
+        for (let step = 0; step < 22; step++) {
+          const hit = placed.some((p) => ((p.x - px) ** 2 + (p.y - py) ** 2) < 280);
           if (!hit) break;
           a = startA + ((h2 + step * 0.17) % 1) * Math.max(0.1, endA - startA);
           r = innerR + ((h1 + step * 0.23) % 1) * Math.max(8, outerR - innerR);
@@ -153,6 +167,17 @@
             "fill-opacity": 0.16
           }));
         }
+        const focusRing = svgEl(doc, "circle", {
+          cx: px.toFixed(1),
+          cy: py.toFixed(1),
+          r: 15,
+          fill: "none",
+          stroke: q.color,
+          "stroke-width": 2,
+          opacity: 0
+        });
+        g.appendChild(focusRing);
+
         const circle = svgEl(doc, "circle", {
           cx: px.toFixed(1),
           cy: py.toFixed(1),
@@ -162,8 +187,10 @@
           "stroke-width": 1.6
         });
         g.appendChild(circle);
+        blipMap.set(ent.entity_id, { g, focusRing });
 
         g.addEventListener("mouseenter", () => {
+          setHighlight(ent.entity_id, true);
           if (!tooltipEl) return;
           tooltipEl.replaceChildren();
           const t1 = doc.createElement("strong");
@@ -185,6 +212,7 @@
           tooltipEl.classList.remove("hidden");
         });
         g.addEventListener("mouseleave", () => {
+          setHighlight(ent.entity_id, false);
           if (tooltipEl) tooltipEl.classList.add("hidden");
         });
         g.addEventListener("click", () => {
@@ -195,7 +223,7 @@
     });
 
     const chDesc = activeChannel && activeChannel !== "all"
-      ? (domainNameMap.get(activeChannel) || activeChannel)
+      ? (activeChannel === "__bookmarks__" ? "我的收藏" : (domainNameMap.get(activeChannel) || activeChannel))
       : "全网大盘";
     const heading = doc.getElementById("radar-heading");
     if (heading) {
@@ -235,7 +263,10 @@
           btn.type = "button";
           btn.className = "radar-side-btn";
           btn.textContent = `${(ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title}`;
+          btn.addEventListener("mouseenter", () => setHighlight(ent.entity_id, true));
+          btn.addEventListener("mouseleave", () => setHighlight(ent.entity_id, false));
           btn.addEventListener("click", () => onSelectEntity && onSelectEntity(ent));
+          sideBtnMap.set(ent.entity_id, btn);
           ul.appendChild(btn);
         });
         if (items.length === 0) {

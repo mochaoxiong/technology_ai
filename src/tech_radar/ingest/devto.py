@@ -33,10 +33,11 @@ _ARTIFACT_HOSTS = frozenset(
 _TAG_DOMAIN_HINTS: dict[str, str] = {
     "llm": "llm_foundation",
     "machinelearning": "ml_dl_core",
-    "computervision": "computer_vision",
-    "rag": "kg_rag",
-    "devops": "it_engineering",
-    "kubernetes": "it_engineering",
+    "computervision": "multimodal_vision",
+    "rag": "data_knowledge",
+    "devops": "systems_devtools",
+    "kubernetes": "systems_devtools",
+    "security": "security_safety",
 }
 
 

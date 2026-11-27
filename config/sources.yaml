@@ -26,15 +26,15 @@ github_rising:
     - name: edge_inference
       q: '(gguf OR "llama.cpp" OR vllm OR quantization OR openvino)'
     - name: cv_multimodal
-      q: '("computer vision" OR "object detection" OR segmentation OR ocr OR vlm)'
+      q: '("computer vision" OR "object detection" OR segmentation OR tts OR vlm)'
     - name: ml_dl_core
       q: '("machine learning" OR "deep learning" OR "time series" OR "anomaly detection" OR "graph neural")'
-    - name: kg_rag
-      q: '("knowledge graph" OR graphrag OR rag OR ontology OR neo4j)'
+    - name: data_knowledge
+      q: '("knowledge graph" OR graphrag OR rag OR ontology OR duckdb)'
     - name: manufacturing_physical_ai
       q: '("industrial vision" OR "defect detection" OR "physical ai" OR embodied OR robotics)'
-    - name: it_infra
-      q: '(kubernetes OR devops OR ebpf OR opentelemetry OR observability)'
+    - name: systems_security
+      q: '(kubernetes OR ebpf OR cybersecurity OR "red team" OR opentelemetry)'
 
 huggingface_papers:
   enabled: true
@@ -171,7 +171,7 @@ rss_feeds:
       is_frontier_source: true
     - name: OpenCV Blog
       url: "https://opencv.org/feed/"
-      domain_hint: computer_vision
+      domain_hint: multimodal_vision
       is_frontier_source: false
     - name: The Robot Report
       url: "https://www.therobotreport.com/feed/"
@@ -207,7 +207,7 @@ rss_feeds:
       is_frontier_source: true
     - name: Neo4j Blog
       url: "https://neo4j.com/blog/feed/"
-      domain_hint: kg_rag
+      domain_hint: data_knowledge
       is_frontier_source: false
     - name: AWS ML Blog
       url: "https://aws.amazon.com/blogs/machine-learning/feed/"
@@ -223,7 +223,7 @@ rss_feeds:
       is_frontier_source: false
     - name: CNCF Blog
       url: "https://www.cncf.io/feed/"
-      domain_hint: it_engineering
+      domain_hint: systems_devtools
       is_frontier_source: false
     - name: Cloudflare Blog
       url: "https://blog.cloudflare.com/rss/"

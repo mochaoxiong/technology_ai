@@ -1,72 +1,29 @@
 tie_break_priority:
   - manufacturing_physical_ai
+  - security_safety
   - ai_agent
+  - multimodal_vision
+  - data_knowledge
   - edge_inference
-  - computer_vision
-  - kg_rag
   - ml_dl_core
   - llm_foundation
-  - it_engineering
+  - systems_devtools
 
 domains:
-  ai_agent:
-    display_name: "AI Agent"
-    icon: "🤖"
-    description: "多智能体编排、MCP/Skills 协议、Coding Agent、GUI/Browser 自动化与智能体记忆/沙盒。"
-    sector_index: 0
-    match_threshold: 25
-    strong_keywords:
-      - ai agent
-      - multi-agent
-      - agentic
-      - coding agent
-      - model context protocol
-      - mcp
-      - computer use
-      - browser use
-      - langgraph
-      - autogen
-      - crewai
-      - function calling
-      - tool use
-      - agent framework
-      - agent harness
-      - browser automation
-      - claude code
-      - codex cli
-      - agent-skills
-      - openclaw
-    medium_keywords:
-      - agent
-      - agents
-      - orchestration
-      - subagent
-      - skills
-      - skill
-      - cli agent
-      - playwright
-      - devtools
-      - memory
-      - sandbox
-      - autonomous agent
-      - tool generation
-    weak_keywords:
-      - workflow
-      - assistant
-      - copilot
-      - planning
-      - automation
-
   llm_foundation:
-    display_name: "基础大模型"
+    display_name: "基础大模型与推理"
+    group: "ai_models"
+    group_label: "AI 模型与智能体"
     icon: "🧠"
-    description: "基座语言与多模态大模型、预训练与微调对齐（LoRA/SFT/DPO/GRPO）、推理模型与新架构。"
-    sector_index: 1
+    description: "基座语言模型、推理与深度思考（RLVR/GRPO/CoT）、预训练与微调对齐、MoE 与新型序列架构。"
+    sector_index: 0
     match_threshold: 25
     strong_keywords:
       - large language model
       - llm
+      - llms
       - reasoning model
+      - test-time compute
       - fine-tuning
       - lora
       - qlora
@@ -82,34 +39,239 @@ domains:
       - synthetic data
     medium_keywords:
       - transformer
+      - transformers
       - deepseek
       - qwen
       - llama
       - claude
       - gemini
+      - gpt
       - openai
       - anthropic
       - mistral
       - gemma
+      - minimax
+      - inkling
       - context window
       - structured output
       - distillation
       - alignment
       - tokenizer
       - moe
+      - reasoning
+      - language model
+      - dense language model
     weak_keywords:
-      - llms
       - chatbot
       - token
       - hallucination
       - generative ai
-      - language model
+      - prompt
+      - safetensors
+      - weights
+
+  ai_agent:
+    display_name: "AI Agent 与智能体"
+    group: "ai_models"
+    group_label: "AI 模型与智能体"
+    icon: "🤖"
+    description: "多智能体编排、MCP/Skills 协议、Coding Agent、GUI/Browser 自动化与智能体记忆/沙盒。"
+    sector_index: 1
+    match_threshold: 25
+    strong_keywords:
+      - ai agent
+      - ai agents
+      - multi-agent
+      - agentic
+      - coding agent
+      - coding agents
+      - model context protocol
+      - mcp
+      - computer use
+      - browser use
+      - langgraph
+      - autogen
+      - crewai
+      - function calling
+      - tool use
+      - agent framework
+      - agent harness
+      - browser automation
+      - claude code
+      - codex cli
+      - agent-skills
+      - agent skill
+      - openclaw
+      - voice agent
+    medium_keywords:
+      - agent
+      - agents
+      - orchestration
+      - subagent
+      - skills
+      - skill
+      - cli agent
+      - playwright
+      - devtools
+      - memory
+      - sandbox
+      - autonomous agent
+      - tool generation
+      - copilot
+      - cursor
+      - codex
+    weak_keywords:
+      - workflow
+      - assistant
+      - planning
+      - automation
+
+  multimodal_vision:
+    display_name: "多模态、视觉与语音"
+    group: "ai_models"
+    group_label: "AI 模型与智能体"
+    icon: "👁️"
+    description: "计算机视觉（检测/分割/深度/3D）、VLM 多模态理解、图像/视频/3D 生成（Flux/ComfyUI）及全双工语音合成/识别。"
+    sector_index: 2
+    match_threshold: 25
+    strong_keywords:
+      - computer vision
+      - object detection
+      - semantic segmentation
+      - instance segmentation
+      - vision language model
+      - vlm
+      - optical character recognition
+      - ocr
+      - point cloud
+      - 3d reconstruction
+      - gaussian splatting
+      - yolo
+      - segment anything
+      - sam2
+      - sam-2
+      - sam3
+      - sam-3d
+      - depth estimation
+      - metric depth
+      - monocular depth
+      - opencv
+      - image-to-video
+      - video generation
+      - image generation
+      - image editing
+      - image-text-to-text
+      - text-to-speech
+      - tts
+      - speech recognition
+      - asr
+      - full-duplex
+      - flux
+      - comfyui
+      - trellis
+      - industrial vision
+      - defect detection
+      - surface inspection
+      - visual inspection
+    medium_keywords:
+      - multimodal
+      - video understanding
+      - pose estimation
+      - tracking
+      - super resolution
+      - visual grounding
+      - vit
+      - vision transformer
+      - diffusion
+      - image-to-text
+      - keypoint
+      - camera calibration
+      - video editing
+      - video clipping
+      - quality inspection
+      - speech
+      - voice
+      - audio
+      - 3d generation
+      - mesh
+    weak_keywords:
+      - image
+      - video
+      - visual
+      - vision
+      - frame
+      - pixel
+      - detection
+      - camera
+
+  ml_dl_core:
+    display_name: "机器学习与科学智能"
+    group: "ai_models"
+    group_label: "AI 模型与智能体"
+    icon: "📊"
+    description: "经典 ML、表格与时序预测、异常检测、强化学习、GNN、PyTorch/JAX 以及形式化验证（Lean 4）与 AI4Science。"
+    sector_index: 3
+    match_threshold: 25
+    strong_keywords:
+      - machine learning
+      - deep learning
+      - time series
+      - forecasting
+      - anomaly detection
+      - reinforcement learning
+      - graph neural network
+      - gnn
+      - tabular
+      - xgboost
+      - lightgbm
+      - pytorch
+      - jax
+      - state space model
+      - mamba
+      - neural network
+      - self-supervised
+      - contrastive learning
+      - formal verification
+      - lean 4
+      - mathlib
+      - ai4science
+      - alphaFold
+      - protein folding
+      - molecular dynamics
+    medium_keywords:
+      - classification
+      - regression
+      - clustering
+      - optimization
+      - loss function
+      - representation learning
+      - diffusion model
+      - bayesian
+      - causal inference
+      - feature engineering
+      - eval
+      - evaluation
+      - rlvr
+      - benchmark
+      - scientific computing
+      - drug discovery
+      - theorem proving
+      - clinical trial
+    weak_keywords:
+      - neural
+      - gradient
+      - solver
+      - sparse
+      - simulation
+      - theorem
 
   edge_inference:
-    display_name: "端侧大模型与算力加速"
-    icon: "📱"
-    description: "端侧小模型（SLM/GGUF）、量化剪枝压缩、llama.cpp/vLLM/SGLang/OpenVINO/TensorRT 推理引擎与本地私有化部署。"
-    sector_index: 2
+    display_name: "算力底座与端侧推理"
+    group: "infra_data"
+    group_label: "算力、数据与工程"
+    icon: "⚡"
+    description: "端侧小模型（SLM/GGUF）、量化剪枝、llama.cpp/vLLM/SGLang/TensorRT/MLX 引擎、CPU/GPU/NPU 内核优化与本地部署。"
+    sector_index: 4
     match_threshold: 25
     strong_keywords:
       - llama.cpp
@@ -133,6 +295,8 @@ domains:
       - on-device
       - flashattention
       - ollama
+      - rocm
+      - cpu inference
     medium_keywords:
       - inference engine
       - model serving
@@ -149,6 +313,8 @@ domains:
       - small language model
       - slm
       - peft
+      - inference optimization
+      - amd gpu
     weak_keywords:
       - local
       - inference
@@ -158,116 +324,12 @@ domains:
       - vram
       - ascend
 
-  computer_vision:
-    display_name: "计算机视觉与多模态"
-    icon: "👁️"
-    description: "目标检测、语义/实例分割、OCR、VLM 视觉语言模型、视频理解、3D 重建与工业外观检测。"
-    sector_index: 3
-    match_threshold: 25
-    strong_keywords:
-      - computer vision
-      - object detection
-      - semantic segmentation
-      - instance segmentation
-      - vision language model
-      - vlm
-      - optical character recognition
-      - ocr
-      - point cloud
-      - 3d reconstruction
-      - gaussian splatting
-      - yolo
-      - segment anything
-      - sam2
-      - sam-2
-      - sam3
-      - sam-3d
-      - depth estimation
-      - pose estimation
-      - opencv
-      - image-to-video
-      - video generation
-      - industrial vision
-      - defect detection
-      - surface inspection
-      - visual inspection
-    medium_keywords:
-      - multimodal
-      - image generation
-      - video understanding
-      - tracking
-      - super resolution
-      - visual grounding
-      - vit
-      - vision transformer
-      - diffusion
-      - image-to-text
-      - keypoint
-      - camera calibration
-      - video editing
-      - quality inspection
-    weak_keywords:
-      - image
-      - video
-      - visual
-      - vision
-      - frame
-      - pixel
-      - detection
-      - camera
-
-  ml_dl_core:
-    display_name: "机器学习与深度学习"
-    icon: "📊"
-    description: "经典 ML、表格数据建模、时序预测、异常检测、强化学习、图神经网络（GNN）与基础训练架构。"
-    sector_index: 4
-    match_threshold: 25
-    strong_keywords:
-      - machine learning
-      - deep learning
-      - time series
-      - forecasting
-      - anomaly detection
-      - reinforcement learning
-      - graph neural network
-      - gnn
-      - tabular
-      - xgboost
-      - lightgbm
-      - pytorch
-      - jax
-      - state space model
-      - mamba
-      - neural network
-      - self-supervised
-      - contrastive learning
-    medium_keywords:
-      - classification
-      - regression
-      - clustering
-      - optimization
-      - loss function
-      - representation learning
-      - diffusion model
-      - bayesian
-      - causal inference
-      - feature engineering
-      - eval
-      - evaluation
-      - rlvr
-      - benchmark
-    weak_keywords:
-      - neural
-      - gradient
-      - solver
-      - sparse
-      - simulation
-      - scientific computing
-
-  kg_rag:
-    display_name: "知识图谱与RAG"
-    icon: "🕸️"
-    description: "知识图谱、本体建模（Ontology）、GraphRAG/LightRAG、向量/混合检索、文档解析与知识工程。"
+  data_knowledge:
+    display_name: "数据工程、数据库与知识检索"
+    group: "infra_data"
+    group_label: "算力、数据与工程"
+    icon: "🗄️"
+    description: "关系/分析/向量/图数据库（PG/DuckDB/ClickHouse/Neo4j）、知识图谱与本体（Ontology）、RAG/GraphRAG 及文档网页解析。"
     sector_index: 5
     match_threshold: 25
     strong_keywords:
@@ -279,10 +341,22 @@ domains:
       - retrieval augmented generation
       - hybrid search
       - knowledge base
+      - knowledge infrastructure
       - entity resolution
       - semantic search
       - vector database
       - document parsing
+      - postgresql
+      - duckdb
+      - clickhouse
+      - sqlite
+      - pgvector
+      - qdrant
+      - milvus
+      - weaviate
+      - kafka
+      - markitdown
+      - firecrawl
       - rdf
       - sparql
       - cypher
@@ -291,27 +365,154 @@ domains:
       - reranker
       - embedding
       - chunking
-      - qdrant
-      - milvus
-      - weaviate
-      - pgvector
+      - database
+      - databases
+      - mysql
+      - sql
+      - etl
+      - data pipeline
+      - web scraping
+      - web crawling
       - pdf parsing
       - citation
       - graph database
       - structured extraction
       - codegraph
+      - data lake
+      - iceberg
     weak_keywords:
       - retrieval
       - indexing
       - knowledge
       - graph
       - metadata
+      - markdown
+      - dataset
+
+  systems_devtools:
+    display_name: "系统架构、云原生与研发工具"
+    group: "infra_data"
+    group_label: "算力、数据与工程"
+    icon: "🖥️"
+    description: "Linux 内核/容器/Wasm/Nix、Kubernetes/DevOps/可观测性、Rust/C++/Zig 系统编程、CLI/IDE 与开源生产力工具。"
+    sector_index: 6
+    match_threshold: 25
+    strong_keywords:
+      - kubernetes
+      - k8s
+      - cloud native
+      - devops
+      - platform engineering
+      - microservices
+      - opentelemetry
+      - ci/cd
+      - terraform
+      - ebpf
+      - service mesh
+      - container runtime
+      - nixos
+      - webassembly
+      - spec-driven
+      - developer tools
+      - remote desktop
+      - self-hosted
+    medium_keywords:
+      - docker
+      - container
+      - observability
+      - distributed systems
+      - rust
+      - golang
+      - typescript
+      - zig
+      - linux
+      - kernel
+      - architecture
+      - api gateway
+      - wasm
+      - sre
+      - browsers
+      - terminal
+      - compiler
+      - cli
+      - tui
+      - ide
+      - nextcloud
+      - open source
+      - helm
+      - argo cd
+      - sip
+      - webrtc
+    weak_keywords:
+      - cloud
+      - server
+      - network
+      - performance
+      - runtime
+      - patch
+      - desktop
+      - productivity
+
+  security_safety:
+    display_name: "网络安全、攻防与 AI 安全"
+    group: "infra_data"
+    group_label: "算力、数据与工程"
+    icon: "🛡️"
+    description: "系统漏洞（CVE/0-day）、内存损坏与内核安全、红队与渗透工具链、身份认证安全及大模型越狱/安全对齐评测。"
+    sector_index: 7
+    match_threshold: 25
+    strong_keywords:
+      - cybersecurity
+      - security incident
+      - zero-day
+      - zero day
+      - vulnerability
+      - vulnerabilities
+      - red team
+      - red-teaming
+      - red teaming
+      - bug hunting
+      - bug bounty
+      - penetration testing
+      - remote code execution
+      - memory corruption
+      - privilege escalation
+      - zero trust
+      - jailbreak
+      - prompt injection
+      - ai safety
+      - supply chain security
+      - tls fingerprint
+    medium_keywords:
+      - security
+      - exploit
+      - cve
+      - authentication
+      - cryptography
+      - ransomware
+      - malware
+      - sandbox escape
+      - guardrails
+      - attack matrix
+      - audit
+      - 1password
+      - root cause analysis
+      - password
+      - anti-bot
+    weak_keywords:
+      - breach
+      - incident
+      - firewall
+      - encryption
+      - tls
 
   manufacturing_physical_ai:
-    display_name: "制造业与工业物理AI"
+    display_name: "工业制造、机器人与物理 AI"
+    group: "industry_physical"
+    group_label: "产业与物理世界"
     icon: "🏭"
-    description: "产线自动化、工业视觉质检、预测性维护、具身与工业机器人、数字孪生仿真、OPC-UA/PLC/MES。"
-    sector_index: 6
+    description: "产线自动化、工业视觉质检、预测性维护、具身与工业机器人、VLA 控制策略、数字孪生仿真与 OPC-UA/PLC/MES。"
+    sector_index: 8
     match_threshold: 25
     strong_keywords:
       - manufacturing
@@ -360,56 +561,6 @@ domains:
       - telemetry
       - real-time
       - cae
-
-  it_engineering:
-    display_name: "IT架构与系统工程"
-    icon: "🖥️"
-    description: "云原生/Kubernetes、数据库与实时分析、Linux/系统安全、DevOps/SRE、可观测性与研发底座。"
-    sector_index: 7
-    match_threshold: 25
-    strong_keywords:
-      - kubernetes
-      - k8s
-      - cloud native
-      - devops
-      - platform engineering
-      - microservices
-      - postgresql
-      - duckdb
-      - clickhouse
-      - kafka
-      - opentelemetry
-      - zero trust
-      - ci/cd
-      - terraform
-      - ebpf
-      - service mesh
-      - zero-day
-      - vulnerability
-    medium_keywords:
-      - docker
-      - container
-      - observability
-      - distributed systems
-      - database
-      - rust
-      - golang
-      - typescript
-      - security
-      - linux
-      - architecture
-      - api gateway
-      - webassembly
-      - wasm
-      - sre
-      - browsers
-    weak_keywords:
-      - cloud
-      - server
-      - network
-      - performance
-      - runtime
-      - patch
 
 manufacturing_relevance_terms:
   strong:

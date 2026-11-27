@@ -25,11 +25,11 @@ _VALID_SUB_RE = re.compile(r"^[A-Za-z0-9_]{2,32}$")
 _SUBREDDIT_DOMAIN_HINTS: dict[str, str] = {
     "localllama": "edge_inference",
     "machinelearning": "ml_dl_core",
-    "computervision": "computer_vision",
+    "computervision": "multimodal_vision",
     "robotics": "manufacturing_physical_ai",
     "plc": "manufacturing_physical_ai",
-    "rag": "kg_rag",
-    "kubernetes": "it_engineering",
+    "rag": "data_knowledge",
+    "kubernetes": "systems_devtools",
 }
 
 

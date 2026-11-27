@@ -575,3 +575,53 @@ def test_v4_cleanup_lobsters_tags_generic_meta_and_failed_translate(tmp_path: Pa
             now_utc=AS_OF,
         )
         assert tres == {}
+
+
+def test_v5_capability_scoring_noise_rejection_and_polish() -> None:
+    from tech_radar.adapters.content_enricher import (
+        extract_readme_structured,
+        trim_sentence,
+    )
+
+    noisy_readme = """
+# SuperEngine
+High-throughput MCP server and web crawling engine for enterprise AI agents.
+
+## Updates & Community
+- 2026-05-30 Added Hermes skill (#320) for installation tracking.
+- Click the plugin icon in the sidebar and open the sidebar marketplace.
+- QQ 群 1108766989 · 邀请码 CESFAVBR · llms.txt
+
+## Key Features
+- Firecrawl Local
+- "Make me a diagram of my application architecture."
+- Delivers 5ms latency structured extraction across 550+ data providers with local caching.
+- Integrates natively as a zero-dependency MCP server supporting hybrid vector and graph search.
+"""
+    ctx = extract_readme_structured(noisy_readme)
+    assert "High-throughput MCP server" in ctx.overview
+    feats_blob = " ".join(ctx.features)
+    assert "2026-05-30" not in feats_blob
+    assert "#320" not in feats_blob
+    assert "sidebar" not in feats_blob
+    assert "1108766989" not in feats_blob
+    assert "Make me a diagram" not in feats_blob
+    assert "Firecrawl Local" not in ctx.features
+    assert any("550+ data providers" in f for f in ctx.features)
+    assert any("MCP server" in f for f in ctx.features)
+
+    # Dangling connector cleanup during truncation
+    trimmed = trim_sentence("涵盖 24 个核心漏洞类别的披露模式以及企业身份 + 基础设施", 28)
+    assert not trimmed.endswith("+...")
+    assert not trimmed.endswith(" +...")
+
+    # Short English prose triggers translation & extended polish cleans ZWS + MT glitches
+    assert needs_chinese_translation("No LLM API key needed") is True
+    dirty = "Adob\u200b\u200be 发布多模式模型，支持错误查找与精益 4 证明以及代币生成。"
+    polished = polish_technical_chinese(dirty)
+    assert "\u200b" not in polished
+    assert "Adobe" in polished
+    assert "多模态模型" in polished
+    assert "漏洞挖掘" in polished
+    assert "Lean 4" in polished
+    assert "Token 生成" in polished

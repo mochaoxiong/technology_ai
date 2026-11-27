@@ -53,10 +53,14 @@ class DomainClassifier:
 
     @staticmethod
     def _entity_text(ent: CanonicalEntity) -> str:
-        parts = [ent.title, ent.description, " ".join(ent.tags)]
+        raw_parts = [ent.title, ent.description, " ".join(ent.tags)]
         if ent.language:
-            parts.append(ent.language)
-        return " \n ".join(parts)
+            raw_parts.append(ent.language)
+        raw_blob = " \n ".join(raw_parts)
+        # Normalize separators (-/_/.) and letter-to-digit boundaries (e.g. Qwen3 -> Qwen 3)
+        norm = re.sub(r"[-_/]+", " ", raw_blob)
+        norm = re.sub(r"([a-zA-Z])(\d)", r"\1 \2", norm)
+        return f"{raw_blob} \n {norm}"
 
     def classify(self, entities: list[CanonicalEntity]) -> None:
         priority_index = {d: idx for idx, d in enumerate(self._config.tie_break_priority)}

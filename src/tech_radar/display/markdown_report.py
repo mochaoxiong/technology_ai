@@ -44,15 +44,20 @@ _ENGINEERING_HINTS = {
         "聚焦端侧大模型量化压缩、本地私有化推理引擎与算力加速，"
         "有助于降低产线边缘部署延迟与显存成本"
     ),
-    "computer_vision": "聚焦计算机视觉与多模态感知，可评估向产线外观检测及边缘推理迁移",
+    "multimodal_vision": (
+        "聚焦计算机视觉、多模态生成与全双工语音交互，可评估向产线检测与现场交互迁移"
+    ),
     "ml_dl_core": (
-        "聚焦机器学习、深度学习基础算法或时序/异常检测能力，可评估用于良率分析与设备预测性维护"
+        "聚焦机器学习、深度学习算法、科学智能或时序/异常检测能力，可评估用于良率分析与预测性维护"
     ),
-    "kg_rag": (
-        "聚焦知识图谱、GraphRAG 与文档检索增强工程，可评估用于设备故障知识库与 SOP 问答系统"
+    "data_knowledge": (
+        "聚焦数据库、知识图谱、GraphRAG 与文档检索解析工程，可评估用于设备故障知识库与 SOP 问答"
     ),
-    "it_engineering": (
-        "聚焦云原生、数据库、安全运行时或基础设施演进，适合关注系统稳定性与可观测性建设"
+    "systems_devtools": (
+        "聚焦云原生、操作系统内核、研发工具链与基础设施演进，适合关注系统稳定性与研发提效建设"
+    ),
+    "security_safety": (
+        "聚焦系统漏洞攻防、身份安全、供应链防护及大模型越狱与安全评测，建议纳入生产安全审计参考"
     ),
     "general_tech": (
         "属全网高关注通用技术创新或工程工具，建议结合团队工具链与工程实践持续观察"
@@ -243,10 +248,14 @@ def render_markdown_report(bundle: RadarBundle) -> str:
                 ]
             )
 
-    # Part 2: Overlapping Watchlist Channels
-    lines.extend(["## 第二部分：自选关注频道速递（允许跨界重叠）", ""])
+    # Part 2: Overlapping Watchlist Channels (grouped across 3 strategic layers)
+    lines.extend(["## 第二部分：九大技术支柱与分层关注频道（允许跨界重叠）", ""])
     ordered_domains = sorted(bundle.domains, key=lambda d: d.sector_index)
+    last_group = ""
     for dom in ordered_domains:
+        if dom.group_label and dom.group_label != last_group:
+            last_group = dom.group_label
+            lines.extend([f"### {escape_md_text(last_group)}", ""])
         if dom.key == "manufacturing_physical_ai":
             ch_items = [
                 e
@@ -264,9 +273,10 @@ def render_markdown_report(bundle: RadarBundle) -> str:
             )
         )
         prefix = f"{dom.icon} " if dom.icon else ""
+        heading_level = "####" if last_group else "###"
         lines.extend(
             [
-                f"### {prefix}{escape_md_text(dom.display_name)}"
+                f"{heading_level} {prefix}{escape_md_text(dom.display_name)}"
                 f"（匹配 {len(ch_items)} 条 · 精选 Top {min(5, len(ch_items))}）",
                 "",
             ]

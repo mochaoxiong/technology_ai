@@ -183,6 +183,8 @@ def assemble_radar_bundle(
                 key=dkey,
                 display_name=drule.display_name,
                 sector_index=drule.sector_index,
+                group=drule.group,
+                group_label=drule.group_label,
                 icon=drule.icon,
                 description=drule.description,
             )

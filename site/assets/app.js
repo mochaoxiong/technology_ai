@@ -13,8 +13,8 @@
     huggingface: "Hugging Face",
     hackernews: "Hacker News",
     lobsters: "Lobsters",
-    devto: "DEV.to",
     reddit: "Reddit",
+    devto: "DEV.to",
     arxiv: "arXiv",
     rss: "工程博客/RSS",
     v2ex: "V2EX",
@@ -22,13 +22,35 @@
     x: "X"
   };
 
-  const EVIDENCE_LABELS = {
-    hackernews: "HN",
-    lobsters: "Lobsters",
-    reddit: "Reddit",
-    devto: "DEV.to",
-    v2ex: "V2EX"
-  };
+  const GROUP_ORDER = [
+    ["ai_models", "AI 模型与智能体"],
+    ["infra_data", "算力、数据与工程"],
+    ["industry_physical", "产业与物理世界"]
+  ];
+
+  const BOOKMARKS_KEY = "techpulse_bookmarks_v1";
+
+  function loadBookmarks() {
+    try {
+      if (!global.localStorage) return new Set();
+      const raw = global.localStorage.getItem(BOOKMARKS_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    } catch (_e) {
+      return new Set();
+    }
+  }
+
+  function saveBookmarks(bookSet) {
+    try {
+      if (global.localStorage) {
+        global.localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(Array.from(bookSet)));
+      }
+    } catch (_e) {
+      /* ignore quota/sandbox errors */
+    }
+  }
 
   function safeExternalUrl(raw) {
     if (!raw || typeof raw !== "string") return null;
@@ -91,13 +113,37 @@
     return createEl(doc, "span", className, title);
   }
 
-  function matchesChannel(ent, channelKey) {
+  function matchesChannel(ent, channelKey, bookmarksSet) {
     if (!channelKey || channelKey === "all") return true;
+    if (channelKey === "__bookmarks__") {
+      return Boolean(bookmarksSet && bookmarksSet.has(ent.entity_id));
+    }
     const matched = Array.isArray(ent.matched_domains) ? ent.matched_domains : [];
     if (channelKey === "manufacturing_physical_ai") {
       return matched.includes(channelKey) || (ent.manufacturing_score || 0) >= 30;
     }
     return matched.includes(channelKey);
+  }
+
+  function matchesSearchQuery(ent, q) {
+    if (!q) return true;
+    const needle = String(q).trim().toLowerCase();
+    if (!needle) return true;
+    const hay = [
+      ent.title,
+      ent.description,
+      ent.overview,
+      ent.zh_overview,
+      (ent.features || []).join(" "),
+      (ent.zh_features || []).join(" "),
+      ent.core_excerpt,
+      ent.zh_excerpt,
+      (ent.tags || []).join(" "),
+      ent.llm && ent.llm.zh_title,
+      ent.llm && ent.llm.zh_overview,
+      ent.llm && Array.isArray(ent.llm.zh_features) ? ent.llm.zh_features.join(" ") : ""
+    ].filter(Boolean).join(" ").toLowerCase();
+    return hay.includes(needle);
   }
 
   function formatMetricSummary(ent) {
@@ -106,17 +152,14 @@
     const parts = [];
     if (m.stars_total !== undefined) parts.push(`★ ${Math.round(m.stars_total).toLocaleString()}`);
     if (m.upvotes !== undefined) parts.push(`▲ ${Math.round(m.upvotes)} 赞`);
-    if (m.likes !== undefined) {
-      parts.push(`♥ ${Math.round(m.likes)} 喜欢`);
-    } else if (m.reactions !== undefined) {
-      parts.push(`♥ ${Math.round(m.reactions)} 反应`);
-    }
+    if (m.likes !== undefined) parts.push(`♥ ${Math.round(m.likes)} 喜欢`);
+    if (m.reactions !== undefined) parts.push(`♥ ${Math.round(m.reactions)} 反应`);
     if (m.points !== undefined) {
       const pts = Math.round(m.points);
-      if (plats.includes("reddit") && !plats.includes("hackernews")) {
-        parts.push(`Reddit ${pts} pts`);
-      } else if (plats.includes("lobsters") && !plats.includes("hackernews")) {
+      if (plats.includes("lobsters") && !plats.includes("hackernews")) {
         parts.push(`Lobsters ${pts} pts`);
+      } else if (plats.includes("reddit") && !plats.includes("hackernews")) {
+        parts.push(`Reddit ${pts} pts`);
       } else if (plats.includes("v2ex") && !plats.includes("hackernews")) {
         parts.push(`V2EX ${pts} 回复`);
       } else {
@@ -125,14 +168,13 @@
     }
     if (Array.isArray(ent.community_evidence) && ent.community_evidence.length > 0) {
       const best = ent.community_evidence.reduce((a, b) => (b.points > a.points ? b : a));
-      const lbl = EVIDENCE_LABELS[best.platform] || best.platform || "HN";
+      const lbl = best.platform === "lobsters" ? "Lobsters" : (best.platform === "reddit" ? "Reddit" : "HN");
       parts.push(`${lbl} +${best.points}`);
     }
     if ((ent.resonance_count || 1) > 1) {
       parts.push(`跨源共振×${ent.resonance_count}`);
     }
-    if (parts.length > 0) return parts.join(" · ");
-    return "";
+    return parts.join(" · ");
   }
 
   function pickDescriptionText(ent) {
@@ -193,9 +235,25 @@
     return { overview: pickDescriptionText(ent), features: [], takeaway: "" };
   }
 
-  function buildChannelBoards(bundle, activeChannel, mfgOnly) {
+  function buildChannelBoards(bundle, activeChannel, optionsOrBool) {
+    const opts = typeof optionsOrBool === "boolean"
+      ? { mfgOnly: optionsOrBool }
+      : (optionsOrBool || {});
+    const mfgOnly = Boolean(opts.mfgOnly);
+    const onlyResonance = Boolean(opts.onlyResonance);
+    const onlyBookmarks = Boolean(opts.onlyBookmarks);
+    const bookmarksSet = opts.bookmarksSet || null;
+    const query = (opts.query || "").trim();
+
     const byId = new Map((bundle.entities || []).map((e) => [e.entity_id, e]));
-    if (activeChannel === "all" && !mfgOnly && bundle.boards) {
+    if (
+      activeChannel === "all"
+      && !mfgOnly
+      && !onlyResonance
+      && !onlyBookmarks
+      && !query
+      && bundle.boards
+    ) {
       const out = {};
       ["latest", "rising", "hot", "future"].forEach((k) => {
         out[k] = (bundle.boards[k] || []).map((entry) => ({
@@ -211,9 +269,14 @@
     const latestHighMs = asOfMs + 3600000;
     const hotLowMs = asOfMs - 14 * 86400000;
 
-    const pool = (bundle.entities || []).filter(
-      (e) => matchesChannel(e, activeChannel) && (!mfgOnly || (e.manufacturing_score || 0) >= 30)
-    );
+    const pool = (bundle.entities || []).filter((e) => {
+      if (!matchesChannel(e, activeChannel, bookmarksSet)) return false;
+      if (mfgOnly && (e.manufacturing_score || 0) < 30) return false;
+      if (onlyResonance && (e.resonance_count || 1) < 2) return false;
+      if (onlyBookmarks && !(bookmarksSet && bookmarksSet.has(e.entity_id))) return false;
+      if (query && !matchesSearchQuery(e, query)) return false;
+      return true;
+    });
 
     const latestEnts = pool
       .filter((e) => {
@@ -310,7 +373,22 @@
     });
   }
 
-  function openEntityDrawer(doc, bundle, ent) {
+  function buildCopyMarkdown(ent, summary) {
+    const title = (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title;
+    const lines = [`### ${title}`];
+    if (summary.overview) lines.push(`> 概述：${summary.overview}`);
+    if (summary.features && summary.features.length > 0) {
+      summary.features.forEach((f) => lines.push(`- ${f}`));
+    }
+    if (summary.takeaway) lines.push(`- 工程评估：${summary.takeaway}`);
+    if (ent.url) lines.push(`链接：${ent.url}`);
+    return lines.join("\n");
+  }
+
+  function openEntityDrawer(doc, bundle, ent, drawerOpts) {
+    const opts = drawerOpts || {};
+    const bookmarksSet = opts.bookmarksSet || null;
+    const onToggleBookmark = opts.onToggleBookmark || null;
     const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
     const drawer = doc.getElementById("detail-drawer");
     const backdrop = doc.getElementById("drawer-backdrop");
@@ -321,23 +399,55 @@
     titleEl.textContent = (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title;
     bodyEl.replaceChildren();
 
-    const linkRow = createEl(doc, "div");
-    linkRow.appendChild(createSafeLinkOrSpan(doc, ent.url || ent.entity_id, ent.url, "signal-title"));
+    const summary = pickStructuredSummary(ent);
+    const actionsRow = createEl(doc, "div", "drawer-actions");
+    const safeUrl = safeExternalUrl(ent.url);
+    if (safeUrl) {
+      const visit = createEl(doc, "a", "btn-primary", "访问原文 ↗");
+      visit.setAttribute("href", safeUrl);
+      visit.setAttribute("target", "_blank");
+      visit.setAttribute("rel", "noopener noreferrer");
+      actionsRow.appendChild(visit);
+    }
+
+    const copyBtn = createEl(doc, "button", "btn-ghost", "复制 Markdown 摘要");
+    copyBtn.type = "button";
+    copyBtn.addEventListener("click", async () => {
+      const mdText = buildCopyMarkdown(ent, summary);
+      try {
+        if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
+          await global.navigator.clipboard.writeText(mdText);
+        }
+        copyBtn.textContent = "已复制 ✓";
+        setTimeout(() => { copyBtn.textContent = "复制 Markdown 摘要"; }, 1600);
+      } catch (_e) {
+        copyBtn.textContent = "复制失败";
+      }
+    });
+    actionsRow.appendChild(copyBtn);
+
+    if (bookmarksSet) {
+      const isSaved = bookmarksSet.has(ent.entity_id);
+      const bmBtn = createEl(doc, "button", "btn-ghost", isSaved ? "★ 已收藏" : "☆ 收藏");
+      bmBtn.type = "button";
+      bmBtn.addEventListener("click", () => {
+        if (onToggleBookmark) onToggleBookmark(ent.entity_id);
+        bmBtn.textContent = bookmarksSet.has(ent.entity_id) ? "★ 已收藏" : "☆ 收藏";
+      });
+      actionsRow.appendChild(bmBtn);
+    }
+
     const ghSlug = extractGithubSlug(ent.url);
     if (ghSlug) {
-      const shWrap = createEl(doc, "div");
-      shWrap.style.marginTop = "8px";
-      shWrap.appendChild(
-        createSafeLinkOrSpan(
-          doc,
-          `查看 Star History 增长曲线 (${ghSlug}) ↗`,
-          `https://star-history.com/#${ghSlug}`,
-          "pill pill-neutral"
-        )
+      const shLink = createSafeLinkOrSpan(
+        doc,
+        "Star History ↗",
+        `https://star-history.com/#${ghSlug}`,
+        "btn-ghost"
       );
-      linkRow.appendChild(shWrap);
+      actionsRow.appendChild(shLink);
     }
-    bodyEl.appendChild(linkRow);
+    bodyEl.appendChild(actionsRow);
 
     const pills = createEl(doc, "div", "signal-meta-left");
     appendChannelTagPills(doc, pills, ent, domainMetaMap, 5);
@@ -350,10 +460,9 @@
     }
     bodyEl.appendChild(pills);
 
-    const summary = pickStructuredSummary(ent);
     const descSec = createEl(doc, "div", "drawer-section");
-    descSec.appendChild(createEl(doc, "h4", "", "核心概述"));
-    descSec.appendChild(createEl(doc, "p", "", summary.overview));
+    descSec.appendChild(createEl(doc, "h4", "", "核心定位"));
+    descSec.appendChild(createEl(doc, "div", "drawer-lead-card", summary.overview));
     if (summary.features.length > 0) {
       const fh = createEl(doc, "h4", "", "核心特点与亮点");
       fh.style.marginTop = "12px";
@@ -366,7 +475,7 @@
     }
     if (summary.takeaway) {
       const callout = createEl(doc, "div", "mfg-inline-callout");
-      callout.style.marginTop = "8px";
+      callout.style.marginTop = "10px";
       callout.textContent = `工程与产线评估：${summary.takeaway}`;
       descSec.appendChild(callout);
     }
@@ -391,7 +500,7 @@
     bodyEl.appendChild(velSec);
 
     const domSec = createEl(doc, "div", "drawer-section");
-    domSec.appendChild(createEl(doc, "h4", "", "关注频道匹配度"));
+    domSec.appendChild(createEl(doc, "h4", "", "九大技术支柱匹配度"));
     const sortedDomains = (bundle.domains || []).slice().sort((a, b) => {
       const sa = (ent.domain_scores && ent.domain_scores[a.key]) || 0;
       const sb = (ent.domain_scores && ent.domain_scores[b.key]) || 0;
@@ -457,6 +566,10 @@
     const currentState = state || {};
     const activeChannel = currentState.activeChannel || currentState.boardDomain || "all";
     const boardsMfgOnly = Boolean(currentState.boardsMfgOnly);
+    const onlyResonance = Boolean(currentState.onlyResonance);
+    const onlyBookmarks = Boolean(currentState.onlyBookmarks);
+    const bookmarksSet = currentState.bookmarksSet || null;
+    const quickSearch = (currentState.quickSearch || "").trim();
     const boardView = currentState.boardView || "rising";
     const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
 
@@ -465,7 +578,10 @@
         currentState.onSelectEntity(ent);
         return;
       }
-      openEntityDrawer(doc, bundle, ent);
+      openEntityDrawer(doc, bundle, ent, {
+        bookmarksSet,
+        onToggleBookmark: currentState.onToggleBookmark
+      });
     };
 
     const dateBadge = doc.getElementById("badge-report-date");
@@ -512,28 +628,40 @@
       if (briefMfg) briefMfg.textContent = bundle.executive_brief.manufacturing_focus;
     }
 
-    const channelBoards = buildChannelBoards(bundle, activeChannel, boardsMfgOnly);
+    const channelBoards = buildChannelBoards(bundle, activeChannel, {
+      mfgOnly: boardsMfgOnly,
+      onlyResonance,
+      onlyBookmarks,
+      bookmarksSet,
+      query: quickSearch
+    });
     const activeDom = domainMetaMap.get(activeChannel);
 
     const chDescEl = doc.getElementById("active-channel-desc");
     if (chDescEl) {
-      chDescEl.textContent = activeChannel === "all"
-        ? "全网大盘不限行业，聚焦最火、增长最快、最新发布与未来前沿；切换上方频道可查看跨界专题。"
-        : (activeDom && activeDom.description ? `${activeDom.display_name}：${activeDom.description}` : "");
+      if (activeChannel === "__bookmarks__") {
+        chDescEl.textContent = "已收藏的技术项目、论文与社区讨论（本地浏览器持久化保存）。";
+      } else if (activeChannel === "all") {
+        chDescEl.textContent = "全网大盘不限行业，聚焦增长最快、最火、最新发布与未来前沿；左侧栏可切换 3 层 × 9 大技术支柱。";
+      } else {
+        chDescEl.textContent = activeDom && activeDom.description ? `${activeDom.display_name}：${activeDom.description}` : "";
+      }
     }
 
     const chSumEl = doc.getElementById("boards-channel-summary");
     if (chSumEl) {
-      const lbl = activeDom ? activeDom.display_name : "全网大盘";
-      const matchCount = (bundle.entities || []).filter((e) => matchesChannel(e, activeChannel)).length;
-      chSumEl.textContent = `${lbl} · 共 ${matchCount} 条信号`;
+      const lbl = activeChannel === "__bookmarks__"
+        ? "我的收藏"
+        : (activeDom ? activeDom.display_name : "全网大盘");
+      const matchCount = (bundle.entities || []).filter((e) => matchesChannel(e, activeChannel, bookmarksSet)).length;
+      chSumEl.textContent = `${lbl} · ${matchCount} 条信号`;
     }
 
     const kpiGrid = doc.getElementById("kpi-grid");
     if (kpiGrid) {
       kpiGrid.replaceChildren();
       const stats = bundle.stats || {};
-      const chPool = (bundle.entities || []).filter((e) => matchesChannel(e, activeChannel));
+      const chPool = (bundle.entities || []).filter((e) => matchesChannel(e, activeChannel, bookmarksSet));
       const kpis = activeChannel === "all"
         ? [
             ["公开信号", String(stats.total_entities || 0)],
@@ -565,7 +693,7 @@
       listEl.replaceChildren();
       const entries = channelBoards[bkey] || [];
       if (entries.length === 0) {
-        listEl.appendChild(createEl(doc, "li", "signal-desc", "当前视角下暂无满足准入条件的条目。"));
+        listEl.appendChild(createEl(doc, "li", "signal-overview", "当前视角或筛选条件下暂无匹配条目。"));
         return;
       }
       entries.slice(0, 15).forEach((entry) => {
@@ -589,14 +717,23 @@
         if (entry.metric_summary && !entry.metric_summary.startsWith("频道匹配")) {
           rightMetrics.appendChild(createEl(doc, "span", "metric-chip metric-chip-muted", entry.metric_summary));
         }
+        if (bookmarksSet) {
+          const isSaved = bookmarksSet.has(ent.entity_id);
+          const bmBtn = createEl(doc, "button", `signal-bookmark-btn${isSaved ? " is-saved" : ""}`, isSaved ? "★" : "☆");
+          bmBtn.type = "button";
+          bmBtn.setAttribute("aria-label", isSaved ? "取消收藏" : "收藏信号");
+          bmBtn.setAttribute("title", isSaved ? "取消收藏" : "收藏信号");
+          bmBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (currentState.onToggleBookmark) currentState.onToggleBookmark(ent.entity_id);
+          });
+          rightMetrics.appendChild(bmBtn);
+        }
         top.appendChild(rightMetrics);
         bodyCol.appendChild(top);
 
         const summary = pickStructuredSummary(ent);
-        const ovP = createEl(doc, "p", "signal-overview");
-        ovP.appendChild(createEl(doc, "span", "overview-tag", "概述"));
-        ovP.appendChild(createEl(doc, "span", "", summary.overview));
-        bodyCol.appendChild(ovP);
+        bodyCol.appendChild(createEl(doc, "p", "signal-overview", summary.overview));
 
         if (summary.features.length > 0) {
           const featUl = createEl(doc, "ul", "signal-features");
@@ -619,16 +756,18 @@
         metaBits.push(TIER_LABELS[ent.signal_tier] || ent.signal_tier);
         metaLeft.appendChild(createEl(doc, "span", "", metaBits.join(" · ")));
 
-        const chNames = (ent.matched_domains || [])
-          .slice(0, 2)
-          .map((k) => (domainMetaMap.get(k) ? domainMetaMap.get(k).display_name : k));
-        if (chNames.length > 0) {
-          metaLeft.appendChild(createEl(doc, "span", "", "·"));
-          metaLeft.appendChild(createEl(doc, "span", "meta-tag-link", chNames.join(" / ")));
-        }
+        (ent.matched_domains || []).slice(0, 2).forEach((dkey) => {
+          const dm = domainMetaMap.get(dkey);
+          const tagBtn = createEl(doc, "button", "meta-tag-btn", dm ? dm.display_name : dkey);
+          tagBtn.type = "button";
+          tagBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (currentState.onSelectChannel) currentState.onSelectChannel(dkey);
+          });
+          metaLeft.appendChild(tagBtn);
+        });
         if ((ent.manufacturing_score || 0) >= 30) {
-          metaLeft.appendChild(createEl(doc, "span", "", "·"));
-          metaLeft.appendChild(createEl(doc, "span", "meta-mfg-badge", `制造相关 ${ent.manufacturing_score}`));
+          metaLeft.appendChild(createEl(doc, "span", "meta-mfg-badge", `· 制造相关 ${ent.manufacturing_score}`));
         }
 
         metaLine.appendChild(metaLeft);
@@ -653,7 +792,7 @@
       );
     }
 
-    renderExplorerTable(doc, bundle, openDrawer);
+    renderExplorerTable(doc, bundle, openDrawer, bookmarksSet);
 
     const healthBody = doc.getElementById("health-tbody");
     if (healthBody) {
@@ -688,7 +827,7 @@
     }
   }
 
-  function renderExplorerTable(doc, bundle, openDrawer) {
+  function renderExplorerTable(doc, bundle, openDrawer, bookmarksSet) {
     const tbody = doc.getElementById("explorer-tbody");
     if (!tbody) return;
     const q = ((doc.getElementById("search-input") && doc.getElementById("search-input").value) || "").trim().toLowerCase();
@@ -699,14 +838,11 @@
 
     const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
     const rows = (bundle.entities || []).filter((ent) => {
-      if (domVal !== "all" && !matchesChannel(ent, domVal)) return false;
+      if (domVal !== "all" && !matchesChannel(ent, domVal, bookmarksSet)) return false;
       if (tierVal !== "all" && ent.signal_tier !== tierVal) return false;
       if (platVal !== "all" && !(ent.platforms || []).includes(platVal)) return false;
       if (mfgOnly && (ent.manufacturing_score || 0) < 30) return false;
-      if (q) {
-        const hay = `${ent.title} ${ent.description} ${ent.overview || ""} ${ent.zh_overview || ""} ${(ent.features || []).join(" ")} ${(ent.zh_features || []).join(" ")} ${ent.core_excerpt || ""} ${ent.zh_excerpt || ""} ${(ent.tags || []).join(" ")} ${(ent.llm && (ent.llm.zh_title + " " + (ent.llm.zh_overview || ""))) || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+      if (q && !matchesSearchQuery(ent, q)) return false;
       return true;
     }).slice().sort((a, b) => (b.hotness_score + (b.resonance_count || 1) * 5) - (a.hotness_score + (a.resonance_count || 1) * 5));
 
@@ -740,10 +876,12 @@
   }
 
   function populateFilterMenus(doc, bundle, state, onRerender) {
+    const bookmarksSet = state.bookmarksSet || null;
     const domSelect = doc.getElementById("filter-domain");
     if (domSelect) {
       domSelect.replaceChildren();
       domSelect.appendChild(createEl(doc, "option", "", "全部视角（含通用趋势）")).setAttribute("value", "all");
+      domSelect.appendChild(createEl(doc, "option", "", "我的收藏")).setAttribute("value", "__bookmarks__");
       (bundle.domains || []).forEach((d) => {
         const opt = createEl(doc, "option", "", d.display_name);
         opt.setAttribute("value", d.key);
@@ -768,12 +906,16 @@
     if (chBar) {
       chBar.replaceChildren();
       const totalCnt = (bundle.entities || []).length;
+      const bmCount = bookmarksSet
+        ? (bundle.entities || []).filter((e) => bookmarksSet.has(e.entity_id)).length
+        : 0;
+
       const mkChip = (key, label, count) => {
         const active = (state.activeChannel || "all") === key;
         const btn = createEl(doc, "button", `channel-chip${active ? " active" : ""}`);
         btn.type = "button";
         btn.setAttribute("data-channel", key);
-        btn.appendChild(createEl(doc, "span", "", label));
+        btn.appendChild(createEl(doc, "span", "channel-chip-label", label));
         btn.appendChild(createEl(doc, "span", "channel-count", String(count)));
         btn.addEventListener("click", () => {
           state.activeChannel = key;
@@ -784,19 +926,91 @@
         });
         return btn;
       };
-      chBar.appendChild(mkChip("all", "全网大盘", totalCnt));
-      (bundle.domains || []).forEach((d) => {
-        const cnt = (bundle.entities || []).filter((e) => matchesChannel(e, d.key)).length;
-        chBar.appendChild(mkChip(d.key, d.display_name, cnt));
-      });
+
+      const quickGroup = createEl(doc, "div", "sidebar-group");
+      quickGroup.appendChild(createEl(doc, "div", "sidebar-group-title", "全局视图"));
+      quickGroup.appendChild(mkChip("all", "全网大盘", totalCnt));
+      quickGroup.appendChild(mkChip("__bookmarks__", "★ 我的收藏", bmCount));
+      chBar.appendChild(quickGroup);
+
+      const domains = (bundle.domains || []).slice().sort((a, b) => a.sector_index - b.sector_index);
+      const hasGroups = domains.some((d) => Boolean(d.group));
+      if (hasGroups) {
+        const usedKeys = new Set();
+        GROUP_ORDER.forEach(([gKey, defaultLabel]) => {
+          const items = domains.filter((d) => d.group === gKey);
+          if (items.length === 0) return;
+          const grpEl = createEl(doc, "div", "sidebar-group");
+          grpEl.appendChild(createEl(doc, "div", "sidebar-group-title", items[0].group_label || defaultLabel));
+          items.forEach((d) => {
+            usedKeys.add(d.key);
+            const cnt = (bundle.entities || []).filter((e) => matchesChannel(e, d.key)).length;
+            grpEl.appendChild(mkChip(d.key, d.display_name, cnt));
+          });
+          chBar.appendChild(grpEl);
+        });
+        const leftovers = domains.filter((d) => !usedKeys.has(d.key));
+        if (leftovers.length > 0) {
+          const extraGrp = createEl(doc, "div", "sidebar-group");
+          extraGrp.appendChild(createEl(doc, "div", "sidebar-group-title", "技术支柱"));
+          leftovers.forEach((d) => {
+            const cnt = (bundle.entities || []).filter((e) => matchesChannel(e, d.key)).length;
+            extraGrp.appendChild(mkChip(d.key, d.display_name, cnt));
+          });
+          chBar.appendChild(extraGrp);
+        }
+      } else {
+        const legacyGrp = createEl(doc, "div", "sidebar-group");
+        legacyGrp.appendChild(createEl(doc, "div", "sidebar-group-title", "技术支柱"));
+        domains.forEach((d) => {
+          const cnt = (bundle.entities || []).filter((e) => matchesChannel(e, d.key)).length;
+          legacyGrp.appendChild(mkChip(d.key, d.display_name, cnt));
+        });
+        chBar.appendChild(legacyGrp);
+      }
     }
   }
 
   async function bootDashboard() {
     const doc = global.document;
     if (!doc) return;
-    const state = { activeChannel: "all", boardsMfgOnly: false, boardView: "rising" };
     let activeBundle = null;
+
+    const state = {
+      activeChannel: "all",
+      boardsMfgOnly: false,
+      onlyResonance: false,
+      onlyBookmarks: false,
+      boardView: "rising",
+      quickSearch: "",
+      bookmarksSet: loadBookmarks(),
+      onSelectChannel: null,
+      onToggleBookmark: null
+    };
+
+    const rerender = () => {
+      if (activeBundle) renderBundle(doc, activeBundle, state);
+    };
+
+    state.onSelectChannel = (key) => {
+      state.activeChannel = key;
+      const explorerSel = doc.getElementById("filter-domain");
+      if (explorerSel) explorerSel.value = key;
+      if (activeBundle) {
+        populateFilterMenus(doc, activeBundle, state, rerender);
+        renderBundle(doc, activeBundle, state);
+      }
+    };
+
+    state.onToggleBookmark = (eid) => {
+      if (state.bookmarksSet.has(eid)) state.bookmarksSet.delete(eid);
+      else state.bookmarksSet.add(eid);
+      saveBookmarks(state.bookmarksSet);
+      if (activeBundle) {
+        populateFilterMenus(doc, activeBundle, state, rerender);
+        renderBundle(doc, activeBundle, state);
+      }
+    };
 
     doc.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -841,9 +1055,20 @@
     if (closeBtn) closeBtn.addEventListener("click", closeDrawer);
     if (backdrop) backdrop.addEventListener("click", closeDrawer);
 
-    const rerender = () => {
-      if (activeBundle) renderBundle(doc, activeBundle, state);
-    };
+    doc.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        closeDrawer();
+      } else if (ev.key === "/" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        const tag = (doc.activeElement && doc.activeElement.tagName || "").toLowerCase();
+        if (tag !== "input" && tag !== "textarea" && tag !== "select") {
+          const gs = doc.getElementById("global-search-input");
+          if (gs) {
+            ev.preventDefault();
+            gs.focus();
+          }
+        }
+      }
+    });
 
     const mfgToggle = doc.getElementById("toggle-boards-mfg");
     if (mfgToggle) {
@@ -852,13 +1077,49 @@
         rerender();
       });
     }
+    const resToggle = doc.getElementById("toggle-boards-resonance");
+    if (resToggle) {
+      resToggle.addEventListener("change", () => {
+        state.onlyResonance = Boolean(resToggle.checked);
+        rerender();
+      });
+    }
+    const bmToggle = doc.getElementById("toggle-boards-bookmarks");
+    if (bmToggle) {
+      bmToggle.addEventListener("change", () => {
+        state.onlyBookmarks = Boolean(bmToggle.checked);
+        rerender();
+      });
+    }
+
+    const globalSearch = doc.getElementById("global-search-input");
+    const explorerSearch = doc.getElementById("search-input");
+    if (globalSearch) {
+      globalSearch.addEventListener("input", () => {
+        state.quickSearch = globalSearch.value || "";
+        if (explorerSearch) explorerSearch.value = state.quickSearch;
+        rerender();
+      });
+    }
 
     ["search-input", "filter-domain", "filter-tier", "filter-platform", "filter-mfg-only"].forEach((id) => {
       const el = doc.getElementById(id);
       if (el) {
         el.addEventListener(id === "search-input" ? "input" : "change", () => {
+          if (id === "search-input" && globalSearch) {
+            state.quickSearch = el.value || "";
+            globalSearch.value = state.quickSearch;
+          }
           if (activeBundle) {
-            renderExplorerTable(doc, activeBundle, (ent) => openEntityDrawer(doc, activeBundle, ent));
+            renderExplorerTable(
+              doc,
+              activeBundle,
+              (ent) => openEntityDrawer(doc, activeBundle, ent, {
+                bookmarksSet: state.bookmarksSet,
+                onToggleBookmark: state.onToggleBookmark
+              }),
+              state.bookmarksSet
+            );
           }
         });
       }
@@ -905,7 +1166,17 @@
     }
   }
 
-  const exported = { bootDashboard, renderBundle, openEntityDrawer, safeExternalUrl, trimSentence, buildChannelBoards, matchesChannel, pickStructuredSummary };
+  const exported = {
+    bootDashboard,
+    renderBundle,
+    openEntityDrawer,
+    safeExternalUrl,
+    trimSentence,
+    buildChannelBoards,
+    matchesChannel,
+    pickStructuredSummary,
+    populateFilterMenus
+  };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = exported;
   }

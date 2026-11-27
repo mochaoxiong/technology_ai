@@ -358,8 +358,8 @@ def test_overlapping_focus_channels_and_industry_agnostic_global_boards() -> Non
     )
     viral_untagged = _repo(
         "repo:ghid:705",
-        "acme/fast-terminal-mux",
-        "Blazing fast terminal workspace switcher built with zig",
+        "acme/serif-typeface",
+        "Open-source expressive serif typeface and web font glyphs",
         stars=28_000.0,
         created_at=AS_OF - timedelta(days=200),
         stars_24h=620.0,
@@ -380,11 +380,11 @@ def test_overlapping_focus_channels_and_industry_agnostic_global_boards() -> Non
     boards = build_boards_and_tiers(ents, AS_OF, cfg.scoring)
 
     assert "edge_inference" in llama_cpp.matched_domains
-    assert {"kg_rag", "llm_foundation", "ai_agent"} <= set(graph_rag.matched_domains)
-    assert "it_engineering" in shirudo.matched_domains
+    assert {"data_knowledge", "llm_foundation", "ai_agent"} <= set(graph_rag.matched_domains)
+    assert "systems_devtools" in shirudo.matched_domains
     assert "ai_agent" not in shirudo.matched_domains
     assert "ml_dl_core" in timeseries_ml.matched_domains
-    assert {"manufacturing_physical_ai", "computer_vision", "edge_inference"} <= set(
+    assert {"manufacturing_physical_ai", "multimodal_vision", "edge_inference"} <= set(
         factory_cv.matched_domains
     )
 
@@ -519,7 +519,7 @@ def test_polysemous_entity_grounding_and_multi_platform_community_scoring() -> N
     assert eye_therapy_polysemy.matched_domains == []
 
     assert "ai_agent" in grounded_agent_disc.matched_domains
-    assert "kg_rag" in devto_rag.matched_domains
+    assert "data_knowledge" in devto_rag.matched_domains
     assert devto_rag.hotness_score > 50.0
 
     all_board_ids = {b.entity_id for lst in boards.values() for b in lst}
@@ -531,3 +531,71 @@ def test_polysemous_entity_grounding_and_multi_platform_community_scoring() -> N
     hot_map = {b.entity_id: b for b in boards["hot"]}
     assert "Reddit 180 pts" in hot_map["discussion:reddit:rd501"].metric_summary
     assert "♥ 85 reactions" in hot_map["article:url:devto_rag1"].metric_summary
+
+
+def test_nine_pillar_taxonomy_and_model_digit_normalization() -> None:
+    cfg = load_app_config(Path("config"))
+    classifier = DomainClassifier(cfg.domains)
+
+    qwen_model = CanonicalEntity(
+        entity_id="model:hf:Qwen/Qwen3.8-27B",
+        entity_type=EntityType.MODEL,
+        canonical_url="https://huggingface.co/Qwen/Qwen3.8-27B",
+        title="Qwen/Qwen3.8-27B",
+        description="",
+        tags=["transformers", "safetensors", "qwen3_5", "image-text-to-text"],
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HUGGINGFACE],
+    )
+    depth_model = CanonicalEntity(
+        entity_id="model:hf:apple/DepthPro2",
+        entity_type=EntityType.MODEL,
+        canonical_url="https://huggingface.co/apple/DepthPro2",
+        title="apple/DepthPro2",
+        description="",
+        tags=["depth-estimation", "metric-depth", "monocular-depth"],
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HUGGINGFACE],
+    )
+    tts_space = CanonicalEntity(
+        entity_id="space:hf:Qwen/Qwen3-TTS",
+        entity_type=EntityType.SPACE,
+        canonical_url="https://huggingface.co/spaces/Qwen/Qwen3-TTS",
+        title="Qwen/Qwen3-TTS",
+        description="Text-to-speech full-duplex voice generation demo",
+        tags=["gradio"],
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HUGGINGFACE],
+    )
+    sec_incident = CanonicalEntity(
+        entity_id="discussion:hn:9910",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=9910",
+        title="1Password Security Incident",
+        description="Vulnerability root cause analysis involving corporate GitHub access",
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS],
+    )
+    firecrawl_repo = _repo(
+        "repo:ghid:9911",
+        "firecrawl/firecrawl",
+        (
+            "Knowledge infrastructure to make agents smarter. "
+            "Search and scrape web data into markdown."
+        ),
+        stars=90_000.0,
+        created_at=AS_OF - timedelta(days=300),
+    )
+
+    ents = [qwen_model, depth_model, tts_space, sec_incident, firecrawl_repo]
+    classifier.classify(ents)
+
+    assert {"llm_foundation", "multimodal_vision"} <= set(qwen_model.matched_domains)
+    assert "multimodal_vision" in depth_model.matched_domains
+    assert "multimodal_vision" in tts_space.matched_domains
+    assert "security_safety" in sec_incident.matched_domains
+    assert "data_knowledge" in firecrawl_repo.matched_domains

@@ -16,7 +16,7 @@ from tech_radar.adapters.http_fetch import PublicFetchClient
 from tech_radar.models import CanonicalEntity, CommunityEvidence, EntityType, Platform
 from tech_radar.storage.sqlite_store import SqliteStore
 
-EXTRACTOR_VERSION = "v4"
+EXTRACTOR_VERSION = "v5"
 
 _WS_RE = re.compile(r"\s+")
 _YAML_FM_RE = re.compile(r"^---\s*\n.*?\n---\s*(?:\n|$)", re.S)
@@ -239,6 +239,43 @@ _SENTENCE_NOISE_MARKERS = (
     "i think everyone understands that these times",
     "miscellaneous bits and bobs",
     "personal blog",
+    "个人博客",
+    "click the",
+    "click on",
+    "in the sidebar",
+    "open the sidebar",
+    "install the plugin",
+    "install plugin",
+    "official marketplace",
+    "you should see",
+    "add plugin",
+    "install third-party",
+    "单击侧栏",
+    "打开「插件」",
+    "点击「添加插件」",
+    "点击「安装」",
+    "安装第三方插件",
+    "填入@",
+    "tml-renderers",
+    "cookbook and install",
+    "qq 群",
+    "qq群",
+    "微信群",
+    "邀请码",
+    "交流论坛",
+    "llms.txt",
+    "started as a passion project",
+    "initially started as",
+    "as more functions are declared",
+    "percentage of functions known",
+    "total will also increase",
+    "never really stopped self-hosting",
+    "maintaining what i already had",
+    "less inclined to experiment",
+    "a couple of months have passed",
+    "funded the project",
+    "make me a diagram",
+    "给我制作一个",
     "mailing list wiki",
     "powered by blists",
     "confused about mailing lists",
@@ -273,6 +310,18 @@ _FEATURE_CUE_RE = re.compile(
     r"policy|dataset|open-weight|open-source|cross-platform|without)\b)",
     re.I,
 )
+_CHANGELOG_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\b")
+_PR_NUM_RE = re.compile(r"\(#\d{2,5}\)")
+_PROMPT_QUOTE_RE = re.compile(
+    r'^(?:\*|")*[“"\'].{0,80}(?:make me|generate|draw|给我制作|帮我画)',
+    re.I,
+)
+_META_REF_FEATURE_RE = re.compile(
+    r"(?:\bthis repo(?:sitory)?\b|\bbelow\b|\bfor more details\b|\bcheck out\b|"
+    r"\bsee guide\b|以下指标|本仓|点击「|原因是)",
+    re.I,
+)
+_DANGLING_TAIL_RE = re.compile(r"(?:\s*[+\-/,:：、，]|\s*(?:以及|和|与))\s*$")
 
 
 @dataclass(frozen=True)
@@ -314,8 +363,10 @@ def trim_sentence(text: str, max_chars: int = 460) -> str:
         return window[:best_end].strip()
     sp = window.rfind(" ")
     if sp >= max_chars // 2:
-        return window[:sp].strip() + "..."
-    return window.strip() + "..."
+        head = _DANGLING_TAIL_RE.sub("", window[:sp].strip())
+        return (head or window[:sp].strip()) + "..."
+    head = _DANGLING_TAIL_RE.sub("", window.strip())
+    return (head or window.strip()) + "..."
 
 
 def _clean_latex_and_emoji(text: str) -> str:
@@ -384,6 +435,8 @@ def _is_noise_sentence(sent: str) -> bool:
     s = sent.strip()
     if not s:
         return True
+    if _CHANGELOG_DATE_RE.match(s) or _PR_NUM_RE.search(s) or _PROMPT_QUOTE_RE.match(s):
+        return True
     if _is_nav_or_author_line(s):
         return True
     low = s.lower().replace("’", "'")
@@ -394,6 +447,28 @@ def _is_noise_sentence(sent: str) -> bool:
         return False
     alpha = sum(1 for ch in s if ch.isalpha())
     return alpha < 8
+
+
+def _is_terse_feature_stub(cand: str) -> bool:
+    """Reject empty subheadings/stubs like 'Firecrawl Local' or 'Ask your databases' as features."""
+    s = cand.strip()
+    cjk = sum(1 for ch in s if "\u4e00" <= ch <= "\u9fff")
+    if cjk == 0:
+        return len(s) < 22
+    return bool(cjk < 8 and not any(ch.isdigit() for ch in s) and len(s) < 20)
+
+
+def _score_feature_candidate(sent: str) -> int:
+    score = 0
+    if _FEATURE_CUE_RE.search(sent):
+        score += 3
+    if any(ch.isdigit() for ch in sent):
+        score += 2
+    if 38 <= len(sent) <= 135:
+        score += 1
+    if _META_REF_FEATURE_RE.search(sent):
+        score -= 3
+    return score
 
 
 def _is_informative_line(line: str) -> bool:
@@ -581,9 +656,19 @@ def extract_readme_structured(markdown: str) -> StructuredContext:
     features: list[str] = []
     seen_against = [overview] if overview else []
     for cand_pool in (feature_bullets, intro_prose[1:], other_prose):
-        for raw_cand in cand_pool:
+        ranked_pool = [
+            cand
+            for _sc, _idx, cand in sorted(
+                (
+                    (-_score_feature_candidate(raw_cand), idx, raw_cand)
+                    for idx, raw_cand in enumerate(cand_pool)
+                ),
+                key=lambda item: (item[0], item[1]),
+            )
+        ]
+        for raw_cand in ranked_pool:
             cand = trim_sentence(raw_cand, 145)
-            if len(cand) < 14 or _is_noise_sentence(cand):
+            if len(cand) < 14 or _is_noise_sentence(cand) or _is_terse_feature_stub(cand):
                 continue
             if _is_near_duplicate(cand, [*seen_against, *features]):
                 continue
@@ -768,7 +853,8 @@ def _extract_repo_lead_structured(lead: str) -> tuple[str, list[str]]:
     if "---" in clean_lead:
         left, right = [x.strip() for x in clean_lead.split("---", 1)]
         if left and right:
-            clean_lead = f"{left}. {right}"
+            sep = "：" if len(left) < 28 else ". "
+            clean_lead = f"{left}{sep}{right}"
 
     sents = [s for s in _split_sentences(clean_lead) if not _is_noise_sentence(s)]
     if not sents:
@@ -1029,7 +1115,11 @@ class DeepContentEnricher:
             )
             dedup_feats: list[str] = []
             for f in merged_features:
-                if f and not _is_near_duplicate(f, [overview, *dedup_feats]):
+                if (
+                    f
+                    and not _is_terse_feature_stub(f)
+                    and not _is_near_duplicate(f, [overview, *dedup_feats])
+                ):
                     dedup_feats.append(f)
             if not dedup_feats:
                 if ent.language:

@@ -150,7 +150,7 @@ class ArxivCollector(SourceCollector):
                     arxiv_id=base_id,
                     arxiv_version=ver,
                     is_frontier_source=True,
-                    domain_hint="computer_vision"
+                    domain_hint="multimodal_vision"
                     if cat == "cs.CV"
                     else ("manufacturing_physical_ai" if cat == "cs.RO" else None),
                 )

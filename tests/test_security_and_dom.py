@@ -294,7 +294,7 @@ def test_real_node_dom_xss_and_markdown_structural_safety(tmp_path: Path) -> Non
     assert "**概述**：" in report_md
     assert "**核心与特点**：" in report_md
     assert "(Latest ≤72h)" in report_md
-    assert "## 第二部分：自选关注频道速递" in report_md
+    assert "## 第二部分：九大技术支柱与分层关注频道" in report_md
 
     # 2. Execute actual site/assets/radar.js + site/assets/app.js in Node against real DOM harness!
     node_script = tmp_path / "verify_dom.cjs"
@@ -362,9 +362,10 @@ class FakeDocument {
       "boards-channel-summary", "boards-grid", "board-view-switcher", "list-latest",
       "list-rising", "list-hot", "list-future", "tech-radar-svg", "radar-heading", "radar-legend",
       "radar-tooltip", "radar-side-summary",
-      "explorer-tbody", "health-tbody", "search-input", "filter-domain", "filter-tier",
-      "filter-platform", "filter-mfg-only", "board-domain-filters", "btn-theme",
-      "detail-drawer", "drawer-backdrop", "drawer-title", "drawer-body"
+      "explorer-tbody", "health-tbody", "search-input", "global-search-input",
+      "filter-domain", "filter-tier", "filter-platform", "filter-mfg-only",
+      "toggle-boards-mfg", "toggle-boards-resonance", "toggle-boards-bookmarks",
+      "btn-theme", "detail-drawer", "drawer-backdrop", "drawer-title", "drawer-body"
     ];
     ids.forEach((id) => {
       const n = this.createElement("div");
@@ -392,11 +393,15 @@ const appMod = require(process.argv[3]);
 const bundle = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
 
 const doc = new FakeDocument();
-appMod.renderBundle(doc, bundle, { activeChannel: "all", boardsMfgOnly: false });
+const bmSet = new Set();
+appMod.populateFilterMenus(doc, bundle, { activeChannel: "all", bookmarksSet: bmSet }, () => {});
+appMod.renderBundle(
+  doc, bundle, { activeChannel: "all", boardsMfgOnly: false, bookmarksSet: bmSet }
+);
 appMod.renderBundle(
   doc,
   bundle,
-  { activeChannel: "manufacturing_physical_ai", boardsMfgOnly: false }
+  { activeChannel: "manufacturing_physical_ai", boardsMfgOnly: false, bookmarksSet: bmSet }
 );
 
 // Also trigger drawer open & structured summary rendering on XSS payloads
@@ -405,8 +410,11 @@ assert(xssEnt, "XSS test entity must exist in bundle");
 assert.strictEqual(xssEnt.url, null, "javascript: URL must be stripped by backend allowlist too");
 xssEnt.zh_overview = "<script>alert('ov')</script>概述文本";
 xssEnt.zh_features = ["<img src=x onerror=alert('ft')>安全特点"];
-appMod.renderBundle(doc, bundle, { activeChannel: "all", boardsMfgOnly: false });
-appMod.openEntityDrawer(doc, bundle, xssEnt);
+bmSet.add(xssEnt.entity_id);
+appMod.renderBundle(
+  doc, bundle, { activeChannel: "all", boardsMfgOnly: false, bookmarksSet: bmSet }
+);
+appMod.openEntityDrawer(doc, bundle, xssEnt, { bookmarksSet: bmSet });
 
 // Verify safeExternalUrl rejects dangerous protocols directly
 assert.strictEqual(appMod.safeExternalUrl("javascript:alert(1)"), null);
