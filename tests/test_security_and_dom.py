@@ -365,6 +365,10 @@ class FakeDocument {
       "explorer-tbody", "health-tbody", "search-input", "global-search-input",
       "filter-domain", "filter-tier", "filter-platform", "filter-mfg-only",
       "toggle-boards-mfg", "toggle-boards-resonance", "toggle-boards-bookmarks",
+      "toggle-boards-movers", "select-rank-mode", "btn-toggle-weights",
+      "select-compare-release", "select-board-page-size", "custom-weights-panel",
+      "compare-summary-bar", "board-pagination", "select-explorer-sort",
+      "select-explorer-page-size", "explorer-pagination",
       "btn-theme", "detail-drawer", "drawer-backdrop", "drawer-title", "drawer-body"
     ];
     ids.forEach((id) => {
@@ -415,6 +419,75 @@ appMod.renderBundle(
   doc, bundle, { activeChannel: "all", boardsMfgOnly: false, bookmarksSet: bmSet }
 );
 appMod.openEntityDrawer(doc, bundle, xssEnt, { bookmarksSet: bmSet });
+
+// Unit-test pagination, custom weights, rank modes, and period diff helpers
+const paged = appMod.paginateItems([1, 2, 3, 4, 5], 2, 2);
+assert.strictEqual(paged.page, 2);
+assert.strictEqual(paged.totalPages, 3);
+assert.deepStrictEqual(paged.slice, [3, 4]);
+
+const fakeManifest = {
+  releases: [
+    {
+      run_id: "r3",
+      report_date: "2026-11-28",
+      as_of_utc: "2026-11-28T04:00:00Z",
+      publish_status: "ok"
+    },
+    {
+      run_id: "r2",
+      report_date: "2026-11-26",
+      as_of_utc: "2026-11-26T04:00:00Z",
+      publish_status: "ok"
+    },
+    {
+      run_id: "r1",
+      report_date: "2026-11-21",
+      as_of_utc: "2026-11-21T04:00:00Z",
+      publish_status: "ok"
+    }
+  ]
+};
+const cmp7d = appMod.pickCompareRelease(fakeManifest, "r3", "auto_7d");
+assert(cmp7d && cmp7d.entry.run_id === "r1", "auto_7d should pick 7-day-old release");
+const cmpPrev = appMod.pickCompareRelease(fakeManifest, "r3", "auto_prev");
+assert(cmpPrev && cmpPrev.entry.run_id === "r2", "auto_prev should pick previous release");
+assert.strictEqual(appMod.pickCompareRelease(fakeManifest, "r3", "none"), null);
+
+const diffMap = appMod.computeRankDiffMap(
+  [
+    { entity_id: "e1", rank: 1, entity: { metrics: { stars_total: 200 } } },
+    { entity_id: "e3", rank: 2, entity: { metrics: { stars_total: 80 } } },
+    { entity_id: "e2", rank: 3, entity: { metrics: { stars_total: 100 } } }
+  ],
+  [
+    { entity_id: "e2", rank: 1, entity: { metrics: { stars_total: 90 } } },
+    { entity_id: "e1", rank: 2, entity: { metrics: { stars_total: 150 } } }
+  ]
+);
+assert.strictEqual(diffMap.get("e1").status, "up");
+assert.strictEqual(diffMap.get("e1").delta, 1);
+assert.strictEqual(diffMap.get("e1").starsDelta, 50);
+assert.strictEqual(diffMap.get("e3").status, "new");
+assert.strictEqual(diffMap.get("e2").status, "down");
+assert.strictEqual(diffMap.get("e2").delta, -2);
+
+// Render with custom ranking weights, compareBundle, and page 2 pagination
+const prevBundle = JSON.parse(JSON.stringify(bundle));
+if (prevBundle.boards && Array.isArray(prevBundle.boards.hot)) {
+  prevBundle.boards.hot = prevBundle.boards.hot.slice().reverse();
+}
+appMod.renderBundle(doc, bundle, {
+  activeChannel: "all",
+  boardView: "hot",
+  rankMode: "custom",
+  customWeights: { hotness: 10, velocity: 10, resonance: 20, manufacturing: 60, frontier: 0 },
+  boardPage: 2,
+  boardPageSize: 5,
+  compareBundle: prevBundle,
+  compareMeta: cmp7d,
+  bookmarksSet: bmSet
+});
 
 // Verify safeExternalUrl rejects dangerous protocols directly
 assert.strictEqual(appMod.safeExternalUrl("javascript:alert(1)"), null);

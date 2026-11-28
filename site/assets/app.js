@@ -29,6 +29,75 @@
   ];
 
   const BOOKMARKS_KEY = "techpulse_bookmarks_v1";
+  const PREFS_KEY = "techpulse_prefs_v1";
+  const DEFAULT_CUSTOM_WEIGHTS = {
+    hotness: 35,
+    velocity: 30,
+    resonance: 15,
+    manufacturing: 15,
+    frontier: 5
+  };
+
+  function clampInt(val, minVal, maxVal, fallback) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(maxVal, Math.max(minVal, Math.round(n)));
+  }
+
+  function sanitizeWeights(raw) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    return {
+      hotness: clampInt(src.hotness, 0, 100, DEFAULT_CUSTOM_WEIGHTS.hotness),
+      velocity: clampInt(src.velocity, 0, 100, DEFAULT_CUSTOM_WEIGHTS.velocity),
+      resonance: clampInt(src.resonance, 0, 100, DEFAULT_CUSTOM_WEIGHTS.resonance),
+      manufacturing: clampInt(src.manufacturing, 0, 100, DEFAULT_CUSTOM_WEIGHTS.manufacturing),
+      frontier: clampInt(src.frontier, 0, 100, DEFAULT_CUSTOM_WEIGHTS.frontier)
+    };
+  }
+
+  function loadPrefs() {
+    const defaults = {
+      boardPageSize: 20,
+      explorerPageSize: 50,
+      rankMode: "default",
+      compareMode: "auto_7d",
+      customWeights: { ...DEFAULT_CUSTOM_WEIGHTS }
+    };
+    try {
+      if (!global.localStorage) return defaults;
+      const raw = global.localStorage.getItem(PREFS_KEY);
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw);
+      return {
+        boardPageSize: [15, 20, 50, 100].includes(Number(parsed.boardPageSize))
+          ? Number(parsed.boardPageSize)
+          : defaults.boardPageSize,
+        explorerPageSize: [20, 50, 100, 200].includes(Number(parsed.explorerPageSize))
+          ? Number(parsed.explorerPageSize)
+          : defaults.explorerPageSize,
+        rankMode: typeof parsed.rankMode === "string" ? parsed.rankMode : defaults.rankMode,
+        compareMode: typeof parsed.compareMode === "string" ? parsed.compareMode : defaults.compareMode,
+        customWeights: sanitizeWeights(parsed.customWeights)
+      };
+    } catch (_e) {
+      return defaults;
+    }
+  }
+
+  function savePrefs(state) {
+    try {
+      if (!global.localStorage) return;
+      global.localStorage.setItem(PREFS_KEY, JSON.stringify({
+        boardPageSize: state.boardPageSize,
+        explorerPageSize: state.explorerPageSize,
+        rankMode: state.rankMode,
+        compareMode: state.compareMode,
+        customWeights: state.customWeights
+      }));
+    } catch (_e) {
+      /* ignore sandbox errors */
+    }
+  }
 
   function loadBookmarks() {
     try {
@@ -235,6 +304,191 @@
     return { overview: pickDescriptionText(ent), features: [], takeaway: "" };
   }
 
+  function computeCustomScore(ent, weights) {
+    if (!ent) return 0;
+    const w = sanitizeWeights(weights);
+    const totalW = w.hotness + w.velocity + w.resonance + w.manufacturing + w.frontier;
+    if (totalW <= 0) return Number((ent.hotness_score || 0).toFixed(1));
+    const hot = Number(ent.hotness_score || 0);
+    const vel = ent.velocity && ent.velocity.velocity_score !== null && ent.velocity.velocity_score !== undefined
+      ? Number(ent.velocity.velocity_score)
+      : 0;
+    const res = Math.min(100, Math.max(0, ((ent.resonance_count || 1) - 1) * 35));
+    const mfg = Number(ent.manufacturing_score || 0);
+    const fro = Number(ent.frontier_score || 0);
+    const weighted = (hot * w.hotness + vel * w.velocity + res * w.resonance + mfg * w.manufacturing + fro * w.frontier) / totalW;
+    return Math.round(weighted * 10) / 10;
+  }
+
+  function eventTimestampMs(ent) {
+    const raw = (ent && (ent.event_at_utc || ent.published_at_utc || ent.activity_at_utc)) || "";
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function rankScoreForMode(ent, rankMode, customWeights) {
+    if (!ent) return 0;
+    if (rankMode === "balanced") return computeCustomScore(ent, DEFAULT_CUSTOM_WEIGHTS);
+    if (rankMode === "custom") return computeCustomScore(ent, customWeights);
+    if (rankMode === "velocity") {
+      return (ent.velocity && ent.velocity.velocity_score !== null && ent.velocity.velocity_score !== undefined)
+        ? Number(ent.velocity.velocity_score)
+        : -1;
+    }
+    if (rankMode === "hotness") return Number(ent.hotness_score || 0);
+    if (rankMode === "manufacturing") return Number(ent.manufacturing_score || 0);
+    if (rankMode === "resonance") return Number(ent.resonance_count || 1);
+    if (rankMode === "latest") return eventTimestampMs(ent);
+    return Number(ent.hotness_score || 0);
+  }
+
+  function badgeForRankMode(ent, rankMode, customWeights, defaultBadge) {
+    if (!rankMode || rankMode === "default") return defaultBadge || "";
+    if (rankMode === "balanced") return `综合 ${computeCustomScore(ent, DEFAULT_CUSTOM_WEIGHTS).toFixed(1)}`;
+    if (rankMode === "custom") return `自定义 ${computeCustomScore(ent, customWeights).toFixed(1)}`;
+    if (rankMode === "manufacturing") return `制造 ${ent.manufacturing_score || 0} 分`;
+    if (rankMode === "resonance") return `共振 ×${ent.resonance_count || 1}`;
+    if (rankMode === "hotness") return `热度 ${(ent.hotness_score || 0).toFixed(1)}`;
+    if (rankMode === "velocity") return (ent.velocity && ent.velocity.display_label) || "增速待积累";
+    if (rankMode === "latest") return formatUtcShort(ent.event_at_utc || ent.published_at_utc) || "近期活跃";
+    return defaultBadge || "";
+  }
+
+  function sortBoardEntries(entries, rankMode, customWeights) {
+    if (!rankMode || rankMode === "default") {
+      return entries.map((item, idx) => ({ ...item, rank: idx + 1 }));
+    }
+    const sorted = entries.slice().sort((a, b) => {
+      const sa = rankScoreForMode(a.entity, rankMode, customWeights);
+      const sb = rankScoreForMode(b.entity, rankMode, customWeights);
+      if (sb !== sa) return sb - sa;
+      if (rankMode === "velocity") {
+        const ra = (a.entity.velocity && a.entity.velocity.net_rate_per_day) || 0;
+        const rb = (b.entity.velocity && b.entity.velocity.net_rate_per_day) || 0;
+        if (rb !== ra) return rb - ra;
+      }
+      const hd = (b.entity.hotness_score || 0) - (a.entity.hotness_score || 0);
+      if (hd !== 0) return hd;
+      return String(a.entity_id || "").localeCompare(String(b.entity_id || ""));
+    });
+    return sorted.map((item, idx) => ({
+      ...item,
+      rank: idx + 1,
+      basis_badge: badgeForRankMode(item.entity, rankMode, customWeights, item.basis_badge)
+    }));
+  }
+
+  function paginateItems(items, page, pageSize) {
+    const list = Array.isArray(items) ? items : [];
+    const safeSize = clampInt(pageSize, 1, 200, 20);
+    const totalItems = list.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / safeSize));
+    const safePage = clampInt(page, 1, totalPages, 1);
+    const startIdx = (safePage - 1) * safeSize;
+    const endIdx = Math.min(totalItems, startIdx + safeSize);
+    return {
+      page: safePage,
+      pageSize: safeSize,
+      totalItems,
+      totalPages,
+      startIdx,
+      endIdx,
+      slice: list.slice(startIdx, endIdx)
+    };
+  }
+
+  function pickCompareRelease(manifest, currentRunId, compareMode) {
+    if (!manifest || !Array.isArray(manifest.releases) || !compareMode || compareMode === "none") {
+      return null;
+    }
+    const valid = manifest.releases.filter((r) => r && r.run_id && r.publish_status !== "rejected");
+    const current = valid.find((r) => r.run_id === currentRunId) || valid[0];
+    if (!current) return null;
+    const currMs = Date.parse(current.as_of_utc || "");
+    const others = valid.filter((r) => r.run_id !== current.run_id);
+    if (others.length === 0) return null;
+
+    const older = others.filter((r) => {
+      const ms = Date.parse(r.as_of_utc || "");
+      return Number.isFinite(currMs) && Number.isFinite(ms) ? ms < currMs : true;
+    });
+    const candidates = older.length > 0 ? older : others;
+
+    let chosen = null;
+    let isFallback = false;
+    if (compareMode === "auto_prev") {
+      chosen = candidates[0];
+    } else if (compareMode === "auto_7d") {
+      const targetMs = 7 * 86400000;
+      const diffDayPool = candidates.filter((r) => {
+        const dt = currMs - Date.parse(r.as_of_utc || "");
+        return (r.report_date && r.report_date !== current.report_date) || dt >= 12 * 3600000;
+      });
+      const pool = diffDayPool.length > 0 ? diffDayPool : candidates;
+      chosen = pool.slice().sort((a, b) => {
+        const da = Math.abs((currMs - Date.parse(a.as_of_utc || "")) - targetMs);
+        const db = Math.abs((currMs - Date.parse(b.as_of_utc || "")) - targetMs);
+        return da - db;
+      })[0];
+      const actualDays = Math.abs(currMs - Date.parse(chosen.as_of_utc || "")) / 86400000;
+      isFallback = Math.abs(actualDays - 7) > 2;
+    } else {
+      chosen = others.find((r) => r.run_id === compareMode) || null;
+    }
+    if (!chosen) return null;
+    const deltaMs = currMs - Date.parse(chosen.as_of_utc || "");
+    const daysDiff = Number.isFinite(deltaMs) ? Math.max(0, Math.round((deltaMs / 86400000) * 10) / 10) : null;
+    return {
+      entry: chosen,
+      daysDiff,
+      isFallback,
+      mode: compareMode
+    };
+  }
+
+  function computeRankDiffMap(currentEntries, compareEntries) {
+    const prevById = new Map();
+    (compareEntries || []).forEach((item, idx) => {
+      if (item && item.entity_id && !prevById.has(item.entity_id)) {
+        prevById.set(item.entity_id, {
+          rank: item.rank || (idx + 1),
+          entity: item.entity || null
+        });
+      }
+    });
+    const map = new Map();
+    (currentEntries || []).forEach((item, idx) => {
+      if (!item || !item.entity_id) return;
+      const currRank = item.rank || (idx + 1);
+      const prev = prevById.get(item.entity_id);
+      if (!prev) {
+        map.set(item.entity_id, {
+          currRank,
+          prevRank: null,
+          delta: null,
+          status: "new",
+          starsDelta: null
+        });
+        return;
+      }
+      const delta = prev.rank - currRank;
+      let starsDelta = null;
+      const currStars = item.entity && item.entity.metrics && item.entity.metrics.stars_total;
+      const prevStars = prev.entity && prev.entity.metrics && prev.entity.metrics.stars_total;
+      if (typeof currStars === "number" && typeof prevStars === "number") {
+        starsDelta = Math.round(currStars - prevStars);
+      }
+      map.set(item.entity_id, {
+        currRank,
+        prevRank: prev.rank,
+        delta,
+        status: delta > 0 ? "up" : (delta < 0 ? "down" : "same"),
+        starsDelta
+      });
+    });
+    return map;
+  }
+
   function buildChannelBoards(bundle, activeChannel, optionsOrBool) {
     const opts = typeof optionsOrBool === "boolean"
       ? { mfgOnly: optionsOrBool }
@@ -244,6 +498,8 @@
     const onlyBookmarks = Boolean(opts.onlyBookmarks);
     const bookmarksSet = opts.bookmarksSet || null;
     const query = (opts.query || "").trim();
+    const rankMode = opts.rankMode || "default";
+    const customWeights = sanitizeWeights(opts.customWeights);
 
     const byId = new Map((bundle.entities || []).map((e) => [e.entity_id, e]));
     if (
@@ -252,12 +508,14 @@
       && !onlyResonance
       && !onlyBookmarks
       && !query
+      && rankMode === "default"
       && bundle.boards
     ) {
       const out = {};
       ["latest", "rising", "hot", "future"].forEach((k) => {
-        out[k] = (bundle.boards[k] || []).map((entry) => ({
+        out[k] = (bundle.boards[k] || []).map((entry, idx) => ({
           ...entry,
+          rank: entry.rank || (idx + 1),
           entity: byId.get(entry.entity_id) || null
         })).filter((x) => x.entity);
       });
@@ -269,8 +527,26 @@
     const latestHighMs = asOfMs + 3600000;
     const hotLowMs = asOfMs - 14 * 86400000;
 
+    const boardEntityIds = new Set();
+    if (bundle.boards) {
+      ["latest", "rising", "hot", "future"].forEach((k) => {
+        (bundle.boards[k] || []).forEach((b) => boardEntityIds.add(b.entity_id));
+      });
+    }
+
     const pool = (bundle.entities || []).filter((e) => {
+      if (e.is_excluded) return false;
       if (!matchesChannel(e, activeChannel, bookmarksSet)) return false;
+      if (activeChannel === "all") {
+        const m = e.metrics || {};
+        const eligibleAll = boardEntityIds.has(e.entity_id)
+          || (e.domain_relevance || 0) >= 25
+          || (e.resonance_count || 1) >= 2
+          || (m.stars_total || 0) >= 500
+          || (m.upvotes || 0) >= 10
+          || (m.likes || 0) >= 50;
+        if (!eligibleAll) return false;
+      }
       if (mfgOnly && (e.manufacturing_score || 0) < 30) return false;
       if (onlyResonance && (e.resonance_count || 1) < 2) return false;
       if (onlyBookmarks && !(bookmarksSet && bookmarksSet.has(e.entity_id))) return false;
@@ -287,34 +563,30 @@
       .sort((a, b) => {
         const td = new Date(b.event_at_utc).getTime() - new Date(a.event_at_utc).getTime();
         return td !== 0 ? td : (b.hotness_score || 0) - (a.hotness_score || 0);
-      })
-      .slice(0, 30);
+      });
 
     const risingEnts = pool
       .filter((e) => e.velocity && (e.velocity.status === "measured_positive" || e.velocity.status === "source_period_positive") && e.velocity.velocity_score !== null)
       .sort((a, b) => {
         const vd = (b.velocity.velocity_score || 0) - (a.velocity.velocity_score || 0);
         return vd !== 0 ? vd : ((b.velocity.net_rate_per_day || 0) - (a.velocity.net_rate_per_day || 0));
-      })
-      .slice(0, 30);
+      });
 
     const hotEnts = pool
       .filter((e) => new Date(e.activity_at_utc).getTime() >= hotLowMs && (e.hotness_score || 0) > 0)
       .sort((a, b) => {
         const hd = (b.hotness_score || 0) - (a.hotness_score || 0);
         return hd !== 0 ? hd : (b.resonance_count || 1) - (a.resonance_count || 1);
-      })
-      .slice(0, 30);
+      });
 
     const futureEnts = pool
       .filter((e) => Array.isArray(e.frontier_reasons) && e.frontier_reasons.length > 0)
       .sort((a, b) => {
         const fd = (b.frontier_score || 0) - (a.frontier_score || 0);
         return fd !== 0 ? fd : (b.hotness_score || 0) - (a.hotness_score || 0);
-      })
-      .slice(0, 30);
+      });
 
-    return {
+    const rawBoards = {
       latest: latestEnts.map((e, i) => ({
         entity_id: e.entity_id,
         rank: i + 1,
@@ -343,6 +615,14 @@
         basis_badge: (e.frontier_reasons || []).join(", "),
         entity: e
       }))
+    };
+
+    if (rankMode === "default") return rawBoards;
+    return {
+      latest: sortBoardEntries(rawBoards.latest, rankMode, customWeights),
+      rising: sortBoardEntries(rawBoards.rising, rankMode, customWeights),
+      hot: sortBoardEntries(rawBoards.hot, rankMode, customWeights),
+      future: sortBoardEntries(rawBoards.future, rankMode, customWeights)
     };
   }
 
@@ -490,6 +770,24 @@
       ["主力语言 / 协议", `${ent.language || "--"} · ${ent.license_name || "--"}`],
       ["首次发布 (UTC)", ent.published_at_utc ? formatUtcShort(ent.published_at_utc) : "未提供（非最新发布）"]
     ];
+    if (opts.rankDiff) {
+      const rd = opts.rankDiff;
+      const baseDate = (opts.compareMeta && opts.compareMeta.entry && opts.compareMeta.entry.report_date) || "对比基线";
+      let diffText = `第 ${rd.currRank} 位 · `;
+      if (rd.status === "new") {
+        diffText += `新上榜（对比 ${baseDate}）`;
+      } else if (rd.status === "up") {
+        diffText += `上升 ▲${rd.delta} 位（原 #${rd.prevRank}）`;
+      } else if (rd.status === "down") {
+        diffText += `下降 ▼${Math.abs(rd.delta)} 位（原 #${rd.prevRank}）`;
+      } else {
+        diffText += `持平（原 #${rd.prevRank}）`;
+      }
+      if (typeof rd.starsDelta === "number" && rd.starsDelta !== 0) {
+        diffText += ` · ★ ${rd.starsDelta > 0 ? "+" : ""}${rd.starsDelta}`;
+      }
+      statItems.push(["周期排名变化", diffText]);
+    }
     statItems.forEach(([k, v]) => {
       const box = createEl(doc, "div", "drawer-stat-box");
       box.appendChild(createEl(doc, "span", "drawer-stat-label", k));
@@ -562,25 +860,118 @@
     });
   }
 
+  function createRankDeltaBadge(doc, diff, compareMeta) {
+    if (!diff) return null;
+    const baseLabel = (compareMeta && compareMeta.entry)
+      ? `对比 ${compareMeta.entry.report_date} (${compareMeta.entry.run_id})`
+      : "对比期";
+    let cls = "rank-delta-badge rank-delta-same";
+    let txt = "—";
+    let title = `${baseLabel}：排名持平 (#${diff.prevRank} → #${diff.currRank})`;
+    if (diff.status === "new") {
+      cls = "rank-delta-badge rank-delta-new";
+      txt = "NEW";
+      title = `${baseLabel}：本期新入榜 (#${diff.currRank})`;
+    } else if (diff.status === "up") {
+      cls = "rank-delta-badge rank-delta-up";
+      txt = `▲+${diff.delta}`;
+      title = `${baseLabel}：上升 ${diff.delta} 位 (#${diff.prevRank} → #${diff.currRank})`;
+    } else if (diff.status === "down") {
+      cls = "rank-delta-badge rank-delta-down";
+      txt = `▼-${Math.abs(diff.delta)}`;
+      title = `${baseLabel}：下降 ${Math.abs(diff.delta)} 位 (#${diff.prevRank} → #${diff.currRank})`;
+    }
+    const badge = createEl(doc, "span", cls, txt);
+    badge.setAttribute("title", title);
+    return badge;
+  }
+
+  function buildPageNumbers(currentPage, totalPages) {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const nums = [1];
+    const lo = Math.max(2, currentPage - 1);
+    const hi = Math.min(totalPages - 1, currentPage + 1);
+    if (lo > 2) nums.push("…");
+    for (let p = lo; p <= hi; p++) nums.push(p);
+    if (hi < totalPages - 1) nums.push("…");
+    nums.push(totalPages);
+    return nums;
+  }
+
+  function renderPaginationBar(doc, containerEl, pageInfo, onPageChange) {
+    if (!containerEl) return;
+    containerEl.replaceChildren();
+    if (!pageInfo || pageInfo.totalItems === 0) {
+      containerEl.classList.add("hidden");
+      return;
+    }
+    containerEl.classList.remove("hidden");
+
+    const summary = createEl(
+      doc,
+      "span",
+      "pagination-summary",
+      `共 ${pageInfo.totalItems} 条 · 当前显示第 ${pageInfo.startIdx + 1}–${pageInfo.endIdx} 条 · 第 ${pageInfo.page}/${pageInfo.totalPages} 页`
+    );
+    containerEl.appendChild(summary);
+
+    const controls = createEl(doc, "div", "pagination-pages");
+    const addBtn = (label, targetPage, disabled, isActive) => {
+      const btn = createEl(doc, "button", `page-btn${isActive ? " active" : ""}`, label);
+      btn.type = "button";
+      btn.disabled = Boolean(disabled);
+      if (!disabled && !isActive && typeof onPageChange === "function") {
+        btn.addEventListener("click", () => onPageChange(targetPage));
+      }
+      controls.appendChild(btn);
+    };
+
+    addBtn("首页", 1, pageInfo.page <= 1, false);
+    addBtn("上一页", pageInfo.page - 1, pageInfo.page <= 1, false);
+    if (pageInfo.totalPages > 1) {
+      buildPageNumbers(pageInfo.page, pageInfo.totalPages).forEach((item) => {
+        if (item === "…") {
+          controls.appendChild(createEl(doc, "span", "page-ellipsis", "…"));
+        } else {
+          addBtn(String(item), item, false, item === pageInfo.page);
+        }
+      });
+    }
+    addBtn("下一页", pageInfo.page + 1, pageInfo.page >= pageInfo.totalPages, false);
+    addBtn("末页", pageInfo.totalPages, pageInfo.page >= pageInfo.totalPages, false);
+    containerEl.appendChild(controls);
+  }
+
   function renderBundle(doc, bundle, state) {
     const currentState = state || {};
     const activeChannel = currentState.activeChannel || currentState.boardDomain || "all";
     const boardsMfgOnly = Boolean(currentState.boardsMfgOnly);
     const onlyResonance = Boolean(currentState.onlyResonance);
     const onlyBookmarks = Boolean(currentState.onlyBookmarks);
+    const onlyMovers = Boolean(currentState.onlyMovers);
     const bookmarksSet = currentState.bookmarksSet || null;
     const quickSearch = (currentState.quickSearch || "").trim();
     const boardView = currentState.boardView || "rising";
+    const rankMode = currentState.rankMode || "default";
+    const customWeights = sanitizeWeights(currentState.customWeights);
+    const boardPage = currentState.boardPage || 1;
+    const boardPageSize = currentState.boardPageSize || 20;
+    const compareBundle = currentState.compareBundle || null;
+    const compareMeta = currentState.compareMeta || null;
     const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
 
-    const openDrawer = (ent) => {
+    const openDrawer = (ent, rankDiff) => {
       if (currentState.onSelectEntity) {
-        currentState.onSelectEntity(ent);
+        currentState.onSelectEntity(ent, rankDiff);
         return;
       }
       openEntityDrawer(doc, bundle, ent, {
         bookmarksSet,
-        onToggleBookmark: currentState.onToggleBookmark
+        onToggleBookmark: currentState.onToggleBookmark,
+        rankDiff,
+        compareMeta
       });
     };
 
@@ -633,8 +1024,29 @@
       onlyResonance,
       onlyBookmarks,
       bookmarksSet,
-      query: quickSearch
+      query: quickSearch,
+      rankMode,
+      customWeights
     });
+    const compareBoards = compareBundle
+      ? buildChannelBoards(compareBundle, activeChannel, {
+          mfgOnly: boardsMfgOnly,
+          onlyResonance,
+          onlyBookmarks,
+          bookmarksSet,
+          query: quickSearch,
+          rankMode,
+          customWeights
+        })
+      : null;
+
+    const diffByBoard = {};
+    ["latest", "rising", "hot", "future"].forEach((k) => {
+      diffByBoard[k] = compareBoards
+        ? computeRankDiffMap(channelBoards[k], compareBoards[k])
+        : null;
+    });
+
     const activeDom = domainMetaMap.get(activeChannel);
 
     const chDescEl = doc.getElementById("active-channel-desc");
@@ -642,9 +1054,45 @@
       if (activeChannel === "__bookmarks__") {
         chDescEl.textContent = "已收藏的技术项目、论文与社区讨论（本地浏览器持久化保存）。";
       } else if (activeChannel === "all") {
-        chDescEl.textContent = "全网大盘不限行业，聚焦增长最快、最火、最新发布与未来前沿；左侧栏可切换 3 层 × 9 大技术支柱。";
+        chDescEl.textContent = "全网大盘不限行业，聚焦增长最快、最火、最新发布与未来前沿；左侧栏可切换 3 层 × 8 大技术支柱。";
       } else {
         chDescEl.textContent = activeDom && activeDom.description ? `${activeDom.display_name}：${activeDom.description}` : "";
+      }
+    }
+
+    const cmpBarEl = doc.getElementById("compare-summary-bar");
+    if (cmpBarEl) {
+      cmpBarEl.replaceChildren();
+      const targetBoardKey = boardView === "overview" ? "rising" : boardView;
+      const activeDiffMap = diffByBoard[targetBoardKey];
+      if (!compareBundle || !activeDiffMap) {
+        cmpBarEl.classList.add("hidden");
+      } else {
+        cmpBarEl.classList.remove("hidden");
+        const baseEntry = compareMeta && compareMeta.entry;
+        const baseDate = baseEntry ? `${baseEntry.report_date} (${baseEntry.run_id})` : compareBundle.report_date;
+        const daysLabel = compareMeta && typeof compareMeta.daysDiff === "number"
+          ? (compareMeta.daysDiff < 1
+              ? `同日早些批次`
+              : `${compareMeta.daysDiff} 天前${compareMeta.isFallback ? " · 距7天最近归档" : ""}`)
+          : "";
+        let newCnt = 0;
+        let upCnt = 0;
+        let downCnt = 0;
+        let sameCnt = 0;
+        activeDiffMap.forEach((d) => {
+          if (d.status === "new") newCnt += 1;
+          else if (d.status === "up") upCnt += 1;
+          else if (d.status === "down") downCnt += 1;
+          else sameCnt += 1;
+        });
+        cmpBarEl.appendChild(createEl(doc, "span", "compare-base-text", `周期排名对比基线：${baseDate}${daysLabel ? `（${daysLabel}）` : ""}`));
+        const statsWrap = createEl(doc, "div", "compare-stat-pills");
+        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-new", `新上榜 ${newCnt}`));
+        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-up", `上升 ${upCnt}`));
+        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-down", `下降 ${downCnt}`));
+        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-same", `持平 ${sameCnt}`));
+        cmpBarEl.appendChild(statsWrap);
       }
     }
 
@@ -687,20 +1135,47 @@
       applyBoardViewMode(doc, boardView);
     }
 
+    let singleBoardPageInfo = null;
     ["latest", "rising", "hot", "future"].forEach((bkey) => {
       const listEl = doc.getElementById(`list-${bkey}`);
       if (!listEl) return;
       listEl.replaceChildren();
-      const entries = channelBoards[bkey] || [];
+      const bDiffMap = diffByBoard[bkey];
+      let entries = channelBoards[bkey] || [];
+      if (onlyMovers && bDiffMap) {
+        entries = entries.filter((entry) => {
+          const d = bDiffMap.get(entry.entity_id);
+          return d && (d.status === "new" || d.status === "up");
+        });
+      }
+
       if (entries.length === 0) {
         listEl.appendChild(createEl(doc, "li", "signal-overview", "当前视角或筛选条件下暂无匹配条目。"));
         return;
       }
-      entries.slice(0, 15).forEach((entry) => {
+
+      let visibleEntries = entries;
+      if (boardView === "overview") {
+        visibleEntries = entries.slice(0, 10);
+      } else if (boardView === bkey) {
+        const pageInfo = paginateItems(entries, boardPage, boardPageSize);
+        if (currentState) currentState.boardPage = pageInfo.page;
+        visibleEntries = pageInfo.slice;
+        singleBoardPageInfo = pageInfo;
+      } else {
+        visibleEntries = entries.slice(0, 15);
+      }
+
+      visibleEntries.forEach((entry) => {
         const ent = entry.entity;
         if (!ent) return;
+        const rankDiff = bDiffMap ? bDiffMap.get(ent.entity_id) || null : null;
         const li = createEl(doc, "li", `signal-item${entry.rank <= 3 ? " is-top3" : ""}`);
-        li.appendChild(createEl(doc, "div", "signal-rank-col", String(entry.rank).padStart(2, "0")));
+        const rankCol = createEl(doc, "div", "signal-rank-col");
+        rankCol.appendChild(createEl(doc, "span", "signal-rank-num", String(entry.rank).padStart(2, "0")));
+        const deltaBadge = createRankDeltaBadge(doc, rankDiff, compareMeta);
+        if (deltaBadge) rankCol.appendChild(deltaBadge);
+        li.appendChild(rankCol);
 
         const bodyCol = createEl(doc, "div", "signal-content-col");
         const top = createEl(doc, "div", "signal-top");
@@ -775,10 +1250,33 @@
         bodyCol.appendChild(metaLine);
 
         li.appendChild(bodyCol);
-        li.addEventListener("click", () => openDrawer(ent));
+        li.addEventListener("click", () => openDrawer(ent, rankDiff));
         listEl.appendChild(li);
       });
+
+      if (boardView === "overview" && entries.length > 10) {
+        const moreLi = createEl(doc, "li", "quadrant-more-row");
+        const moreBtn = createEl(doc, "button", "btn-ghost quadrant-more-btn", `查看全部 ${entries.length} 条 →`);
+        moreBtn.type = "button";
+        moreBtn.addEventListener("click", () => {
+          if (currentState.onSelectBoardView) currentState.onSelectBoardView(bkey);
+        });
+        moreLi.appendChild(moreBtn);
+        listEl.appendChild(moreLi);
+      }
     });
+
+    const boardPagerEl = doc.getElementById("board-pagination");
+    if (boardPagerEl) {
+      if (boardView === "overview") {
+        boardPagerEl.replaceChildren();
+        boardPagerEl.classList.add("hidden");
+      } else {
+        renderPaginationBar(doc, boardPagerEl, singleBoardPageInfo, (targetPage) => {
+          if (currentState.onBoardPageChange) currentState.onBoardPageChange(targetPage);
+        });
+      }
+    }
 
     if (global.TechRadarSVG && typeof global.TechRadarSVG.renderTechRadar === "function") {
       global.TechRadarSVG.renderTechRadar(
@@ -792,7 +1290,7 @@
       );
     }
 
-    renderExplorerTable(doc, bundle, openDrawer, bookmarksSet);
+    renderExplorerTable(doc, bundle, openDrawer, bookmarksSet, currentState);
 
     const healthBody = doc.getElementById("health-tbody");
     if (healthBody) {
@@ -827,14 +1325,21 @@
     }
   }
 
-  function renderExplorerTable(doc, bundle, openDrawer, bookmarksSet) {
+  function renderExplorerTable(doc, bundle, openDrawer, bookmarksSet, stateObj) {
     const tbody = doc.getElementById("explorer-tbody");
     if (!tbody) return;
+    const st = stateObj || {};
     const q = ((doc.getElementById("search-input") && doc.getElementById("search-input").value) || "").trim().toLowerCase();
     const domVal = (doc.getElementById("filter-domain") && doc.getElementById("filter-domain").value) || "all";
     const tierVal = (doc.getElementById("filter-tier") && doc.getElementById("filter-tier").value) || "all";
     const platVal = (doc.getElementById("filter-platform") && doc.getElementById("filter-platform").value) || "all";
     const mfgOnly = Boolean(doc.getElementById("filter-mfg-only") && doc.getElementById("filter-mfg-only").checked);
+    const sortEl = doc.getElementById("select-explorer-sort");
+    const sortMode = (sortEl && sortEl.value) || st.explorerSort || "default";
+    const sizeEl = doc.getElementById("select-explorer-page-size");
+    const expPageSize = clampInt((sizeEl && sizeEl.value) || st.explorerPageSize || 50, 10, 200, 50);
+    const expPage = st.explorerPage || 1;
+    const customWeights = sanitizeWeights(st.customWeights);
 
     const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
     const rows = (bundle.entities || []).filter((ent) => {
@@ -844,10 +1349,21 @@
       if (mfgOnly && (ent.manufacturing_score || 0) < 30) return false;
       if (q && !matchesSearchQuery(ent, q)) return false;
       return true;
-    }).slice().sort((a, b) => (b.hotness_score + (b.resonance_count || 1) * 5) - (a.hotness_score + (a.resonance_count || 1) * 5));
+    }).slice().sort((a, b) => {
+      if (sortMode === "default") {
+        return (b.hotness_score + (b.resonance_count || 1) * 5) - (a.hotness_score + (a.resonance_count || 1) * 5);
+      }
+      const sa = rankScoreForMode(a, sortMode, customWeights);
+      const sb = rankScoreForMode(b, sortMode, customWeights);
+      if (sb !== sa) return sb - sa;
+      return (b.hotness_score || 0) - (a.hotness_score || 0);
+    });
+
+    const pageInfo = paginateItems(rows, expPage, expPageSize);
+    st.explorerPage = pageInfo.page;
 
     tbody.replaceChildren();
-    rows.slice(0, 120).forEach((ent) => {
+    pageInfo.slice.forEach((ent) => {
       const tr = createEl(doc, "tr");
       const titleTd = createEl(doc, "td");
       titleTd.appendChild(createSafeLinkOrSpan(doc, (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title, ent.url, "signal-title"));
@@ -873,6 +1389,18 @@
       tr.addEventListener("click", () => openDrawer && openDrawer(ent));
       tbody.appendChild(tr);
     });
+
+    const expPagerEl = doc.getElementById("explorer-pagination");
+    if (expPagerEl) {
+      renderPaginationBar(doc, expPagerEl, pageInfo, (targetPage) => {
+        if (st.onExplorerPageChange) {
+          st.onExplorerPageChange(targetPage);
+        } else {
+          st.explorerPage = targetPage;
+          renderExplorerTable(doc, bundle, openDrawer, bookmarksSet, st);
+        }
+      });
+    }
   }
 
   function populateFilterMenus(doc, bundle, state, onRerender) {
@@ -919,6 +1447,7 @@
         btn.appendChild(createEl(doc, "span", "channel-count", String(count)));
         btn.addEventListener("click", () => {
           state.activeChannel = key;
+          state.boardPage = 1;
           const explorerSel = doc.getElementById("filter-domain");
           if (explorerSel) explorerSel.value = key;
           populateFilterMenus(doc, bundle, state, onRerender);
@@ -975,25 +1504,74 @@
     const doc = global.document;
     if (!doc) return;
     let activeBundle = null;
+    let manifestData = null;
+    const bundleCache = new Map();
+    const prefs = loadPrefs();
 
     const state = {
       activeChannel: "all",
       boardsMfgOnly: false,
       onlyResonance: false,
       onlyBookmarks: false,
+      onlyMovers: false,
       boardView: "rising",
+      boardPage: 1,
+      boardPageSize: prefs.boardPageSize,
+      explorerPage: 1,
+      explorerPageSize: prefs.explorerPageSize,
+      explorerSort: "default",
+      rankMode: prefs.rankMode,
+      compareMode: prefs.compareMode,
+      customWeights: prefs.customWeights,
+      compareBundle: null,
+      compareMeta: null,
       quickSearch: "",
       bookmarksSet: loadBookmarks(),
       onSelectChannel: null,
-      onToggleBookmark: null
+      onToggleBookmark: null,
+      onBoardPageChange: null,
+      onExplorerPageChange: null,
+      onSelectBoardView: null
     };
 
     const rerender = () => {
       if (activeBundle) renderBundle(doc, activeBundle, state);
     };
 
+    const fetchBundleCached = async (relPath) => {
+      const cleanRel = relPath.replace(/^\/+/, "");
+      if (bundleCache.has(cleanRel)) return bundleCache.get(cleanRel);
+      const bResp = await fetch(`./${cleanRel}`, { cache: "no-store" });
+      if (!bResp.ok) throw new Error(`bundle HTTP ${bResp.status}`);
+      const data = await bResp.json();
+      bundleCache.set(cleanRel, data);
+      return data;
+    };
+
+    const syncCompareBundle = async () => {
+      if (!activeBundle || !manifestData) {
+        state.compareBundle = null;
+        state.compareMeta = null;
+        return;
+      }
+      const picked = pickCompareRelease(manifestData, activeBundle.run_id, state.compareMode);
+      if (!picked) {
+        state.compareBundle = null;
+        state.compareMeta = null;
+        return;
+      }
+      try {
+        state.compareBundle = await fetchBundleCached(picked.entry.bundle_path);
+        state.compareMeta = picked;
+      } catch (_err) {
+        state.compareBundle = null;
+        state.compareMeta = null;
+      }
+    };
+
     state.onSelectChannel = (key) => {
       state.activeChannel = key;
+      state.boardPage = 1;
       const explorerSel = doc.getElementById("filter-domain");
       if (explorerSel) explorerSel.value = key;
       if (activeBundle) {
@@ -1010,6 +1588,38 @@
         populateFilterMenus(doc, activeBundle, state, rerender);
         renderBundle(doc, activeBundle, state);
       }
+    };
+
+    state.onBoardPageChange = (targetPage) => {
+      state.boardPage = targetPage;
+      rerender();
+      const tb = doc.querySelector(".board-toolbar");
+      if (tb && typeof tb.scrollIntoView === "function") {
+        tb.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    };
+
+    state.onExplorerPageChange = (targetPage) => {
+      state.explorerPage = targetPage;
+      if (activeBundle) {
+        renderExplorerTable(
+          doc,
+          activeBundle,
+          (ent) => openEntityDrawer(doc, activeBundle, ent, {
+            bookmarksSet: state.bookmarksSet,
+            onToggleBookmark: state.onToggleBookmark
+          }),
+          state.bookmarksSet,
+          state
+        );
+      }
+    };
+
+    state.onSelectBoardView = (bkey) => {
+      state.boardView = bkey || "rising";
+      state.boardPage = 1;
+      applyBoardViewMode(doc, state.boardView);
+      rerender();
     };
 
     doc.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -1040,7 +1650,9 @@
     doc.querySelectorAll("#board-view-switcher .seg-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.boardView = btn.getAttribute("data-board-view") || "rising";
+        state.boardPage = 1;
         applyBoardViewMode(doc, state.boardView);
+        rerender();
       });
     });
 
@@ -1074,6 +1686,7 @@
     if (mfgToggle) {
       mfgToggle.addEventListener("change", () => {
         state.boardsMfgOnly = Boolean(mfgToggle.checked);
+        state.boardPage = 1;
         rerender();
       });
     }
@@ -1081,6 +1694,7 @@
     if (resToggle) {
       resToggle.addEventListener("change", () => {
         state.onlyResonance = Boolean(resToggle.checked);
+        state.boardPage = 1;
         rerender();
       });
     }
@@ -1088,21 +1702,126 @@
     if (bmToggle) {
       bmToggle.addEventListener("change", () => {
         state.onlyBookmarks = Boolean(bmToggle.checked);
+        state.boardPage = 1;
         rerender();
       });
     }
+    const moversToggle = doc.getElementById("toggle-boards-movers");
+    if (moversToggle) {
+      moversToggle.addEventListener("change", () => {
+        state.onlyMovers = Boolean(moversToggle.checked);
+        state.boardPage = 1;
+        rerender();
+      });
+    }
+
+    const rankSel = doc.getElementById("select-rank-mode");
+    const weightsPanel = doc.getElementById("custom-weights-panel");
+    const toggleWeightsBtn = doc.getElementById("btn-toggle-weights");
+    const syncWeightInputs = () => {
+      ["hotness", "velocity", "resonance", "manufacturing", "frontier"].forEach((k) => {
+        const inp = doc.getElementById(`weight-${k}`);
+        const valEl = doc.getElementById(`weight-${k}-val`);
+        const v = state.customWeights[k];
+        if (inp) inp.value = String(v);
+        if (valEl) valEl.textContent = String(v);
+      });
+      const hintEl = doc.getElementById("weights-formula-hint");
+      if (hintEl) {
+        const w = state.customWeights;
+        const tot = Math.max(1, w.hotness + w.velocity + w.resonance + w.manufacturing + w.frontier);
+        const pct = (x) => `${Math.round((x / tot) * 100)}%`;
+        hintEl.textContent = `当前占比：热度 ${pct(w.hotness)} · 增速 ${pct(w.velocity)} · 共振 ${pct(w.resonance)} · 制造 ${pct(w.manufacturing)} · 前沿 ${pct(w.frontier)}`;
+      }
+    };
+    syncWeightInputs();
+
+    if (rankSel) {
+      rankSel.value = state.rankMode;
+      rankSel.addEventListener("change", () => {
+        state.rankMode = rankSel.value || "default";
+        state.boardPage = 1;
+        savePrefs(state);
+        if (state.rankMode === "custom" && weightsPanel) {
+          weightsPanel.classList.remove("hidden");
+        }
+        rerender();
+      });
+    }
+    if (toggleWeightsBtn && weightsPanel) {
+      toggleWeightsBtn.addEventListener("click", () => {
+        const willShow = weightsPanel.classList.contains("hidden");
+        weightsPanel.classList.toggle("hidden", !willShow);
+        if (willShow && state.rankMode !== "custom") {
+          state.rankMode = "custom";
+          if (rankSel) rankSel.value = "custom";
+          state.boardPage = 1;
+          savePrefs(state);
+          rerender();
+        }
+      });
+    }
+    ["hotness", "velocity", "resonance", "manufacturing", "frontier"].forEach((k) => {
+      const inp = doc.getElementById(`weight-${k}`);
+      if (!inp) return;
+      inp.addEventListener("input", () => {
+        state.customWeights[k] = clampInt(inp.value, 0, 100, DEFAULT_CUSTOM_WEIGHTS[k]);
+        state.rankMode = "custom";
+        if (rankSel) rankSel.value = "custom";
+        state.boardPage = 1;
+        syncWeightInputs();
+        savePrefs(state);
+        rerender();
+      });
+    });
+    const resetWeightsBtn = doc.getElementById("btn-reset-weights");
+    if (resetWeightsBtn) {
+      resetWeightsBtn.addEventListener("click", () => {
+        state.customWeights = { ...DEFAULT_CUSTOM_WEIGHTS };
+        state.boardPage = 1;
+        syncWeightInputs();
+        savePrefs(state);
+        rerender();
+      });
+    }
+
+    const pageSizeSel = doc.getElementById("select-board-page-size");
+    if (pageSizeSel) {
+      pageSizeSel.value = String(state.boardPageSize);
+      pageSizeSel.addEventListener("change", () => {
+        state.boardPageSize = clampInt(pageSizeSel.value, 15, 100, 20);
+        state.boardPage = 1;
+        savePrefs(state);
+        rerender();
+      });
+    }
+
+    const expSortSel = doc.getElementById("select-explorer-sort");
+    if (expSortSel) expSortSel.value = state.explorerSort;
+    const expPageSizeSel = doc.getElementById("select-explorer-page-size");
+    if (expPageSizeSel) expPageSizeSel.value = String(state.explorerPageSize);
 
     const globalSearch = doc.getElementById("global-search-input");
     const explorerSearch = doc.getElementById("search-input");
     if (globalSearch) {
       globalSearch.addEventListener("input", () => {
         state.quickSearch = globalSearch.value || "";
+        state.boardPage = 1;
+        state.explorerPage = 1;
         if (explorerSearch) explorerSearch.value = state.quickSearch;
         rerender();
       });
     }
 
-    ["search-input", "filter-domain", "filter-tier", "filter-platform", "filter-mfg-only"].forEach((id) => {
+    [
+      "search-input",
+      "filter-domain",
+      "filter-tier",
+      "filter-platform",
+      "filter-mfg-only",
+      "select-explorer-sort",
+      "select-explorer-page-size"
+    ].forEach((id) => {
       const el = doc.getElementById(id);
       if (el) {
         el.addEventListener(id === "search-input" ? "input" : "change", () => {
@@ -1110,6 +1829,12 @@
             state.quickSearch = el.value || "";
             globalSearch.value = state.quickSearch;
           }
+          if (id === "select-explorer-sort") state.explorerSort = el.value || "default";
+          if (id === "select-explorer-page-size") {
+            state.explorerPageSize = clampInt(el.value, 20, 200, 50);
+            savePrefs(state);
+          }
+          state.explorerPage = 1;
           if (activeBundle) {
             renderExplorerTable(
               doc,
@@ -1118,7 +1843,8 @@
                 bookmarksSet: state.bookmarksSet,
                 onToggleBookmark: state.onToggleBookmark
               }),
-              state.bookmarksSet
+              state.bookmarksSet,
+              state
             );
           }
         });
@@ -1129,6 +1855,7 @@
       const mResp = await fetch("./data/manifest.json", { cache: "no-store" });
       if (!mResp.ok) throw new Error(`manifest HTTP ${mResp.status}`);
       const manifest = await mResp.json();
+      manifestData = manifest;
 
       const sel = doc.getElementById("select-release");
       if (sel) {
@@ -1139,19 +1866,48 @@
           if (r.run_id === manifest.current_run_id) opt.selected = true;
           sel.appendChild(opt);
         });
+      }
+
+      const cmpSel = doc.getElementById("select-compare-release");
+      const populateCompareMenu = (currentRunId) => {
+        if (!cmpSel) return;
+        cmpSel.replaceChildren();
+        cmpSel.appendChild(createEl(doc, "option", "", "自动对比上周 (≈7天)")).setAttribute("value", "auto_7d");
+        cmpSel.appendChild(createEl(doc, "option", "", "对比上次发布")).setAttribute("value", "auto_prev");
+        cmpSel.appendChild(createEl(doc, "option", "", "关闭对比")).setAttribute("value", "none");
+        (manifest.releases || []).forEach((r) => {
+          if (r.run_id === currentRunId) return;
+          const opt = createEl(doc, "option", "", `基线：${r.report_date} (${r.run_id})`);
+          opt.setAttribute("value", r.run_id);
+          cmpSel.appendChild(opt);
+        });
+        const hasVal = Array.from(cmpSel.options || []).some((o) => o.value === state.compareMode);
+        cmpSel.value = hasVal ? state.compareMode : "auto_7d";
+      };
+
+      const loadBundle = async (relPath) => {
+        activeBundle = await fetchBundleCached(relPath);
+        state.boardPage = 1;
+        state.explorerPage = 1;
+        populateCompareMenu(activeBundle.run_id);
+        await syncCompareBundle();
+        populateFilterMenus(doc, activeBundle, state, rerender);
+        renderBundle(doc, activeBundle, state);
+      };
+
+      if (sel) {
         sel.addEventListener("change", async () => {
           await loadBundle(sel.value);
         });
       }
-
-      const loadBundle = async (relPath) => {
-        const cleanRel = relPath.replace(/^\/+/, "");
-        const bResp = await fetch(`./${cleanRel}`, { cache: "no-store" });
-        if (!bResp.ok) throw new Error(`bundle HTTP ${bResp.status}`);
-        activeBundle = await bResp.json();
-        populateFilterMenus(doc, activeBundle, state, rerender);
-        renderBundle(doc, activeBundle, state);
-      };
+      if (cmpSel) {
+        cmpSel.addEventListener("change", async () => {
+          state.compareMode = cmpSel.value || "auto_7d";
+          savePrefs(state);
+          await syncCompareBundle();
+          rerender();
+        });
+      }
 
       const currentEntry = (manifest.releases || []).find((r) => r.run_id === manifest.current_run_id)
         || (manifest.releases || [])[0];
@@ -1175,7 +1931,13 @@
     buildChannelBoards,
     matchesChannel,
     pickStructuredSummary,
-    populateFilterMenus
+    populateFilterMenus,
+    DEFAULT_CUSTOM_WEIGHTS,
+    computeCustomScore,
+    sortBoardEntries,
+    paginateItems,
+    pickCompareRelease,
+    computeRankDiffMap
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = exported;

@@ -244,8 +244,8 @@ def _select_llm_candidates(
     picked: list[CanonicalEntity] = []
     seen: set[str] = set()
 
-    # 1. Global boards first (Top 15 across Rising / Hot / Latest / Future round-robin)
-    for idx in range(15):
+    # 1. Global boards first (Top 30 across Rising / Hot / Latest / Future round-robin)
+    for idx in range(30):
         for bkey in ("rising", "hot", "latest", "future"):
             blist = boards[bkey]
             if idx < len(blist):

@@ -25,7 +25,7 @@ boards:
   future_new_repo_min_stars: 50
   velocity_min_hours: 12.0
   velocity_max_hours: 168.0
-  board_size: 30
+  board_size: 120
 
 llm:
   max_llm_items: 55
@@ -37,11 +37,11 @@ llm:
   schema_version: "v1"
 
 content_enrich:
-  max_items: 85
-  deadline_seconds: 45.0
+  max_items: 140
+  deadline_seconds: 60.0
   cache_hours: 72
   translate_enabled: true
-  translate_deadline_seconds: 50.0
+  translate_deadline_seconds: 70.0
 
 checkpoint:
   retention_days: 30
@@ -61,4 +61,4 @@ publish_gate:
   ok_min_entities: 10
   degraded_min_sources: 2
   degraded_min_entities: 5
-  release_retention: 30
+  release_retention: 60
