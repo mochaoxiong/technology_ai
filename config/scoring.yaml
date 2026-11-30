@@ -45,8 +45,8 @@ content_enrich:
 
 checkpoint:
   retention_days: 30
-  max_entities: 2000
-  max_bytes: 262144
+  max_entities: 4000
+  max_bytes: 1048576
 
 publish_gate:
   core_sources:

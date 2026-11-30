@@ -77,6 +77,17 @@ uv run tech-radar serve --port 8787
 # 浏览器打开 http://127.0.0.1:8787/
 ```
 
+### Windows 本机每日定时自动运行（免 AI Key）
+- **无需 AI 也可完整运行**：默认情况下所有抓取、8 大支柱分类、评分、README/正文提取、中文翻译缓存、多维度排序与跨周期排名对比全部**零 LLM Token 消耗**完成；仅当你后续在 `.env` 中填入 `TECH_RADAR_LLM_API_KEY`（或接入本地 Ollama / `llama-server`）时才会自动启用可选的大模型点评精炼层。
+- **一键注册每日任务**（默认每天 `08:00` 自动更新，关机错过会在开机后补跑，并配置登录后自动拉起只读预览服务）：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/install_windows_tasks.ps1
+  # 可选修改时间 / 仅每日更新 / 卸载：
+  # powershell -ExecutionPolicy Bypass -File scripts/install_windows_tasks.ps1 -DailyTime 09:00
+  # powershell -ExecutionPolicy Bypass -File scripts/install_windows_tasks.ps1 -Uninstall
+  ```
+- **手动触发与日志**：运行 `powershell -ExecutionPolicy Bypass -File scripts/run_daily.ps1`，日志保存在 `logs/daily_YYYY-MM-DD.log`（自动保留近 30 天）。
+
 ### 常用 CLI 命令
 ```powershell
 tech-radar run [--no-llm] [--no-notify] [--checkpoint-in PATH] [--checkpoint-out PATH]

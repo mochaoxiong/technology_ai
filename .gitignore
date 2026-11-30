@@ -12,4 +12,5 @@ state/
 reports/
 site/data/
 site/releases/
+logs/
 *.tmp

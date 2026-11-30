@@ -287,8 +287,8 @@ class LlmBudgetConfig(BaseModel):
 
 class CheckpointConfig(BaseModel):
     retention_days: int = 30
-    max_entities: int = 2000
-    max_bytes: int = 262144
+    max_entities: int = 4000
+    max_bytes: int = 1048576
 
 
 class PublishGateConfig(BaseModel):

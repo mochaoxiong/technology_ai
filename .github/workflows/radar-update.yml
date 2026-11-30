@@ -79,6 +79,7 @@ jobs:
           TECH_RADAR_LLM_API_KEY: ${{ secrets.TECH_RADAR_LLM_API_KEY }}
           TECH_RADAR_LLM_BASE_URL: ${{ secrets.TECH_RADAR_LLM_BASE_URL }}
           TECH_RADAR_LLM_MODEL: ${{ secrets.TECH_RADAR_LLM_MODEL }}
+          TECH_RADAR_LLM_PROTOCOL: ${{ secrets.TECH_RADAR_LLM_PROTOCOL }}
           X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
