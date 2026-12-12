@@ -12,7 +12,9 @@ from tech_radar.adapters.content_enricher import (
     DeepContentEnricher,
     clean_rss_boilerplate,
     extract_article_context,
+    extract_article_structured,
     extract_readme_context,
+    synthesize_local_structured,
 )
 from tech_radar.adapters.http_fetch import PublicFetchClient
 from tech_radar.adapters.translator import (
@@ -628,3 +630,47 @@ High-throughput MCP server and web crawling engine for enterprise AI agents.
     assert "Lean 4" in polished
     assert "Transformers" in polished
     assert "Token 生成" in polished
+
+    # New v5 terminology fixes & arXiv blockquote extraction & native Chinese HF metadata
+    v5_dirty = (
+        "支持第三方代理商与拥抱面部空间的无代币成本推理，"
+        "并在评估线束中设置单独令牌限制和每个银行的记忆银行。"
+    )
+    v5_clean = polish_technical_chinese(v5_dirty)
+    assert "第三方代理商" in v5_clean
+    assert "AI Agent商" not in v5_clean
+    assert "Hugging Face Spaces" in v5_clean
+    assert "无 Token 成本" in v5_clean
+    assert "独立 Token 限制" in v5_clean
+    assert "Token 限制" in v5_clean
+    assert "记忆库(Memory Bank)" in v5_clean
+
+    arxiv_html = """<html><body>
+    <blockquote class="abstract mathjax">
+      <span class="descriptor">Abstract:</span>A novel Vision-Language-Action controller
+      reduces cycle latency by 42% in robotic assembly.
+    </blockquote>
+    <footer>arXivLabs is a framework that allows collaborators to develop features.</footer>
+    </body></html>"""
+    ax_ctx = extract_article_structured(arxiv_html)
+    assert "Vision-Language-Action controller" in ax_ctx.overview
+    assert "arXivLabs" not in ax_ctx.overview
+    assert all("arXivLabs" not in f for f in ax_ctx.features)
+
+    hf_ent = CanonicalEntity(
+        entity_id="model:hf:org/edge-vlm",
+        entity_type=EntityType.MODEL,
+        canonical_url="https://huggingface.co/org/edge-vlm",
+        title="org/edge-vlm",
+        description="Task: image-text-to-text | Library: transformers | Tags: vlm, vision",
+        base_model="Qwen/Qwen4-7B",
+        base_model_relation="finetune",
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HUGGINGFACE],
+        metrics={"likes": 120.0, "downloads": 5000.0},
+    )
+    hf_ctx = synthesize_local_structured(hf_ent)
+    assert "视觉-语言多模态理解(VLM)" in hf_ctx.overview
+    assert "Trending Hugging Face" not in hf_ctx.overview
+    assert any("Qwen/Qwen4-7B" in f for f in hf_ctx.features)

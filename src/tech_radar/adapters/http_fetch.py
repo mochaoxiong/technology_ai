@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import socket
+import ssl
+import threading
 import time
 import urllib.parse
 from collections.abc import Callable
@@ -108,6 +111,16 @@ class FetchResponse:
         return self.content.decode("utf-8", errors="replace")
 
 
+def _build_proxy_ssl_context() -> ssl.SSLContext:
+    """Build an SSLContext trusting both system root CAs (Windows/OS) and certifi CAs."""
+    ctx = ssl.create_default_context()
+    with contextlib.suppress(Exception):
+        import certifi
+
+        ctx.load_verify_locations(cafile=certifi.where())
+    return ctx
+
+
 class PublicFetchClient:
     """Strictly hardened HTTP client for public ingest (supports pinned-IP direct mode)."""
 
@@ -133,18 +146,74 @@ class PublicFetchClient:
         self._max_retries = max_retries
         self._request_timeout = request_timeout
         self._user_agent = user_agent
+        self._lock = threading.Lock()
+        self._dns_cache: dict[tuple[str, int], list[str]] = {}
+        self._client_pool: dict[tuple[Any, ...], httpx.Client] = {}
+        self._ssl_context: ssl.SSLContext | bool = (
+            _build_proxy_ssl_context() if allow_proxy_env else True
+        )
+
+    def close(self) -> None:
+        with self._lock:
+            clients = list(self._client_pool.values())
+            self._client_pool.clear()
+            self._dns_cache.clear()
+        for client in clients:
+            with contextlib.suppress(Exception):
+                client.close()
+
+    def __enter__(self) -> PublicFetchClient:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
+
+    def _get_pooled_client(self, pool_key: tuple[Any, ...]) -> httpx.Client:
+        with self._lock:
+            existing = self._client_pool.get(pool_key)
+            if existing is not None:
+                return existing
+            evicted: httpx.Client | None = None
+            if len(self._client_pool) >= 64:
+                oldest_key = next(iter(self._client_pool))
+                evicted = self._client_pool.pop(oldest_key)
+            client = httpx.Client(
+                follow_redirects=False,
+                trust_env=self._allow_proxy_env,
+                verify=self._ssl_context,
+                limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+            )
+            self._client_pool[pool_key] = client
+        if evicted is not None:
+            with contextlib.suppress(Exception):
+                evicted.close()
+        return client
 
     def _resolve_pinned_ip(self, host: str, port: int) -> str:
-        try:
-            ips = self._resolver(host, port)
-        except OSError as exc:
-            raise UnsafeTargetError(f"DNS resolution failed for {host}") from exc
-        if not ips:
-            raise UnsafeTargetError(f"DNS resolution returned no addresses for {host}")
-        for ip in ips:
-            if not is_public_routable_ip(ip):
-                raise UnsafeTargetError(f"DNS resolved {host} to non-public IP {ip}")
-        return ips[0]
+        cache_key = (host, port)
+        with self._lock:
+            cached_ips = self._dns_cache.get(cache_key)
+        if cached_ips is None:
+            try:
+                ips = self._resolver(host, port)
+            except OSError as exc:
+                if self._resolver is default_dns_resolver:
+                    time.sleep(0.8)
+                    try:
+                        ips = self._resolver(host, port)
+                    except OSError as retry_exc:
+                        raise UnsafeTargetError(f"DNS resolution failed for {host}") from retry_exc
+                else:
+                    raise UnsafeTargetError(f"DNS resolution failed for {host}") from exc
+            if not ips:
+                raise UnsafeTargetError(f"DNS resolution returned no addresses for {host}")
+            for ip in ips:
+                if not is_public_routable_ip(ip):
+                    raise UnsafeTargetError(f"DNS resolved {host} to non-public IP {ip}")
+            with self._lock:
+                self._dns_cache[cache_key] = list(ips)
+            cached_ips = ips
+        return cached_ips[0]
 
     def _build_pinned_url_and_headers(
         self,
@@ -219,31 +288,17 @@ class PublicFetchClient:
         elif auth_header and allowed_auth_host and parsed_host == allowed_auth_host.lower():
             req_headers["Authorization"] = auth_header
 
-        client_kwargs: dict[str, Any] = {
-            "follow_redirects": False,
-            "trust_env": self._allow_proxy_env,
-            "timeout": timeout,
-        }
-        if self._transport is not None:
-            client_kwargs["transport"] = self._transport
-
         stream_kwargs: dict[str, Any] = {
             "headers": req_headers,
             "extensions": extensions,
+            "timeout": timeout,
         }
         if form_body is not None:
             stream_kwargs["data"] = form_body
         elif json_body is not None:
             stream_kwargs["json"] = json_body
 
-        with (
-            httpx.Client(**client_kwargs) as client,
-            client.stream(
-                method,
-                url,
-                **stream_kwargs,
-            ) as resp,
-        ):
+        def _read_bounded(resp: httpx.Response) -> tuple[int, dict[str, str], bytes]:
             chunks: list[bytes] = []
             total = 0
             for chunk in resp.iter_bytes():
@@ -253,6 +308,35 @@ class PublicFetchClient:
                 chunks.append(chunk)
             resp_headers = {k.lower(): v for k, v in resp.headers.items()}
             return resp.status_code, resp_headers, b"".join(chunks)
+
+        if self._transport is not None:
+            client_kwargs: dict[str, Any] = {
+                "follow_redirects": False,
+                "trust_env": self._allow_proxy_env,
+                "timeout": timeout,
+                "transport": self._transport,
+            }
+            with (
+                httpx.Client(**client_kwargs) as client,
+                client.stream(method, url, **stream_kwargs) as resp,
+            ):
+                return _read_bounded(resp)
+
+        parsed_target = urllib.parse.urlparse(url)
+        pool_key = (
+            ("proxy", parsed_target.scheme.lower(), parsed_host, parsed_target.port or 443)
+            if self._allow_proxy_env
+            else (
+                "pinned",
+                parsed_target.scheme.lower(),
+                parsed_host,
+                parsed_target.port or 443,
+                parsed_target.hostname or "",
+            )
+        )
+        pooled_client = self._get_pooled_client(pool_key)
+        with pooled_client.stream(method, url, **stream_kwargs) as resp:
+            return _read_bounded(resp)
 
     def request(
         self,

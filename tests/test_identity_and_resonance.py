@@ -325,6 +325,73 @@ def test_slug_to_ghid_upgrade_across_checkpoint_and_slug_reuse_rejection(tmp_pat
         compute_velocities(id3.entities, s2.load_observations(), id3.slug_upgrades, t3, cfg.scoring)
         by_id3 = {e.entity_id: e for e in id3.entities}
         assert by_id3["repo:ghid:5050"].velocity.net_rate_per_day == 40.0  # 160 -> 200 in 24h!
-        assert (
-            by_id3["repo:ghid:9999"].velocity.status.value == "unknown"
-        )  # NEVER inherited 5050's obs!
+        assert by_id3["repo:ghid:9999"].velocity.status.value == "unknown"
+
+
+def test_bidirectional_paper_repo_resonance_and_hf_lineage() -> None:
+    paper = RawRecord(
+        source_name="huggingface_papers",
+        platform=Platform.HUGGINGFACE,
+        entity_type=EntityType.PAPER,
+        source_record_id="2612.88888",
+        title="Edge Defect Vision",
+        url="https://huggingface.co/papers/2612.88888",
+        arxiv_id="2612.88888",
+        linked_github_url="https://github.com/org/edge-defect/tree/main",
+        published_at_utc=AS_OF - timedelta(hours=6),
+        fetched_at_utc=AS_OF,
+        metrics={"upvotes": 42},
+    )
+    repo = RawRecord(
+        source_name="github_rising",
+        platform=Platform.GITHUB,
+        entity_type=EntityType.REPO,
+        source_record_id="77001",
+        title="org/edge-defect",
+        url="https://github.com/org/edge-defect",
+        github_id=77001,
+        github_slug="org/edge-defect",
+        created_at_utc=AS_OF - timedelta(days=2),
+        fetched_at_utc=AS_OF,
+        metrics={"stars_total": 350.0, "forks": 24.0},
+    )
+    gguf_clone = RawRecord(
+        source_name="huggingface_models",
+        platform=Platform.HUGGINGFACE,
+        entity_type=EntityType.MODEL,
+        source_record_id="unsloth/qwen4-35b-a3b-gguf",
+        title="unsloth/Qwen4-35B-A3B-GGUF",
+        url="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
+        hf_model_id="unsloth/qwen4-35b-a3b-gguf",
+        tags=["gguf", "base_model:quantized:Qwen/Qwen4-35B-A3B"],
+        fetched_at_utc=AS_OF,
+        metrics={"likes": 120.0},
+    )
+    task_finetune = RawRecord(
+        source_name="huggingface_models",
+        platform=Platform.HUGGINGFACE,
+        entity_type=EntityType.MODEL,
+        source_record_id="steelmanlabs/dexter-1-0.8b",
+        title="SteelmanLabs/Dexter-1-0.8B",
+        url="https://huggingface.co/SteelmanLabs/Dexter-1-0.8B",
+        hf_model_id="steelmanlabs/dexter-1-0.8b",
+        tags=["transformers", "base_model:finetune:Qwen/Qwen4-35B-A3B"],
+        fetched_at_utc=AS_OF,
+        metrics={"likes": 90.0},
+    )
+    res = resolve_identities([paper, repo, gguf_clone, task_finetune], {}, AS_OF)
+    by_id = {e.entity_id: e for e in res.entities}
+    target_repo = by_id["repo:ghid:77001"]
+    assert target_repo.slug_alias == "repo:slug:org/edge-defect"
+    assert target_repo.resonance_count == 2
+    assert Platform.HUGGINGFACE in target_repo.platforms
+    assert any(
+        r.relation == "referenced_by_paper" and r.target_entity_id == "paper:arxiv:2612.88888"
+        for r in target_repo.relations
+    )
+    assert by_id["model:hf:unsloth/qwen4-35b-a3b-gguf"].base_model == "qwen/qwen4-35b-a3b"
+    assert by_id["model:hf:unsloth/qwen4-35b-a3b-gguf"].base_model_relation == "quantized"
+    assert by_id["model:hf:steelmanlabs/dexter-1-0.8b"].base_model == "qwen/qwen4-35b-a3b"
+    assert by_id["model:hf:steelmanlabs/dexter-1-0.8b"].base_model_relation == "finetune"
+    # Non-cumulative metrics (e.g. forks) are excluded from checkpoint observations
+    assert all(obs.metric_name != "forks" for obs in res.observations)

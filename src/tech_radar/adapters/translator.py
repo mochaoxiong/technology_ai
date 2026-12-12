@@ -31,7 +31,9 @@ _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 _DANGLING_ELLIPSIS_RE = re.compile(r"(?:\s*[+\-/,:、，]|\s*(?:以及|和|与))\s*…$")
 _AGENT_JOIN_RE = re.compile(r"Agent([工具的与和在可])")
 _README_JOIN_RE = re.compile(r"README([跟踪使用提供包含支持])")
-_CACHE_LANG = "zh-CN-v4"
+_CACHE_LANG = "zh-CN-v5"
+_COMPAT_CACHE_LANGS = ("zh-CN-v5", "zh-CN-v4")
+_DLR_DISTRIBUTOR_PLACEHOLDER = "__TECHPULSE_DISTRIBUTOR__"
 
 _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("法学硕士", "大语言模型(LLM)"),
@@ -46,9 +48,32 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("没有美人鱼的污点", "无低质量 Mermaid 图表"),
     ("美人鱼 slop", "低质量 Mermaid 图表"),
     ("美人鱼图表", "Mermaid 图表"),
+    ("拥抱面部空间", "Hugging Face Spaces"),
+    ("拥抱面部", "Hugging Face"),
+    ("拥抱脸", "Hugging Face"),
     ("火爬本地", "Firecrawl 本地版"),
+    ("出血通道", "前沿尝鲜(bleeding)发布通道"),
+    ("出血边缘", "前沿尝鲜(bleeding-edge)"),
+    ("代理记忆系统", "Agent 记忆系统"),
+    ("代理记忆", "Agent 记忆"),
+    ("机器人使用代理", "机器人交互智能体(Agent)"),
     ("火行云", "Firecrawl Cloud"),
     ("火爬", "Firecrawl"),
+    ("跨线束", "跨评测框架(Harness)"),
+    ("基准线束", "评测基准框架(Harness)"),
+    ("评估线束", "评测框架(Harness)"),
+    ("测试线束", "测试框架(Harness)"),
+    ("代理线束", "Agent 运行框架(Harness)"),
+    ("每个银行的", "每个记忆库(Per-Bank)的"),
+    ("每个银行", "每个记忆库(Per-Bank)"),
+    ("记忆银行", "记忆库(Memory Bank)"),
+    ("开放模式", "开源权重模型"),
+    ("开放模型", "开源权重模型"),
+    ("旗舰型号", "旗舰模型"),
+    ("扩散器权重", "Diffusers 权重"),
+    ("局部推理精度", "本地推理精度"),
+    ("AI Agent商", "代理商"),
+    ("Agent商", "代理商"),
     ("编码代理", "编程 Agent"),
     ("人工智能代理", "AI Agent"),
     ("AI 代理", "AI Agent"),
@@ -81,6 +106,15 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("LLM 转数", "LLM 调用轮次"),
     ("本机 UI 或差异", "原生界面或代码 Diff"),
     ("本机读取", "原生读取"),
+    ("无代币成本", "无 Token 成本"),
+    ("无令牌成本", "无 Token 成本"),
+    ("单独令牌限制", "独立 Token 限制"),
+    ("令牌限制", "Token 限制"),
+    ("令牌消耗", "Token 消耗"),
+    ("令牌数", "Token 数"),
+    ("输入令牌", "输入 Token"),
+    ("输出令牌", "输出 Token"),
+    ("上下文令牌", "上下文 Token"),
     ("代币生成", "Token 生成"),
     ("输入标记", "输入 Token"),
     ("集线器/代理", "Hub/Agent 控制面"),
@@ -109,7 +143,9 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
 )
 
 _TOKEN_TERM_RE = re.compile(
-    r"(?:(?<=零)|(?<=思考)|(?<=推理)|(?<=输出)|(?<=输入)|(?<=万)|(?<=千)|(?<=百万)|(?<=\d))\s*(?:个\s*)?(?:代币|令牌)"
+    r"(?:(?<=零)|(?<=无)|(?<=多)|(?<=少)|(?<=个)|(?<=独立)|(?<=上下文)|"
+    r"(?<=思考)|(?<=推理)|(?<=输出)|(?<=输入)|(?<=万)|(?<=千)|(?<=百万)|(?<=\d))"
+    r"\s*(?:个\s*|或更多\s*)?(?:代币|令牌)"
 )
 
 
@@ -121,9 +157,11 @@ def polish_technical_chinese(text: str) -> str:
     out = _LATEX_SUP3_RE.sub("³", out)
     out = _LATEX_TIMES_RE.sub("×", out)
     out = out.replace("[!", "").replace("](", " ").replace("...", "…")
+    out = out.replace("代理商", _DLR_DISTRIBUTOR_PLACEHOLDER)
     for wrong, right in _TERM_REPLACEMENTS:
         out = out.replace(wrong, right)
     out = _TOKEN_TERM_RE.sub(" Token", out)
+    out = out.replace(_DLR_DISTRIBUTOR_PLACEHOLDER, "代理商")
     out = _AGENT_JOIN_RE.sub(r"Agent \1", out)
     out = _README_JOIN_RE.sub(r"README \1", out)
     out = out.replace("。。", "。").replace(".。", "。")
@@ -140,6 +178,12 @@ def needs_chinese_translation(text: str) -> bool:
     cjk_cnt = len(_CJK_RE.findall(s))
     if cjk_cnt == 0:
         return ascii_cnt >= 10 and (" " in s or ascii_cnt >= 20)
+    if ":" in s or "：" in s:
+        tail = re.split(r"[:：]", s, maxsplit=1)[1]
+        tail_ascii = len(_ASCII_ALPHA_RE.findall(tail))
+        tail_cjk = len(_CJK_RE.findall(tail))
+        if tail_ascii >= 12 and tail_cjk < 4 and (cjk_cnt / max(1, ascii_cnt + cjk_cnt)) < 0.35:
+            return True
     if ascii_cnt < 20:
         return False
     return (cjk_cnt / max(1, ascii_cnt + cjk_cnt)) < 0.28
@@ -154,6 +198,7 @@ class ChineseTranslator:
 
     def __init__(self, fetcher: PublicFetchClient) -> None:
         self._fetcher = fetcher
+        self._mymemory_exhausted = False
 
     def _translate_via_gtx(self, text: str, deadline_monotonic: float) -> str | None:
         q = urllib.parse.quote(text[:1400])
@@ -161,13 +206,16 @@ class ChineseTranslator:
             "https://translate.googleapis.com/translate_a/single"
             f"?client=gtx&sl=auto&tl=zh-CN&dt=t&q={q}"
         )
-        for attempt in range(2):
+        is_live = getattr(self._fetcher, "_transport", None) is None
+        for attempt in range(3):
             if time.monotonic() >= deadline_monotonic:
                 return None
             try:
                 resp = self._fetcher.get(url, deadline_monotonic=deadline_monotonic)
                 if resp.status_code != 200:
-                    if resp.status_code >= 500 and attempt == 0:
+                    if (resp.status_code == 429 or resp.status_code >= 500) and attempt < 2:
+                        if is_live:
+                            time.sleep(0.6 * (attempt + 1))
                         continue
                     return None
                 data = json.loads(resp.text)
@@ -177,20 +225,27 @@ class ChineseTranslator:
                 joined = "".join(parts).strip()
                 return joined or None
             except Exception:
-                if attempt == 0:
+                if attempt < 2:
                     continue
                 return None
         return None
 
     def _translate_via_mymemory(self, text: str, deadline_monotonic: float) -> str | None:
+        # Guard against MyMemory's 480-char truncation or daily quota exhaustion
+        if self._mymemory_exhausted or "\n" in text or len(text) > 480:
+            return None
         params = urllib.parse.urlencode({"q": text[:480], "langpair": "en|zh-CN"})
         url = f"https://api.mymemory.translated.net/get?{params}"
         resp = self._fetcher.get(url, deadline_monotonic=deadline_monotonic)
+        if resp.status_code == 429:
+            self._mymemory_exhausted = True
+            return None
         if resp.status_code != 200:
             return None
         data = json.loads(resp.text)
         translated = str((data.get("responseData") or {}).get("translatedText") or "").strip()
         if not translated or "MYMEMORY WARNING" in translated.upper():
+            self._mymemory_exhausted = True
             return None
         return translated
 
@@ -198,13 +253,13 @@ class ChineseTranslator:
         if time.monotonic() >= deadline_monotonic:
             return None
         res = self._translate_via_gtx(text, deadline_monotonic)
-        if res:
+        if res and (not needs_chinese_translation(text) or _CJK_RE.search(res)):
             return res, "gtx"
-        if time.monotonic() >= deadline_monotonic:
+        if time.monotonic() >= deadline_monotonic or self._mymemory_exhausted:
             return None
         try:
             res = self._translate_via_mymemory(text, deadline_monotonic)
-            if res:
+            if res and (not needs_chinese_translation(text) or _CJK_RE.search(res)):
                 return res, "mymemory"
         except Exception:
             pass
@@ -229,8 +284,8 @@ class ChineseTranslator:
                     results[key] = polish_technical_chinese(cleaned)
                 continue
             thash = text_hash_key(cleaned)
-            cached = store.get_translation_cache(thash, _CACHE_LANG)
-            if cached is not None:
+            cached = store.get_translation_cache_any(thash, _COMPAT_CACHE_LANGS)
+            if cached is not None and _CJK_RE.search(cached):
                 results[key] = polish_technical_chinese(cached)
             else:
                 pending.append((key, thash, cleaned))
@@ -282,7 +337,7 @@ class ChineseTranslator:
         segments: list[str],
         deadline_monotonic: float,
     ) -> tuple[list[str], list[tuple[str, str, str]]] | None:
-        """Translate multiple short segments in one newline-joined call, falling back 1-by-1."""
+        """Translate multiple short segments without leaking untranslated English."""
         cache_writes: list[tuple[str, str, str]] = []
         if len(segments) == 1:
             out = self._fetch_translation(segments[0], deadline_monotonic)
@@ -290,6 +345,8 @@ class ChineseTranslator:
                 return None
             zh_text, provider = out
             polished = polish_technical_chinese(zh_text)
+            if needs_chinese_translation(segments[0]) and not _CJK_RE.search(polished):
+                return None
             cache_writes.append((text_hash_key(segments[0]), polished, provider))
             return [polished], cache_writes
 
@@ -298,7 +355,10 @@ class ChineseTranslator:
         if out is not None:
             zh_joined, provider = out
             lines = [ln.strip() for ln in zh_joined.splitlines() if ln.strip()]
-            if len(lines) == len(segments):
+            if len(lines) == len(segments) and all(
+                not needs_chinese_translation(src) or bool(_CJK_RE.search(ln))
+                for src, ln in zip(segments, lines, strict=True)
+            ):
                 polished_lines = [polish_technical_chinese(ln) for ln in lines]
                 cache_writes.append((text_hash_key(joined), "\n".join(polished_lines), provider))
                 for src_seg, zh_seg in zip(segments, polished_lines, strict=True):
@@ -308,15 +368,21 @@ class ChineseTranslator:
         # Fallback per segment if the provider merged newlines
         out_segments: list[str] = []
         any_ok = False
-        for seg in segments:
+        for seg_idx, seg in enumerate(segments):
             seg_out = self._fetch_translation(seg, deadline_monotonic)
             if seg_out is not None:
-                any_ok = True
                 p_seg = polish_technical_chinese(seg_out[0])
-                out_segments.append(p_seg)
-                cache_writes.append((text_hash_key(seg), p_seg, seg_out[1]))
-            else:
-                out_segments.append(polish_technical_chinese(seg))
+                if not needs_chinese_translation(seg) or _CJK_RE.search(p_seg):
+                    any_ok = True
+                    out_segments.append(p_seg)
+                    cache_writes.append((text_hash_key(seg), p_seg, seg_out[1]))
+                    continue
+            # Never pass untranslated English overview through as Chinese; drop failed feature stubs
+            if seg_idx == 0 and needs_chinese_translation(seg):
+                return None
+            out_segments.append(
+                "" if needs_chinese_translation(seg) else polish_technical_chinese(seg)
+            )
         if not any_ok:
             return None
         return out_segments, cache_writes
@@ -346,8 +412,8 @@ class ChineseTranslator:
                 if not needs_chinese_translation(txt):
                     slots[idx] = polish_technical_chinese(txt)
                     continue
-                cached = store.get_translation_cache(text_hash_key(txt), _CACHE_LANG)
-                if cached is not None:
+                cached = store.get_translation_cache_any(text_hash_key(txt), _COMPAT_CACHE_LANGS)
+                if cached is not None and _CJK_RE.search(cached):
                     slots[idx] = polish_technical_chinese(cached)
                 else:
                     need_idxs.append(idx)
@@ -356,10 +422,12 @@ class ChineseTranslator:
             # Check whole packed cache hit when >= 2 segments missed individually
             if len(need_texts) >= 2:
                 packed_key = "\n".join(t.replace("\n", " ").strip() for t in need_texts)
-                packed_hit = store.get_translation_cache(text_hash_key(packed_key), _CACHE_LANG)
+                packed_hit = store.get_translation_cache_any(
+                    text_hash_key(packed_key), _COMPAT_CACHE_LANGS
+                )
                 if packed_hit is not None:
                     lines = [ln.strip() for ln in packed_hit.splitlines() if ln.strip()]
-                    if len(lines) == len(need_texts):
+                    if len(lines) == len(need_texts) and all(_CJK_RE.search(ln) for ln in lines):
                         for idx, ln in zip(need_idxs, lines, strict=True):
                             slots[idx] = polish_technical_chinese(ln)
                         need_idxs = []
@@ -376,7 +444,7 @@ class ChineseTranslator:
             to_cache: list[tuple[str, str, str]] = []
             consecutive_failures = 0
 
-            with ThreadPoolExecutor(max_workers=5) as pool:
+            with ThreadPoolExecutor(max_workers=3) as pool:
                 fut_map = {
                     pool.submit(self._translate_packed_item, texts, deadline): (key, idxs)
                     for key, idxs, texts in pending
@@ -389,7 +457,7 @@ class ChineseTranslator:
                         out = None
                     if out is None:
                         consecutive_failures += 1
-                        if consecutive_failures >= 8:
+                        if consecutive_failures >= 12:
                             for rem in fut_map:
                                 rem.cancel()
                             break

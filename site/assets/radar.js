@@ -117,6 +117,24 @@
     const placed = [];
     const blipMap = new Map();
     const sideBtnMap = new Map();
+    const tooltipPos = (px, py) => {
+      let scaleX = 1;
+      let scaleY = 1;
+      if (typeof svg.getBoundingClientRect === "function") {
+        const rect = svg.getBoundingClientRect();
+        if (rect && rect.width > 0 && rect.height > 0) {
+          scaleX = rect.width / 860;
+          scaleY = rect.height / 720;
+        }
+      }
+      const xPx = px * scaleX;
+      const yPx = py * scaleY;
+      const maxLeft = Math.max(12, Math.round(860 * scaleX - 310));
+      return {
+        left: `${Math.round(Math.min(maxLeft, Math.max(12, xPx + 14)))}px`,
+        top: `${Math.round(Math.max(12, yPx - 18))}px`
+      };
+    };
 
     const setHighlight = (eid, active) => {
       const blip = blipMap.get(eid);
@@ -132,7 +150,8 @@
 
     QUADRANTS.forEach((q, sIdx) => {
       const qItems = buckets[q.key] || [];
-      qItems.forEach(({ ent, entry }) => {
+      const totalQ = Math.max(1, qItems.length);
+      qItems.forEach(({ ent, entry }, qIdx) => {
         const rIdx = Math.max(0, RING_ORDER.indexOf(ent.signal_tier));
         const innerR = rIdx === 0 ? 18 : ringRadii[rIdx - 1] + 10;
         const outerR = ringRadii[rIdx] - 10;
@@ -141,7 +160,9 @@
 
         const h1 = hashDeterministic(ent.entity_id + ":" + q.key + ":r");
         const h2 = hashDeterministic(ent.entity_id + ":" + q.key + ":a");
-        let r = innerR + h1 * Math.max(8, outerR - innerR);
+        const rankRatio = qIdx / totalQ;
+        const radialRatio = Math.min(0.95, Math.max(0.05, rankRatio * 0.7 + h1 * 0.3));
+        let r = innerR + radialRatio * Math.max(8, outerR - innerR);
         let a = startA + h2 * Math.max(0.1, endA - startA);
         let px = cx + Math.cos(a) * r;
         let py = cy + Math.sin(a) * r;
@@ -150,13 +171,19 @@
           const hit = placed.some((p) => ((p.x - px) ** 2 + (p.y - py) ** 2) < 280);
           if (!hit) break;
           a = startA + ((h2 + step * 0.17) % 1) * Math.max(0.1, endA - startA);
-          r = innerR + ((h1 + step * 0.23) % 1) * Math.max(8, outerR - innerR);
+          r = innerR + ((radialRatio + step * 0.19) % 1) * Math.max(8, outerR - innerR);
           px = cx + Math.cos(a) * r;
           py = cy + Math.sin(a) * r;
         }
         placed.push({ x: px, y: py, ent });
 
-        const g = svgEl(doc, "g", { style: "cursor:pointer" });
+        const labelTitle = (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title;
+        const g = svgEl(doc, "g", {
+          style: "cursor:pointer",
+          tabindex: "0",
+          role: "button",
+          "aria-label": `${q.shortLabel} ${RING_LABELS[ent.signal_tier] || ent.signal_tier}：${labelTitle}`
+        });
         const radius = ent.resonance_count >= 2 ? 7.5 : 5.5;
         if (ent.resonance_count >= 2) {
           g.appendChild(svgEl(doc, "circle", {
@@ -189,12 +216,12 @@
         g.appendChild(circle);
         blipMap.set(ent.entity_id, { g, focusRing });
 
-        g.addEventListener("mouseenter", () => {
+        const showBlipTooltip = () => {
           setHighlight(ent.entity_id, true);
           if (!tooltipEl) return;
           tooltipEl.replaceChildren();
           const t1 = doc.createElement("strong");
-          t1.textContent = (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title;
+          t1.textContent = labelTitle;
           const matchedNames = (ent.matched_domains || [])
             .slice(0, 2)
             .map((k) => domainNameMap.get(k) || k)
@@ -207,16 +234,28 @@
           tooltipEl.appendChild(t1);
           tooltipEl.appendChild(t2);
           tooltipEl.appendChild(t3);
-          tooltipEl.style.left = `${Math.min(580, Math.max(12, px + 14))}px`;
-          tooltipEl.style.top = `${Math.max(12, py - 18)}px`;
+          const pos = tooltipPos(px, py);
+          tooltipEl.style.left = pos.left;
+          tooltipEl.style.top = pos.top;
           tooltipEl.classList.remove("hidden");
-        });
-        g.addEventListener("mouseleave", () => {
+        };
+        const hideBlipTooltip = () => {
           setHighlight(ent.entity_id, false);
           if (tooltipEl) tooltipEl.classList.add("hidden");
-        });
+        };
+
+        g.addEventListener("mouseenter", showBlipTooltip);
+        g.addEventListener("mouseleave", hideBlipTooltip);
+        g.addEventListener("focus", showBlipTooltip);
+        g.addEventListener("blur", hideBlipTooltip);
         g.addEventListener("click", () => {
           if (onSelectEntity) onSelectEntity(ent);
+        });
+        g.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            if (typeof ev.preventDefault === "function") ev.preventDefault();
+            if (onSelectEntity) onSelectEntity(ent);
+          }
         });
         svg.appendChild(g);
       });

@@ -16,7 +16,7 @@ from tech_radar.adapters.http_fetch import PublicFetchClient
 from tech_radar.models import CanonicalEntity, CommunityEvidence, EntityType, Platform
 from tech_radar.storage.sqlite_store import SqliteStore
 
-EXTRACTOR_VERSION = "v5"
+EXTRACTOR_VERSION = "v6"
 
 _WS_RE = re.compile(r"\s+")
 _YAML_FM_RE = re.compile(r"^---\s*\n.*?\n---\s*(?:\n|$)", re.S)
@@ -200,6 +200,12 @@ _SENTENCE_NOISE_MARKERS = (
     "the real test is a bad one",
     "today's software serves humans",
     "tomorrow's users will be agents",
+    "arxivlabs",
+    "cornell university",
+    "subscribe to our newsletter",
+    "listen to the podcast",
+    "podcast episode",
+    "all rights reserved",
     "mit license",
     "apache 2.0 license",
     "zero subscriptions",
@@ -701,6 +707,14 @@ def extract_article_structured(html_text: str) -> StructuredContext:
 
     soup = BeautifulSoup(html_text, "html.parser")
 
+    # arXiv /abs/* pages hold the paper abstract cleanly inside blockquote.abstract
+    abs_block = soup.find("blockquote", class_="abstract")
+    if abs_block is not None:
+        raw_abs = abs_block.get_text(" ", strip=True)
+        raw_abs = re.sub(r"^Abstract\s*:\s*", "", raw_abs, flags=re.I).strip()
+        if len(raw_abs) >= 40:
+            return _extract_paper_structured(raw_abs)
+
     meta_desc = ""
     for attrs in ({"name": "description"}, {"property": "og:description"}):
         tag = soup.find("meta", attrs=attrs)
@@ -932,9 +946,33 @@ def _extract_paper_structured(abstract: str) -> StructuredContext:
     )
 
 
+_HF_TASK_ZH: dict[str, str] = {
+    "text-generation": "文本生成与指令推理",
+    "text2text-generation": "文本生成与改写",
+    "image-text-to-text": "视觉-语言多模态理解(VLM)",
+    "video-text-to-text": "视频多模态理解",
+    "any-to-any": "全模态交互生成",
+    "automatic-speech-recognition": "自动语音识别(ASR)",
+    "text-to-speech": "语音合成(TTS)",
+    "text-to-image": "文生图扩散生成",
+    "image-to-image": "图像编辑与重绘",
+    "image-to-video": "图生视频生成",
+    "text-to-video": "文生视频生成",
+    "image-to-3d": "单图 3D 重建与生成",
+    "text-to-3d": "文本生成 3D 资产",
+    "object-detection": "目标检测",
+    "image-segmentation": "图像分割",
+    "depth-estimation": "单目/多视角深度估计",
+    "feature-extraction": "向量表征与检索嵌入",
+    "sentence-similarity": "语义相似度与重排",
+    "robotics": "具身智能与机器人控制",
+    "reinforcement-learning": "强化学习策略控制",
+}
+
+
 def _extract_hf_meta_details(fallback_clean: str) -> tuple[str, list[str]]:
-    """Parse Task / Library / SDK / Tags metadata line into readable overview + features."""
-    task = ""
+    """Parse Task / Library / SDK / Tags metadata line into readable Chinese overview + features."""
+    raw_task = ""
     stack: list[str] = []
     tags: list[str] = []
     skip_tags = {
@@ -947,7 +985,7 @@ def _extract_hf_meta_details(fallback_clean: str) -> tuple[str, list[str]]:
     }
     for p in (x.strip() for x in fallback_clean.split("|") if x.strip()):
         if p.startswith("Task:"):
-            task = p.removeprefix("Task:").strip().replace("-", " ")
+            raw_task = p.removeprefix("Task:").strip().lower()
         elif p.startswith(("Library:", "SDK:")):
             val = p.split(":", 1)[1].strip()
             if val:
@@ -960,23 +998,20 @@ def _extract_hf_meta_details(fallback_clean: str) -> tuple[str, list[str]]:
                 if t and ":" not in t and t.lower() not in skip_tags
             ][:5]
 
+    task_zh = _HF_TASK_ZH.get(raw_task, raw_task.replace("-", " ") if raw_task else "")
     feats: list[str] = []
-    if task:
-        feats.append(f"核心任务：{task}")
+    if task_zh:
+        feats.append(f"核心任务：{task_zh}")
     if stack:
-        feats.append(f"运行栈 / 框架：{' / '.join(stack)}")
+        feats.append(f"运行框架 / SDK：{' / '.join(stack)}")
     if tags:
         feats.append(f"关键能力标签：{', '.join(tags[:4])}")
-    return task, feats
+    return task_zh, feats
 
 
 def _humanize_hf_structured(ent: CanonicalEntity, fallback_clean: str) -> StructuredContext:
-    """Create clean overview + features when Hugging Face Model/Space lacks a readable card."""
-    kind = (
-        "interactive AI Space application"
-        if ent.entity_type == EntityType.SPACE
-        else "open-weight AI model"
-    )
+    """Create native-Chinese overview + features when Hugging Face item lacks a prose card."""
+    is_space = ent.entity_type == EntityType.SPACE
     meta_prefixes = ("Task:", "SDK:", "Tags:", "Library:")
     if not fallback_clean.startswith(meta_prefixes) and len(fallback_clean) >= 24:
         ov = trim_sentence(fallback_clean, 180)
@@ -987,16 +1022,91 @@ def _humanize_hf_structured(ent: CanonicalEntity, fallback_clean: str) -> Struct
             core_excerpt=ov,
         )
 
-    task, meta_feats = _extract_hf_meta_details(fallback_clean)
-    ov_parts = [f"Trending Hugging Face {kind}"]
-    if task:
-        ov_parts.append(f"for {task}")
-    overview = " ".join(ov_parts) + "."
+    task_zh, meta_feats = _extract_hf_meta_details(fallback_clean)
+    feats = list(meta_feats)
+    if ent.base_model:
+        if ent.base_model_relation == "quantized":
+            lineage_txt = f"衍生量化/打包版本：基于 {ent.base_model}"
+        else:
+            lineage_txt = f"模型血缘：基于 {ent.base_model} 微调/适配"
+        if lineage_txt not in feats:
+            feats.insert(0, lineage_txt)
+
+    likes = int(ent.metrics.get("likes", 0.0))
+    downloads = int(ent.metrics.get("downloads", 0.0))
+    if likes > 0 or downloads > 0:
+        stat_bits: list[str] = []
+        if likes > 0:
+            stat_bits.append(f"社区喜欢 {likes:,}")
+        if downloads > 0:
+            stat_bits.append(f"近期下载 {downloads:,}")
+        feats.append(f"Hub 热度与采纳：{' · '.join(stat_bits)}")
+
+    if is_space:
+        ov = f"Hugging Face 热门交互式 AI 应用（Space），聚焦{task_zh or '多模态与智能体体验'}。"
+    elif ent.base_model_relation == "quantized" and ent.base_model:
+        ov = f"基于 {ent.base_model} 的社区量化/边缘部署衍生模型，适配本地与端侧低显存推理。"
+    elif task_zh:
+        ov = f"Hugging Face 热门开源权重模型，主打{task_zh}能力。"
+    else:
+        ov = "Hugging Face 热门开源权重模型，支持本地推理部署与二次微调。"
+
     return StructuredContext(
-        deep_text=fallback_clean[:1200] or overview,
-        overview=overview,
-        features=meta_feats[:3],
-        core_excerpt=_compose_excerpt(overview, meta_feats[:3]),
+        deep_text=fallback_clean[:1200] or ov,
+        overview=ov,
+        features=feats[:3],
+        core_excerpt=_compose_excerpt(ov, feats[:3]),
+    )
+
+
+def synthesize_local_structured(ent: CanonicalEntity) -> StructuredContext:
+    """Zero-HTTP deterministic structuring fallback for entities outside network budget."""
+    fallback_clean = clean_rss_boilerplate(ent.description)
+    if ent.entity_type == EntityType.PAPER:
+        return _extract_paper_structured(ent.description or ent.title)
+    if ent.entity_type in {EntityType.MODEL, EntityType.SPACE}:
+        return _humanize_hf_structured(ent, fallback_clean)
+    if ent.entity_type == EntityType.REPO:
+        ov, feats = _extract_repo_lead_structured(fallback_clean)
+        if not ov:
+            ov = trim_sentence(clean_rss_boilerplate(ent.title), 180)
+        if not feats and ent.language:
+            lic = (
+                f" · {ent.license_name} 协议"
+                if ent.license_name and ent.license_name.upper() != "NOASSERTION"
+                else ""
+            )
+            feats = [f"开源项目 · 主力语言 {ent.language}{lic}"]
+        elif not feats:
+            comm = _format_community_feature(ent)
+            if comm:
+                feats = [comm]
+        return StructuredContext(
+            deep_text=fallback_clean[:1200] or ov,
+            overview=ov,
+            features=feats[:3],
+            core_excerpt=_compose_excerpt(ov, feats[:3]),
+        )
+    sents = (
+        _filter_clean_sentences(fallback_clean)
+        if (fallback_clean and not fallback_clean.lower().startswith("tags:"))
+        else []
+    )
+    ov = (
+        trim_sentence(sents[0], 180)
+        if sents
+        else trim_sentence(clean_rss_boilerplate(ent.title), 180)
+    )
+    feats = [trim_sentence(s, 145) for s in sents[1:4] if not _is_near_duplicate(s, [ov])]
+    if not feats:
+        comm = _format_community_feature(ent)
+        if comm:
+            feats = [comm]
+    return StructuredContext(
+        deep_text=fallback_clean[:1200] or ov,
+        overview=ov,
+        features=feats[:3],
+        core_excerpt=_compose_excerpt(ov, feats[:3]),
     )
 
 

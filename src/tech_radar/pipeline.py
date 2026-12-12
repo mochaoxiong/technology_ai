@@ -14,11 +14,18 @@ from zoneinfo import ZoneInfo
 from tech_radar.adapters.content_enricher import (
     DeepContentEnricher,
     clean_rss_boilerplate,
+    synthesize_local_structured,
     trim_sentence,
 )
 from tech_radar.adapters.http_fetch import PublicFetchClient, sanitize_error_text
 from tech_radar.adapters.llm_client import LlmBudgetExceededError, LlmClient, LlmFatalError
-from tech_radar.adapters.translator import ChineseTranslator
+from tech_radar.adapters.translator import (
+    _COMPAT_CACHE_LANGS,
+    ChineseTranslator,
+    needs_chinese_translation,
+    polish_technical_chinese,
+    text_hash_key,
+)
 from tech_radar.adapters.webhook_client import WebhookClient
 from tech_radar.config import AppConfig, PublishGateConfig
 from tech_radar.display.markdown_report import render_markdown_report
@@ -244,8 +251,9 @@ def _select_llm_candidates(
     picked: list[CanonicalEntity] = []
     seen: set[str] = set()
 
-    # 1. Global boards first (Top 30 across Rising / Hot / Latest / Future round-robin)
-    for idx in range(30):
+    # 1. Global boards first (all board entries across Rising / Hot / Latest / Future round-robin)
+    max_board_len = max((len(boards[k]) for k in ("rising", "hot", "latest", "future")), default=0)
+    for idx in range(max_board_len):
         for bkey in ("rising", "hot", "latest", "future"):
             blist = boards[bkey]
             if idx < len(blist):
@@ -279,7 +287,7 @@ def _select_llm_candidates(
                 added_for_ch += 1
                 if len(picked) >= limit:
                     return picked
-                if added_for_ch >= 4:
+                if added_for_ch >= 8:
                     break
 
     return picked
@@ -492,16 +500,21 @@ def run_pipeline(
             if checkpoint_in is not None:
                 import_checkpoint(store, checkpoint_in)
 
+            owned_fetcher: PublicFetchClient | None = None
             if collectors is None:
-                fetcher = PublicFetchClient(
+                owned_fetcher = PublicFetchClient(
                     allow_proxy_env=cfg.secrets.allow_proxy_env,
                     github_token=cfg.secrets.github_token,
                 )
-                active_collectors = build_default_collectors(cfg, fetcher)
+                active_collectors = build_default_collectors(cfg, owned_fetcher)
             else:
                 active_collectors = collectors
 
-            raw_results = _run_collectors_concurrent(active_collectors, now_utc)
+            try:
+                raw_results = _run_collectors_concurrent(active_collectors, now_utc)
+            finally:
+                if owned_fetcher is not None:
+                    owned_fetcher.close()
             source_runs = [
                 SourceRunStatus(
                     source_name=r.source_name,
@@ -594,21 +607,26 @@ def run_pipeline(
 
             if do_deep:
                 active_enricher = content_enricher
+                owned_enrich_fetcher: PublicFetchClient | None = None
                 if active_enricher is None:
-                    enrich_fetcher = PublicFetchClient(
+                    owned_enrich_fetcher = PublicFetchClient(
                         allow_proxy_env=cfg.secrets.allow_proxy_env,
                         max_bytes=512 * 1024,
                         request_timeout=8.0,
                         max_retries=0,
                     )
-                    active_enricher = DeepContentEnricher(enrich_fetcher)
-                d_res = active_enricher.enrich_candidates(
-                    candidates=candidates,
-                    store=store,
-                    as_of_utc=now_utc,
-                    deadline_seconds=cfg.scoring.content_enrich.deadline_seconds,
-                    cache_hours=cfg.scoring.content_enrich.cache_hours,
-                )
+                    active_enricher = DeepContentEnricher(owned_enrich_fetcher)
+                try:
+                    d_res = active_enricher.enrich_candidates(
+                        candidates=candidates,
+                        store=store,
+                        as_of_utc=now_utc,
+                        deadline_seconds=cfg.scoring.content_enrich.deadline_seconds,
+                        cache_hours=cfg.scoring.content_enrich.cache_hours,
+                    )
+                finally:
+                    if owned_enrich_fetcher is not None:
+                        owned_enrich_fetcher.close()
                 deep_text_by_id = d_res.deep_text_by_id
                 core_excerpt_by_id = d_res.core_excerpt_by_id
                 overview_by_id = d_res.overview_by_id
@@ -616,12 +634,21 @@ def run_pipeline(
                 deep_fetched_count = d_res.fetched_count
             else:
                 for ent in candidates:
-                    cleaned = clean_rss_boilerplate(ent.description or ent.title)
-                    if cleaned:
-                        core_excerpt_by_id[ent.entity_id] = trim_sentence(cleaned, 460)
-                        deep_text_by_id[ent.entity_id] = cleaned[:1600]
-                        overview_by_id[ent.entity_id] = trim_sentence(cleaned, 180)
-                        features_by_id[ent.entity_id] = []
+                    ctx = synthesize_local_structured(ent)
+                    if ctx.overview or ctx.core_excerpt:
+                        core_excerpt_by_id[ent.entity_id] = ctx.core_excerpt
+                        deep_text_by_id[ent.entity_id] = ctx.deep_text
+                        overview_by_id[ent.entity_id] = ctx.overview
+                        features_by_id[ent.entity_id] = ctx.features
+
+            # Zero-HTTP deterministic structuring for remaining non-candidate entities
+            for ent in ident.entities:
+                if ent.entity_id not in overview_by_id:
+                    ctx = synthesize_local_structured(ent)
+                    if ctx.overview or ctx.core_excerpt:
+                        core_excerpt_by_id[ent.entity_id] = ctx.core_excerpt
+                        overview_by_id[ent.entity_id] = ctx.overview
+                        features_by_id[ent.entity_id] = ctx.features
 
             llm_presentations: dict[str, LlmPresentation] = {}
             exec_brief: ExecutiveBrief | None = None
@@ -663,14 +690,15 @@ def run_pipeline(
             zh_features_by_id: dict[str, list[str]] = {}
             if do_translate:
                 active_translator = translator
+                owned_trans_fetcher: PublicFetchClient | None = None
                 if active_translator is None:
-                    trans_fetcher = PublicFetchClient(
+                    owned_trans_fetcher = PublicFetchClient(
                         allow_proxy_env=cfg.secrets.allow_proxy_env,
                         max_bytes=256 * 1024,
                         request_timeout=8.0,
                         max_retries=0,
                     )
-                    active_translator = ChineseTranslator(trans_fetcher)
+                    active_translator = ChineseTranslator(owned_trans_fetcher)
                 structured_to_translate: dict[str, tuple[str, list[str]]] = {}
                 for ent in candidates:
                     if ent.entity_id in llm_presentations:
@@ -681,19 +709,59 @@ def run_pipeline(
                     feats = features_by_id.get(ent.entity_id) or []
                     if ov or feats:
                         structured_to_translate[ent.entity_id] = (ov, feats)
-                if structured_to_translate:
-                    zh_struct = active_translator.translate_structured_batch(
-                        items=structured_to_translate,
-                        store=store,
-                        now_utc=now_utc,
-                        deadline_seconds=cfg.scoring.content_enrich.translate_deadline_seconds,
+                try:
+                    if structured_to_translate:
+                        zh_struct = active_translator.translate_structured_batch(
+                            items=structured_to_translate,
+                            store=store,
+                            now_utc=now_utc,
+                            deadline_seconds=cfg.scoring.content_enrich.translate_deadline_seconds,
+                        )
+                        for eid, (zh_ov, zh_feats) in zh_struct.items():
+                            zh_overview_by_id[eid] = zh_ov
+                            zh_features_by_id[eid] = zh_feats
+                            combined = (
+                                f"{zh_ov} {'；'.join(zh_feats)}".strip() if zh_feats else zh_ov
+                            )
+                            if combined:
+                                zh_excerpt_by_id[eid] = trim_sentence(combined, 420)
+                finally:
+                    if owned_trans_fetcher is not None:
+                        owned_trans_fetcher.close()
+
+            # Zero-network SQLite translation cache & native Chinese pass for remaining entities
+            for ent in ident.entities:
+                if ent.entity_id in llm_presentations or ent.entity_id in zh_overview_by_id:
+                    continue
+                ov = overview_by_id.get(ent.entity_id, "")
+                feats = features_by_id.get(ent.entity_id, [])
+                if not ov:
+                    continue
+                zh_ov = ""
+                if not needs_chinese_translation(ov):
+                    zh_ov = polish_technical_chinese(ov)
+                else:
+                    cached_ov = store.get_translation_cache_any(
+                        text_hash_key(ov), _COMPAT_CACHE_LANGS
                     )
-                    for eid, (zh_ov, zh_feats) in zh_struct.items():
-                        zh_overview_by_id[eid] = zh_ov
-                        zh_features_by_id[eid] = zh_feats
-                        combined = f"{zh_ov} {'；'.join(zh_feats)}".strip() if zh_feats else zh_ov
-                        if combined:
-                            zh_excerpt_by_id[eid] = trim_sentence(combined, 420)
+                    if cached_ov:
+                        zh_ov = polish_technical_chinese(cached_ov)
+                if not zh_ov:
+                    continue
+                zh_feats: list[str] = []
+                for ft in feats:
+                    if not needs_chinese_translation(ft):
+                        zh_feats.append(polish_technical_chinese(ft))
+                    else:
+                        cached_ft = store.get_translation_cache_any(
+                            text_hash_key(ft), _COMPAT_CACHE_LANGS
+                        )
+                        if cached_ft:
+                            zh_feats.append(polish_technical_chinese(cached_ft))
+                zh_overview_by_id[ent.entity_id] = zh_ov
+                zh_features_by_id[ent.entity_id] = zh_feats
+                combined = f"{zh_ov} {'；'.join(zh_feats)}".strip() if zh_feats else zh_ov
+                zh_excerpt_by_id[ent.entity_id] = trim_sentence(combined, 420)
 
             llm_telemetry = llm_telemetry.model_copy(
                 update={

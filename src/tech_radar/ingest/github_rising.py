@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 import urllib.parse
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from tech_radar.adapters.http_fetch import PublicFetchClient, sanitize_error_text
@@ -22,12 +23,21 @@ class GitHubRisingCollector(SourceCollector):
     name = "github_rising"
     platform = Platform.GITHUB
 
-    def __init__(self, fetcher: PublicFetchClient, config: GitHubRisingConfig) -> None:
+    def __init__(
+        self,
+        fetcher: PublicFetchClient,
+        config: GitHubRisingConfig,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleeper: Callable[[float], None] = time.sleep,
+    ) -> None:
         super().__init__(fetcher)
         self._config = config
+        self._clock = clock
+        self._sleep = sleeper
 
     def collect(self, as_of_utc: datetime) -> SourceResult:
-        start_mono = time.monotonic()
+        start_mono = self._clock()
         if not self._config.enabled:
             return SourceResult(
                 source_name=self.name,
@@ -45,11 +55,22 @@ class GitHubRisingCollector(SourceCollector):
         rate_limited = 0
         schema_changed = 0
         errors: list[str] = []
+        has_token = bool(getattr(self._fetcher, "_github_token", None))
+        min_gap = 0.25 if has_token else max(0.0, float(self._config.min_interval_seconds))
+        last_req_at: float | None = None
 
-        for qcfg in self._config.queries:
-            if time.monotonic() >= deadline:
+        for q_idx, qcfg in enumerate(self._config.queries):
+            now_m = self._clock()
+            if now_m >= deadline:
                 errors.append("deadline reached")
                 break
+            if last_req_at is not None and min_gap > 0:
+                wait_s = min_gap - (now_m - last_req_at)
+                if wait_s > 0:
+                    if now_m + wait_s >= deadline:
+                        errors.append("deadline reached during rate-limit pacing")
+                        break
+                    self._sleep(wait_s)
             full_q = f"{qcfg.q} created:>={cutoff} stars:>={self._config.min_stars}"
             params = urllib.parse.urlencode(
                 {
@@ -61,6 +82,7 @@ class GitHubRisingCollector(SourceCollector):
             )
             url = f"https://api.github.com/search/repositories?{params}"
             headers = {"Accept": "application/vnd.github+json"}
+            last_req_at = self._clock()
             try:
                 resp = self._fetcher.get(url, headers=headers, deadline_monotonic=deadline)
             except Exception as exc:
@@ -136,6 +158,20 @@ class GitHubRisingCollector(SourceCollector):
                 )
                 if ghid not in by_ghid:
                     by_ghid[ghid] = rec
+
+            # Proactive quota guard using x-ratelimit-remaining / x-ratelimit-reset
+            rem_hdr = resp.headers.get("x-ratelimit-remaining")
+            if rem_hdr == "0" and q_idx + 1 < len(self._config.queries):
+                reset_hdr = resp.headers.get("x-ratelimit-reset")
+                waited = False
+                if reset_hdr and reset_hdr.isdigit():
+                    wait_reset = max(0.5, float(int(reset_hdr)) - time.time() + 0.5)
+                    if wait_reset <= 12.0 and (self._clock() + wait_reset + 2.0) < deadline:
+                        self._sleep(wait_reset)
+                        waited = True
+                if not waited:
+                    errors.append("rate-limit quota exhausted (x-ratelimit-remaining=0)")
+                    break
 
         records = list(by_ghid.values())
         if queries_ok == 0:

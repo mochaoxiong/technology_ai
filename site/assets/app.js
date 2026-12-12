@@ -1,11 +1,30 @@
 (function (global) {
   "use strict";
 
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
   const TIER_LABELS = {
     deep_eval: "重点评估",
     track: "持续跟踪",
     watch: "早期观察",
     horizon: "远期风向"
+  };
+
+  const ENTITY_TYPE_LABELS = {
+    repo: "开源项目",
+    model: "开源模型",
+    paper: "研究论文",
+    space: "AI Space",
+    article: "工程博客/发版",
+    discussion: "社区讨论",
+    post: "社交动态"
+  };
+
+  const RELATION_LABELS = {
+    references_repo: "关联代码仓",
+    referenced_by_paper: "被论文引用",
+    referenced_by_article: "关联工程文章",
+    discusses: "讨论指向"
   };
 
   const PLATFORM_NAMES = {
@@ -29,6 +48,7 @@
   ];
 
   const BOOKMARKS_KEY = "techpulse_bookmarks_v1";
+  const BOOKMARK_SNAPSHOTS_KEY = "techpulse_bookmark_snapshots_v1";
   const PREFS_KEY = "techpulse_prefs_v1";
   const DEFAULT_CUSTOM_WEIGHTS = {
     hotness: 35,
@@ -61,6 +81,7 @@
       explorerPageSize: 50,
       rankMode: "default",
       compareMode: "auto_7d",
+      theme: null,
       customWeights: { ...DEFAULT_CUSTOM_WEIGHTS }
     };
     try {
@@ -77,6 +98,7 @@
           : defaults.explorerPageSize,
         rankMode: typeof parsed.rankMode === "string" ? parsed.rankMode : defaults.rankMode,
         compareMode: typeof parsed.compareMode === "string" ? parsed.compareMode : defaults.compareMode,
+        theme: parsed.theme === "dark" || parsed.theme === "light" ? parsed.theme : null,
         customWeights: sanitizeWeights(parsed.customWeights)
       };
     } catch (_e) {
@@ -92,10 +114,41 @@
         explorerPageSize: state.explorerPageSize,
         rankMode: state.rankMode,
         compareMode: state.compareMode,
+        theme: state.theme || null,
         customWeights: state.customWeights
       }));
     } catch (_e) {
       /* ignore sandbox errors */
+    }
+  }
+
+  function loadBookmarkSnapshots() {
+    try {
+      if (!global.localStorage) return new Map();
+      const raw = global.localStorage.getItem(BOOKMARK_SNAPSHOTS_KEY);
+      if (!raw) return new Map();
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return new Map();
+      return new Map(Object.entries(parsed));
+    } catch (_e) {
+      return new Map();
+    }
+  }
+
+  function saveBookmarkSnapshots(snapMap) {
+    try {
+      if (!global.localStorage) return;
+      const obj = {};
+      let count = 0;
+      snapMap.forEach((val, key) => {
+        if (count < 200) {
+          obj[key] = val;
+          count += 1;
+        }
+      });
+      global.localStorage.setItem(BOOKMARK_SNAPSHOTS_KEY, JSON.stringify(obj));
+    } catch (_e) {
+      /* ignore quota errors */
     }
   }
 
@@ -268,6 +321,7 @@
   }
 
   function pickStructuredSummary(ent) {
+    const detTakeaway = (ent.engineering_takeaway || "").trim();
     if (ent.llm && (ent.llm.zh_overview || ent.llm.zh_summary)) {
       const ov = (ent.llm.zh_overview || ent.llm.zh_summary || "").trim();
       const feats = Array.isArray(ent.llm.zh_features)
@@ -276,7 +330,7 @@
       return {
         overview: ov,
         features: feats.slice(0, 3),
-        takeaway: (ent.llm.manufacturing_takeaway || "").trim()
+        takeaway: (ent.llm.manufacturing_takeaway || "").trim() || detTakeaway
       };
     }
     const zhOv = (ent.zh_overview || "").trim();
@@ -287,7 +341,7 @@
       return {
         overview: zhOv || pickDescriptionText(ent),
         features: zhFeats.slice(0, 3),
-        takeaway: ""
+        takeaway: detTakeaway
       };
     }
     const ov = (ent.overview || "").trim();
@@ -298,10 +352,53 @@
       return {
         overview: ov || pickDescriptionText(ent),
         features: feats.slice(0, 3),
-        takeaway: ""
+        takeaway: detTakeaway
       };
     }
-    return { overview: pickDescriptionText(ent), features: [], takeaway: "" };
+    return { overview: pickDescriptionText(ent), features: [], takeaway: detTakeaway };
+  }
+
+  function createSparklineSvg(doc, values, opts) {
+    if (!Array.isArray(values) || values.length < 2) return null;
+    const nums = values.map(Number).filter((n) => Number.isFinite(n));
+    if (nums.length < 2) return null;
+    const o = opts || {};
+    const w = o.width || 62;
+    const h = o.height || 18;
+    const pad = o.pad || 2;
+    const minV = Math.min(...nums);
+    const maxV = Math.max(...nums);
+    const span = maxV - minV;
+    const pts = nums.map((val, idx) => {
+      const x = pad + (idx / Math.max(1, nums.length - 1)) * (w - pad * 2);
+      const y = span > 0
+        ? h - pad - ((val - minV) / span) * (h - pad * 2)
+        : h / 2;
+      return [x, y];
+    });
+    const strokeColor = o.color || (nums[nums.length - 1] >= nums[0] ? "var(--green)" : "var(--amber)");
+    const svg = doc.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.setAttribute("width", String(w));
+    svg.setAttribute("height", String(h));
+    svg.setAttribute("class", o.className || "signal-sparkline");
+    svg.setAttribute("aria-hidden", "true");
+    const polyline = doc.createElementNS(SVG_NS, "polyline");
+    polyline.setAttribute("fill", "none");
+    polyline.setAttribute("stroke", strokeColor);
+    polyline.setAttribute("stroke-width", String(o.strokeWidth || 1.6));
+    polyline.setAttribute("stroke-linecap", "round");
+    polyline.setAttribute("stroke-linejoin", "round");
+    polyline.setAttribute("points", pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "));
+    svg.appendChild(polyline);
+    const last = pts[pts.length - 1];
+    const dot = doc.createElementNS(SVG_NS, "circle");
+    dot.setAttribute("cx", last[0].toFixed(1));
+    dot.setAttribute("cy", last[1].toFixed(1));
+    dot.setAttribute("r", String(o.dotRadius || 2.1));
+    dot.setAttribute("fill", strokeColor);
+    svg.appendChild(dot);
+    return svg;
   }
 
   function computeCustomScore(ent, weights) {
@@ -449,18 +546,33 @@
   function computeRankDiffMap(currentEntries, compareEntries) {
     const prevById = new Map();
     (compareEntries || []).forEach((item, idx) => {
-      if (item && item.entity_id && !prevById.has(item.entity_id)) {
-        prevById.set(item.entity_id, {
-          rank: item.rank || (idx + 1),
-          entity: item.entity || null
-        });
+      if (!item || !item.entity_id) return;
+      const rec = {
+        rank: item.rank || (idx + 1),
+        entity: item.entity || null
+      };
+      if (!prevById.has(item.entity_id)) {
+        prevById.set(item.entity_id, rec);
+      }
+      if (item.entity && item.entity.slug_alias && !prevById.has(item.entity.slug_alias)) {
+        prevById.set(item.entity.slug_alias, rec);
+      }
+      if (item.entity && item.entity.entity_type === "repo" && item.entity.title && item.entity.title.includes("/")) {
+        const legacyKey = `repo:slug:${String(item.entity.title).trim().toLowerCase()}`;
+        if (!prevById.has(legacyKey)) prevById.set(legacyKey, rec);
       }
     });
     const map = new Map();
     (currentEntries || []).forEach((item, idx) => {
       if (!item || !item.entity_id) return;
       const currRank = item.rank || (idx + 1);
-      const prev = prevById.get(item.entity_id);
+      let prev = prevById.get(item.entity_id);
+      if (!prev && item.entity && item.entity.slug_alias) {
+        prev = prevById.get(item.entity.slug_alias);
+      }
+      if (!prev && item.entity && item.entity.entity_type === "repo" && item.entity.title && item.entity.title.includes("/")) {
+        prev = prevById.get(`repo:slug:${String(item.entity.title).trim().toLowerCase()}`);
+      }
       if (!prev) {
         map.set(item.entity_id, {
           currRank,
@@ -496,17 +608,33 @@
     const mfgOnly = Boolean(opts.mfgOnly);
     const onlyResonance = Boolean(opts.onlyResonance);
     const onlyBookmarks = Boolean(opts.onlyBookmarks);
+    const entityTypeFilter = opts.entityTypeFilter || "all";
     const bookmarksSet = opts.bookmarksSet || null;
+    const bookmarkSnapshots = opts.bookmarkSnapshots || null;
     const query = (opts.query || "").trim();
     const rankMode = opts.rankMode || "default";
     const customWeights = sanitizeWeights(opts.customWeights);
 
-    const byId = new Map((bundle.entities || []).map((e) => [e.entity_id, e]));
+    const entityList = (bundle.entities || []).slice();
+    const byId = new Map(entityList.map((e) => [e.entity_id, e]));
+    if ((activeChannel === "__bookmarks__" || onlyBookmarks) && bookmarksSet && bookmarkSnapshots) {
+      bookmarksSet.forEach((eid) => {
+        if (!byId.has(eid) && bookmarkSnapshots.has(eid)) {
+          const snap = bookmarkSnapshots.get(eid);
+          if (snap && snap.entity_id) {
+            byId.set(eid, snap);
+            entityList.push(snap);
+          }
+        }
+      });
+    }
+
     if (
       activeChannel === "all"
       && !mfgOnly
       && !onlyResonance
       && !onlyBookmarks
+      && entityTypeFilter === "all"
       && !query
       && rankMode === "default"
       && bundle.boards
@@ -534,9 +662,10 @@
       });
     }
 
-    const pool = (bundle.entities || []).filter((e) => {
+    const pool = entityList.filter((e) => {
       if (e.is_excluded) return false;
       if (!matchesChannel(e, activeChannel, bookmarksSet)) return false;
+      if (entityTypeFilter !== "all" && e.entity_type !== entityTypeFilter) return false;
       if (activeChannel === "all") {
         const m = e.metrics || {};
         const eligibleAll = boardEntityIds.has(e.entity_id)
@@ -670,6 +799,7 @@
     const bookmarksSet = opts.bookmarksSet || null;
     const onToggleBookmark = opts.onToggleBookmark || null;
     const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
+    const byId = new Map((bundle.entities || []).map((e) => [e.entity_id, e]));
     const drawer = doc.getElementById("detail-drawer");
     const backdrop = doc.getElementById("drawer-backdrop");
     const titleEl = doc.getElementById("drawer-title");
@@ -681,9 +811,19 @@
 
     const summary = pickStructuredSummary(ent);
     const actionsRow = createEl(doc, "div", "drawer-actions");
+    const safeTargetUrl = safeExternalUrl(ent.target_url);
     const safeUrl = safeExternalUrl(ent.url);
+    if (safeTargetUrl && safeTargetUrl !== safeUrl) {
+      const targetVisit = createEl(doc, "a", "btn-primary", "打开目标项目/原文 ↗");
+      targetVisit.setAttribute("href", safeTargetUrl);
+      targetVisit.setAttribute("target", "_blank");
+      targetVisit.setAttribute("rel", "noopener noreferrer");
+      actionsRow.appendChild(targetVisit);
+    }
     if (safeUrl) {
-      const visit = createEl(doc, "a", "btn-primary", "访问原文 ↗");
+      const visitCls = (safeTargetUrl && safeTargetUrl !== safeUrl) ? "btn-ghost" : "btn-primary";
+      const visitLbl = (safeTargetUrl && safeTargetUrl !== safeUrl) ? "查看源帖/出处 ↗" : "访问原文 ↗";
+      const visit = createEl(doc, "a", visitCls, visitLbl);
       visit.setAttribute("href", safeUrl);
       visit.setAttribute("target", "_blank");
       visit.setAttribute("rel", "noopener noreferrer");
@@ -763,6 +903,28 @@
 
     const velSec = createEl(doc, "div", "drawer-section");
     velSec.appendChild(createEl(doc, "h4", "", "指标与溯源审计"));
+    if (Array.isArray(ent.metric_history) && ent.metric_history.length >= 2) {
+      const hist = ent.metric_history.map(Number).filter((n) => Number.isFinite(n));
+      if (hist.length >= 2) {
+        const sparkBox = createEl(doc, "div", "drawer-sparkline-box");
+        const metaCol = createEl(doc, "div", "drawer-sparkline-meta");
+        const diffVal = Math.round(hist[hist.length - 1] - hist[0]);
+        const sign = diffVal > 0 ? "+" : "";
+        metaCol.appendChild(createEl(doc, "span", "drawer-stat-label", `近 ${hist.length} 个观测日轨迹`));
+        metaCol.appendChild(
+          createEl(
+            doc,
+            "span",
+            "drawer-stat-val",
+            `${Math.round(hist[0]).toLocaleString()} → ${Math.round(hist[hist.length - 1]).toLocaleString()} (${sign}${diffVal.toLocaleString()})`
+          )
+        );
+        sparkBox.appendChild(metaCol);
+        const bigSpark = createSparklineSvg(doc, hist, { width: 140, height: 34, dotRadius: 2.6, strokeWidth: 2 });
+        if (bigSpark) sparkBox.appendChild(bigSpark);
+        velSec.appendChild(sparkBox);
+      }
+    }
     const grid = createEl(doc, "div", "drawer-meta-grid");
     const statItems = [
       ["热度 / 优先级", `${ent.hotness_score} / ${TIER_LABELS[ent.signal_tier] || ent.signal_tier}`],
@@ -821,9 +983,33 @@
     if (ent.relations && ent.relations.length > 0) {
       const relSec = createEl(doc, "div", "drawer-section");
       relSec.appendChild(createEl(doc, "h4", "", "关联实体"));
+      const relList = createEl(doc, "div", "relation-list");
       ent.relations.forEach((rel) => {
-        relSec.appendChild(createEl(doc, "div", "", `${rel.relation} -> ${rel.target_entity_id}`));
+        const row = createEl(doc, "div", "relation-row");
+        const relLabel = RELATION_LABELS[rel.relation] || rel.relation;
+        row.appendChild(createEl(doc, "span", "pill pill-neutral", relLabel));
+        const targetEnt = byId.get(rel.target_entity_id);
+        if (targetEnt) {
+          const jumpBtn = createEl(
+            doc,
+            "button",
+            "relation-jump-btn",
+            (targetEnt.llm && targetEnt.llm.zh_title) ? targetEnt.llm.zh_title : targetEnt.title
+          );
+          jumpBtn.type = "button";
+          jumpBtn.addEventListener("click", () => {
+            openEntityDrawer(doc, bundle, targetEnt, opts);
+          });
+          row.appendChild(jumpBtn);
+        } else if (rel.target_entity_id.startsWith("repo:slug:")) {
+          const slug = rel.target_entity_id.slice("repo:slug:".length);
+          row.appendChild(createSafeLinkOrSpan(doc, slug, `https://github.com/${slug}`, "signal-title"));
+        } else {
+          row.appendChild(createEl(doc, "span", "", rel.target_entity_id));
+        }
+        relList.appendChild(row);
       });
+      relSec.appendChild(relList);
       bodyEl.appendChild(relSec);
     }
 
@@ -840,6 +1026,10 @@
 
     drawer.classList.remove("hidden");
     if (backdrop) backdrop.classList.remove("hidden");
+    const closeBtn = doc.getElementById("drawer-close");
+    if (closeBtn && typeof closeBtn.focus === "function") {
+      closeBtn.focus();
+    }
   }
 
   function applyBoardViewMode(doc, boardView) {
@@ -951,9 +1141,12 @@
     const onlyResonance = Boolean(currentState.onlyResonance);
     const onlyBookmarks = Boolean(currentState.onlyBookmarks);
     const onlyMovers = Boolean(currentState.onlyMovers);
+    const entityTypeFilter = currentState.entityTypeFilter || "all";
     const bookmarksSet = currentState.bookmarksSet || null;
+    const bookmarkSnapshots = currentState.bookmarkSnapshots || null;
     const quickSearch = (currentState.quickSearch || "").trim();
     const boardView = currentState.boardView || "rising";
+    const activeTab = currentState.activeTab || "boards";
     const rankMode = currentState.rankMode || "default";
     const customWeights = sanitizeWeights(currentState.customWeights);
     const boardPage = currentState.boardPage || 1;
@@ -961,6 +1154,7 @@
     const compareBundle = currentState.compareBundle || null;
     const compareMeta = currentState.compareMeta || null;
     const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
+    const isTestEnv = Boolean(global.__TECH_RADAR_TEST__);
 
     const openDrawer = (ent, rankDiff) => {
       if (currentState.onSelectEntity) {
@@ -1023,17 +1217,22 @@
       mfgOnly: boardsMfgOnly,
       onlyResonance,
       onlyBookmarks,
+      entityTypeFilter,
       bookmarksSet,
+      bookmarkSnapshots,
       query: quickSearch,
       rankMode,
       customWeights
     });
+    currentState.lastChannelBoards = channelBoards;
     const compareBoards = compareBundle
       ? buildChannelBoards(compareBundle, activeChannel, {
           mfgOnly: boardsMfgOnly,
           onlyResonance,
           onlyBookmarks,
+          entityTypeFilter,
           bookmarksSet,
+          bookmarkSnapshots,
           query: quickSearch,
           rankMode,
           customWeights
@@ -1183,6 +1382,10 @@
         top.appendChild(createSafeLinkOrSpan(doc, titleText, ent.url, "signal-title"));
 
         const rightMetrics = createEl(doc, "div", "signal-metrics-right");
+        if (Array.isArray(ent.metric_history) && ent.metric_history.length >= 2) {
+          const spSvg = createSparklineSvg(doc, ent.metric_history);
+          if (spSvg) rightMetrics.appendChild(spSvg);
+        }
         if (entry.basis_badge) {
           const isGrowth = bkey === "rising" || entry.basis_badge.includes("/天");
           rightMetrics.appendChild(
@@ -1191,6 +1394,11 @@
         }
         if (entry.metric_summary && !entry.metric_summary.startsWith("频道匹配")) {
           rightMetrics.appendChild(createEl(doc, "span", "metric-chip metric-chip-muted", entry.metric_summary));
+        }
+        if ((ent.variant_count || 0) > 0 && !(entry.metric_summary || "").includes("衍生")) {
+          rightMetrics.appendChild(
+            createEl(doc, "span", "metric-chip signal-variant-badge", `聚合量化×${ent.variant_count}`)
+          );
         }
         if (bookmarksSet) {
           const isSaved = bookmarksSet.has(ent.entity_id);
@@ -1250,7 +1458,15 @@
         bodyCol.appendChild(metaLine);
 
         li.appendChild(bodyCol);
+        li.setAttribute("tabindex", "0");
+        li.setAttribute("role", "button");
         li.addEventListener("click", () => openDrawer(ent, rankDiff));
+        li.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            if (typeof ev.preventDefault === "function") ev.preventDefault();
+            openDrawer(ent, rankDiff);
+          }
+        });
         listEl.appendChild(li);
       });
 
@@ -1278,7 +1494,7 @@
       }
     }
 
-    if (global.TechRadarSVG && typeof global.TechRadarSVG.renderTechRadar === "function") {
+    if ((isTestEnv || activeTab === "radar") && global.TechRadarSVG && typeof global.TechRadarSVG.renderTechRadar === "function") {
       global.TechRadarSVG.renderTechRadar(
         doc.getElementById("tech-radar-svg"),
         bundle,
@@ -1290,9 +1506,11 @@
       );
     }
 
-    renderExplorerTable(doc, bundle, openDrawer, bookmarksSet, currentState);
+    if (isTestEnv || activeTab === "explorer") {
+      renderExplorerTable(doc, bundle, openDrawer, bookmarksSet, currentState);
+    }
 
-    const healthBody = doc.getElementById("health-tbody");
+    const healthBody = (isTestEnv || activeTab === "health") ? doc.getElementById("health-tbody") : null;
     if (healthBody) {
       healthBody.replaceChildren();
       (bundle.source_runs || []).forEach((sr) => {
@@ -1331,6 +1549,7 @@
     const st = stateObj || {};
     const q = ((doc.getElementById("search-input") && doc.getElementById("search-input").value) || "").trim().toLowerCase();
     const domVal = (doc.getElementById("filter-domain") && doc.getElementById("filter-domain").value) || "all";
+    const typeVal = (doc.getElementById("filter-type") && doc.getElementById("filter-type").value) || "all";
     const tierVal = (doc.getElementById("filter-tier") && doc.getElementById("filter-tier").value) || "all";
     const platVal = (doc.getElementById("filter-platform") && doc.getElementById("filter-platform").value) || "all";
     const mfgOnly = Boolean(doc.getElementById("filter-mfg-only") && doc.getElementById("filter-mfg-only").checked);
@@ -1344,6 +1563,7 @@
     const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
     const rows = (bundle.entities || []).filter((ent) => {
       if (domVal !== "all" && !matchesChannel(ent, domVal, bookmarksSet)) return false;
+      if (typeVal !== "all" && ent.entity_type !== typeVal) return false;
       if (tierVal !== "all" && ent.signal_tier !== tierVal) return false;
       if (platVal !== "all" && !(ent.platforms || []).includes(platVal)) return false;
       if (mfgOnly && (ent.manufacturing_score || 0) < 30) return false;
@@ -1424,7 +1644,7 @@
       platSelect.appendChild(createEl(doc, "option", "", "全部来源平台")).setAttribute("value", "all");
       const plats = Array.from(new Set((bundle.entities || []).flatMap((e) => e.platforms || []))).sort();
       plats.forEach((p) => {
-        const opt = createEl(doc, "option", "", p);
+        const opt = createEl(doc, "option", "", PLATFORM_NAMES[p] || p);
         opt.setAttribute("value", p);
         platSelect.appendChild(opt);
       });
@@ -1509,11 +1729,13 @@
     const prefs = loadPrefs();
 
     const state = {
+      activeTab: "boards",
       activeChannel: "all",
       boardsMfgOnly: false,
       onlyResonance: false,
       onlyBookmarks: false,
       onlyMovers: false,
+      entityTypeFilter: "all",
       boardView: "rising",
       boardPage: 1,
       boardPageSize: prefs.boardPageSize,
@@ -1522,11 +1744,15 @@
       explorerSort: "default",
       rankMode: prefs.rankMode,
       compareMode: prefs.compareMode,
+      theme: prefs.theme,
       customWeights: prefs.customWeights,
       compareBundle: null,
       compareMeta: null,
+      lastChannelBoards: null,
+      lastFocusedEl: null,
       quickSearch: "",
       bookmarksSet: loadBookmarks(),
+      bookmarkSnapshots: loadBookmarkSnapshots(),
       onSelectChannel: null,
       onToggleBookmark: null,
       onBoardPageChange: null,
@@ -1534,14 +1760,24 @@
       onSelectBoardView: null
     };
 
+    const debounce = (fn, delayMs) => {
+      let timer = null;
+      return (...args) => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => fn(...args), delayMs);
+      };
+    };
+
     const rerender = () => {
       if (activeBundle) renderBundle(doc, activeBundle, state);
     };
+    const rerenderDebounced = debounce(rerender, 120);
 
     const fetchBundleCached = async (relPath) => {
       const cleanRel = relPath.replace(/^\/+/, "");
       if (bundleCache.has(cleanRel)) return bundleCache.get(cleanRel);
-      const bResp = await fetch(`./${cleanRel}`, { cache: "no-store" });
+      const cacheMode = cleanRel.startsWith("releases/") ? "default" : "no-store";
+      const bResp = await fetch(`./${cleanRel}`, { cache: cacheMode });
       if (!bResp.ok) throw new Error(`bundle HTTP ${bResp.status}`);
       const data = await bResp.json();
       bundleCache.set(cleanRel, data);
@@ -1581,9 +1817,18 @@
     };
 
     state.onToggleBookmark = (eid) => {
-      if (state.bookmarksSet.has(eid)) state.bookmarksSet.delete(eid);
-      else state.bookmarksSet.add(eid);
+      if (state.bookmarksSet.has(eid)) {
+        state.bookmarksSet.delete(eid);
+        state.bookmarkSnapshots.delete(eid);
+      } else {
+        state.bookmarksSet.add(eid);
+        if (activeBundle && Array.isArray(activeBundle.entities)) {
+          const found = activeBundle.entities.find((e) => e.entity_id === eid);
+          if (found) state.bookmarkSnapshots.set(eid, found);
+        }
+      }
       saveBookmarks(state.bookmarksSet);
+      saveBookmarkSnapshots(state.bookmarkSnapshots);
       if (activeBundle) {
         populateFilterMenus(doc, activeBundle, state, rerender);
         renderBundle(doc, activeBundle, state);
@@ -1624,25 +1869,39 @@
 
     doc.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const target = btn.getAttribute("data-tab");
-        doc.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        const target = btn.getAttribute("data-tab") || "boards";
+        state.activeTab = target;
+        doc.querySelectorAll(".tab-btn").forEach((b) => {
+          const isCur = b === btn;
+          b.classList.toggle("active", isCur);
+          b.setAttribute("aria-selected", isCur ? "true" : "false");
+        });
         doc.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-        btn.classList.add("active");
         const panel = doc.getElementById(`tab-${target}`);
         if (panel) panel.classList.add("active");
+        rerender();
       });
     });
 
     const themeBtn = doc.getElementById("btn-theme");
     if (themeBtn) {
+      const htmlEl = doc.documentElement;
+      const prefersDark = Boolean(
+        global.matchMedia && global.matchMedia("(prefers-color-scheme: dark)").matches
+      );
+      const initialTheme = prefs.theme || (prefersDark ? "dark" : "light");
+      state.theme = initialTheme;
+      htmlEl.setAttribute("data-theme", initialTheme);
       const syncThemeLabel = () => {
-        const cur = doc.documentElement.getAttribute("data-theme") || "light";
+        const cur = htmlEl.getAttribute("data-theme") || "light";
         themeBtn.textContent = cur === "dark" ? "浅色模式" : "深色模式";
       };
       syncThemeLabel();
       themeBtn.addEventListener("click", () => {
-        const html = doc.documentElement;
-        html.setAttribute("data-theme", html.getAttribute("data-theme") === "dark" ? "light" : "dark");
+        const nextTheme = htmlEl.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        htmlEl.setAttribute("data-theme", nextTheme);
+        state.theme = nextTheme;
+        savePrefs(state);
         syncThemeLabel();
       });
     }
@@ -1661,6 +1920,22 @@
       const b = doc.getElementById("drawer-backdrop");
       if (d) d.classList.add("hidden");
       if (b) b.classList.add("hidden");
+      if (state.lastFocusedEl && typeof state.lastFocusedEl.focus === "function") {
+        state.lastFocusedEl.focus();
+        state.lastFocusedEl = null;
+      }
+    };
+    const origRenderOpenHook = () => {
+      state.lastFocusedEl = doc.activeElement || null;
+    };
+    state.onSelectEntity = (ent, rankDiff) => {
+      origRenderOpenHook();
+      openEntityDrawer(doc, activeBundle, ent, {
+        bookmarksSet: state.bookmarksSet,
+        onToggleBookmark: state.onToggleBookmark,
+        rankDiff,
+        compareMeta: state.compareMeta
+      });
     };
     const closeBtn = doc.getElementById("drawer-close");
     const backdrop = doc.getElementById("drawer-backdrop");
@@ -1681,6 +1956,85 @@
         }
       }
     });
+
+    const entityTypeSel = doc.getElementById("select-entity-type");
+    if (entityTypeSel) {
+      entityTypeSel.addEventListener("change", () => {
+        state.entityTypeFilter = entityTypeSel.value || "all";
+        state.boardPage = 1;
+        rerender();
+      });
+    }
+
+    const exportCurrentBoard = (format) => {
+      if (!activeBundle) return;
+      const boards = state.lastChannelBoards || buildChannelBoards(activeBundle, state.activeChannel, state);
+      const bkey = state.boardView === "overview" ? "rising" : (state.boardView || "rising");
+      const list = boards[bkey] || [];
+      let content = "";
+      let mime = "text/markdown;charset=utf-8";
+      let ext = "md";
+      if (format === "csv") {
+        mime = "text/csv;charset=utf-8";
+        ext = "csv";
+        const csvEsc = (v) => `"${String(v || "").replace(/"/g, '""')}"`;
+        const rows = [["rank", "type", "title", "url", "domain", "tier", "hotness", "velocity", "overview"]];
+        list.forEach((item) => {
+          const ent = item.entity || {};
+          const ov = pickStructuredSummary(ent).overview;
+          rows.push([
+            item.rank,
+            ENTITY_TYPE_LABELS[ent.entity_type] || ent.entity_type,
+            (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title,
+            ent.url || "",
+            ent.primary_domain || "",
+            TIER_LABELS[ent.signal_tier] || ent.signal_tier,
+            ent.hotness_score,
+            (ent.velocity && ent.velocity.display_label) || "",
+            ov
+          ].map(csvEsc).join(","));
+        });
+        content = "\ufeff" + rows.join("\r\n");
+      } else {
+        const lines = [
+          `# TechPulse Radar 导出视图 (${activeBundle.report_date} · ${bkey})`,
+          ""
+        ];
+        list.forEach((item) => {
+          if (item.entity) {
+            lines.push(buildCopyMarkdown(item.entity, pickStructuredSummary(item.entity)));
+            lines.push("");
+          }
+        });
+        content = lines.join("\n");
+      }
+      if (typeof global.Blob === "function" && global.URL && typeof global.URL.createObjectURL === "function") {
+        const blob = new global.Blob([content], { type: mime });
+        const url = global.URL.createObjectURL(blob);
+        const a = doc.createElement("a");
+        a.setAttribute("href", url);
+        a.setAttribute("download", `techpulse_${activeBundle.report_date}_${bkey}.${ext}`);
+        doc.body.appendChild(a);
+        a.click();
+        doc.body.removeChild(a);
+        global.URL.revokeObjectURL(url);
+      }
+    };
+
+    const btnExportMd = doc.getElementById("btn-export-md");
+    if (btnExportMd) btnExportMd.addEventListener("click", () => exportCurrentBoard("md"));
+    const btnExportCsv = doc.getElementById("btn-export-csv");
+    if (btnExportCsv) btnExportCsv.addEventListener("click", () => exportCurrentBoard("csv"));
+    const btnOpenReport = doc.getElementById("btn-open-report");
+    if (btnOpenReport) {
+      btnOpenReport.addEventListener("click", () => {
+        if (!activeBundle || !activeBundle.run_id) return;
+        const safeRunId = String(activeBundle.run_id).replace(/[^A-Za-z0-9._-]/g, "");
+        if (safeRunId && typeof global.open === "function") {
+          global.open(`./releases/${safeRunId}/report.md`, "_blank", "noopener");
+        }
+      });
+    }
 
     const mfgToggle = doc.getElementById("toggle-boards-mfg");
     if (mfgToggle) {
@@ -1771,7 +2125,7 @@
         state.boardPage = 1;
         syncWeightInputs();
         savePrefs(state);
-        rerender();
+        rerenderDebounced();
       });
     });
     const resetWeightsBtn = doc.getElementById("btn-reset-weights");
@@ -1809,13 +2163,29 @@
         state.boardPage = 1;
         state.explorerPage = 1;
         if (explorerSearch) explorerSearch.value = state.quickSearch;
-        rerender();
+        rerenderDebounced();
       });
     }
+
+    const renderExplorerDebounced = debounce(() => {
+      if (activeBundle) {
+        renderExplorerTable(
+          doc,
+          activeBundle,
+          (ent) => openEntityDrawer(doc, activeBundle, ent, {
+            bookmarksSet: state.bookmarksSet,
+            onToggleBookmark: state.onToggleBookmark
+          }),
+          state.bookmarksSet,
+          state
+        );
+      }
+    }, 120);
 
     [
       "search-input",
       "filter-domain",
+      "filter-type",
       "filter-tier",
       "filter-platform",
       "filter-mfg-only",
@@ -1835,7 +2205,9 @@
             savePrefs(state);
           }
           state.explorerPage = 1;
-          if (activeBundle) {
+          if (id === "search-input") {
+            renderExplorerDebounced();
+          } else if (activeBundle) {
             renderExplorerTable(
               doc,
               activeBundle,
@@ -1886,13 +2258,21 @@
       };
 
       const loadBundle = async (relPath) => {
-        activeBundle = await fetchBundleCached(relPath);
+        const loaded = await fetchBundleCached(relPath);
+        activeBundle = loaded;
         state.boardPage = 1;
         state.explorerPage = 1;
+        state.compareBundle = null;
+        state.compareMeta = null;
         populateCompareMenu(activeBundle.run_id);
-        await syncCompareBundle();
         populateFilterMenus(doc, activeBundle, state, rerender);
         renderBundle(doc, activeBundle, state);
+        // Non-blocking background load of comparison bundle after first paint
+        syncCompareBundle().then(() => {
+          if (activeBundle === loaded) {
+            rerender();
+          }
+        });
       };
 
       if (sel) {

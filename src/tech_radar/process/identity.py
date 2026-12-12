@@ -36,10 +36,95 @@ _TRACKING_PARAMS = frozenset(
         "si",
     }
 )
-_GITHUB_REPO_RE = re.compile(r"^/([^/]+)/([^/]+?)(?:\.git)?/?$")
-_ARXIV_PATH_RE = re.compile(r"^/(?:abs|pdf)/([^/]+?)(?:\.pdf)?$", re.I)
+_GITHUB_REPO_RE = re.compile(
+    r"^/([^/]+)/([^/]+?)(?:\.git)?(?:/(?:tree|blob)/(?:main|master|HEAD))?/?$", re.I
+)
+_GITHUB_SLUG_URL_RE = re.compile(
+    r"^/([^/]+)/([^/]+?)(?:\.git)?(?:/(?:tree|blob|releases|commits|issues|pulls|discussions|readme)(?:/.*)?)?/?$",
+    re.I,
+)
+_ARXIV_PATH_RE = re.compile(r"^/(?:abs|pdf|html)/([^/]+?)(?:\.pdf)?$", re.I)
 _HF_PAPER_PATH_RE = re.compile(r"^/papers/([^/]+?)/?$", re.I)
 _TOKEN_RE = re.compile(r"[a-z0-9]{2,}", re.I)
+_EXCLUDED_GH_SLUG_OWNERS = frozenset(
+    {
+        "topics",
+        "trending",
+        "explore",
+        "search",
+        "orgs",
+        "users",
+        "sponsors",
+        "settings",
+        "marketplace",
+        "features",
+        "about",
+        "pricing",
+        "security",
+        "enterprise",
+        "gist",
+        "notifications",
+        "login",
+        "signup",
+    }
+)
+CUMULATIVE_VELOCITY_METRICS = frozenset(
+    {"stars_total", "upvotes", "likes", "points", "reactions"}
+)
+_HF_PACKAGING_SUFFIX_RE = re.compile(
+    r"(?:[-_.]?(?:gguf|fp8|fp4|nvfp4|int4|int8|awq|gptq|exl2|mlx|bnb[-_]?4bit|imatrix|"
+    r"abliterated|uncensored|obliterated|heretic|comfy|comfyui|dynamic))+$",
+    re.I,
+)
+_HF_PACKAGING_TAGS = frozenset(
+    {"gguf", "awq", "gptq", "exl2", "mlx", "fp8", "bnb", "bitsandbytes"}
+)
+
+
+def infer_hf_base_model_lineage(
+    model_id: str, tags: list[str]
+) -> tuple[str | None, str | None]:
+    """Extract (base_model_id_lower, relation) from HF Hub tags and model naming conventions."""
+    explicit_rel: str | None = None
+    base_candidates: list[str] = []
+    low_tags = {t.lower() for t in tags}
+
+    for raw_tag in tags:
+        if not raw_tag.startswith("base_model:"):
+            continue
+        rest = raw_tag[len("base_model:") :].strip()
+        if not rest:
+            continue
+        for rel_prefix in ("quantized:", "finetune:", "adapter:", "merge:"):
+            if rest.lower().startswith(rel_prefix):
+                explicit_rel = rel_prefix[:-1]
+                target = rest[len(rel_prefix) :].strip().lower()
+                if "/" in target:
+                    base_candidates.insert(0, target)
+                break
+        else:
+            target = rest.lower()
+            if "/" in target:
+                base_candidates.append(target)
+
+    low_mid = model_id.strip().lower()
+    base_id = next((c for c in base_candidates if c != low_mid), None)
+    if base_id is None:
+        return None, None
+
+    if explicit_rel in {"quantized", "adapter", "merge"}:
+        return base_id, explicit_rel
+
+    # Distinguish packaging/quantization/abliteration re-uploads from genuine task fine-tunes
+    model_leaf = low_mid.split("/", 1)[-1]
+    base_leaf = base_id.split("/", 1)[-1]
+    stripped_leaf = _HF_PACKAGING_SUFFIX_RE.sub("", model_leaf).strip("-_.")
+    has_pkg_tag = bool(low_tags & _HF_PACKAGING_TAGS)
+    has_pkg_suffix = bool(_HF_PACKAGING_SUFFIX_RE.search(model_leaf))
+
+    if has_pkg_tag or has_pkg_suffix or stripped_leaf == base_leaf:
+        return base_id, "quantized"
+    return base_id, explicit_rel or "finetune"
 
 
 @dataclass
@@ -103,11 +188,11 @@ def extract_github_slug_from_url(url: str | None) -> str | None:
         return None
     if (p.hostname or "").lower() not in {"github.com", "www.github.com"}:
         return None
-    m = _GITHUB_REPO_RE.match(p.path or "")
+    m = _GITHUB_SLUG_URL_RE.match(p.path or "")
     if not m:
         return None
     owner, repo = m.group(1), m.group(2)
-    if owner.lower() in {"topics", "trending", "explore", "search", "orgs", "users"}:
+    if owner.lower() in _EXCLUDED_GH_SLUG_OWNERS:
         return None
     return f"{owner}/{repo}"
 
@@ -329,6 +414,13 @@ def resolve_identities(
         eid, canon_url = _resolve_non_discussion_id(rec)
         event_at = _infer_event_at(rec)
         activity_at = rec.updated_at_utc or event_at or rec.fetched_at_utc
+        repo_slug_alias: str | None = None
+        if rec.entity_type == EntityType.REPO:
+            raw_slug = (
+                rec.github_slug or extract_github_slug_from_url(rec.url) or rec.source_record_id
+            ).strip("/")
+            if "/" in raw_slug:
+                repo_slug_alias = f"repo:slug:{raw_slug.lower()}"
 
         if eid not in entities_by_id:
             ent = CanonicalEntity(
@@ -336,6 +428,7 @@ def resolve_identities(
                 entity_type=rec.entity_type,
                 canonical_url=canon_url,
                 target_url=rec.target_url,
+                slug_alias=repo_slug_alias,
                 title=rec.title.strip(),
                 description=rec.description.strip(),
                 authors=list(dict.fromkeys(rec.authors)),
@@ -358,6 +451,10 @@ def resolve_identities(
             entities_by_id[eid] = ent
         else:
             ent = entities_by_id[eid]
+            if repo_slug_alias and not ent.slug_alias:
+                ent.slug_alias = repo_slug_alias
+            if rec.target_url and not ent.target_url:
+                ent.target_url = rec.target_url
             if rec.platform not in ent.platforms:
                 ent.platforms.append(rec.platform)
                 ent.platforms.sort(key=lambda p: p.value)
@@ -405,13 +502,22 @@ def resolve_identities(
                 if mname not in ent.metrics or mval > ent.metrics[mname]:
                     ent.metrics[mname] = mval
 
-        # Register URL lookups for discussion linking
+        # Register URL lookups for discussion linking (case-normalized fallback for GitHub URLs)
         url_to_entity_id[canon_url] = eid
-        url_to_entity_id[canonicalize_url(rec.url)] = eid
+        url_to_entity_id[canon_url.lower()] = eid
+        raw_canon = canonicalize_url(rec.url)
+        url_to_entity_id[raw_canon] = eid
+        url_to_entity_id[raw_canon.lower()] = eid
         if eid.startswith("paper:arxiv:"):
             base_id = eid.split("paper:arxiv:", 1)[1]
             url_to_entity_id[f"https://arxiv.org/abs/{base_id}"] = eid
             url_to_entity_id[f"https://huggingface.co/papers/{base_id}"] = eid
+
+        if ent.entity_type == EntityType.MODEL:
+            b_id, b_rel = infer_hf_base_model_lineage(ent.title, ent.tags)
+            if b_id:
+                ent.base_model = b_id
+                ent.base_model_relation = b_rel
 
         # Linked GitHub repo relation (ONLY relation, NEVER merge paper & repo!)
         if rec.linked_github_url:
@@ -422,21 +528,13 @@ def resolve_identities(
                 target_id = bound.canonical_id if bound is not None else alias_k
                 relations_set.add((eid, "references_repo", target_id))
 
-        if rec.platform == Platform.DEVTO and rec.target_url:
+        if rec.entity_type == EntityType.ARTICLE and rec.target_url:
             pending_grounded_articles.append((eid, canon_url, rec))
 
-    def _attach_community_target(
-        source_eid: str,
-        discussion_id: str,
-        discussion_url: str,
-        rec: RawRecord,
-        *,
-        add_discusses_relation: bool = True,
-    ) -> None:
-        if not rec.target_url:
-            return
-        norm_target = canonicalize_url(rec.target_url)
-        target_eid = url_to_entity_id.get(norm_target)
+    def _lookup_target_entity_id(norm_target: str) -> str | None:
+        target_eid = url_to_entity_id.get(norm_target) or url_to_entity_id.get(
+            norm_target.lower()
+        )
         if target_eid is None:
             ax = extract_arxiv_from_url(norm_target)
             if ax and f"paper:arxiv:{ax}" in entities_by_id:
@@ -449,9 +547,23 @@ def resolve_identities(
                 cand = bound.canonical_id if bound is not None else ak
                 if cand in entities_by_id:
                     target_eid = cand
+        return target_eid
+
+    def _attach_community_target(
+        source_eid: str,
+        discussion_id: str,
+        discussion_url: str,
+        rec: RawRecord,
+        *,
+        add_discusses_relation: bool = True,
+    ) -> str | None:
+        if not rec.target_url:
+            return None
+        norm_target = canonicalize_url(rec.target_url)
+        target_eid = _lookup_target_entity_id(norm_target)
 
         if target_eid is None or target_eid == source_eid or target_eid not in entities_by_id:
-            return
+            return None
         target = entities_by_id[target_eid]
         if add_discusses_relation:
             relations_set.add((source_eid, "discusses", target_eid))
@@ -474,8 +586,9 @@ def resolve_identities(
             target.platforms.append(rec.platform)
             target.platforms.sort(key=lambda p: p.value)
             target.resonance_count = len(target.platforms)
+        return target_eid
 
-    # Pass 1.5: grounded community articles (e.g. dev.to deep dives referencing a repo/paper)
+    # Pass 1.5: grounded articles (dev.to, RSS engineering blogs, GitHub release Atom entries)
     for art_eid, art_canon_url, art_rec in pending_grounded_articles:
         _attach_community_target(
             art_eid,
@@ -486,6 +599,7 @@ def resolve_identities(
         )
 
     # Pass 2: discussion records (preserve discussion entity AND attach CommunityEvidence)
+    primary_discussion_by_target: dict[str, str] = {}
     for rec in pending_discussions:
         did = rec.hn_story_id or rec.source_record_id
         if rec.platform == Platform.HACKERNEWS:
@@ -516,9 +630,18 @@ def resolve_identities(
             metrics=dict(rec.metrics),
         )
         entities_by_id[eid] = disc_ent
-        _attach_community_target(eid, did, canon_url, rec)
+        bound_target = _attach_community_target(eid, did, canon_url, rec)
+        # Cross-discussion corroboration when HN + Lobsters/Reddit discuss the same external URL
+        if bound_target is None and rec.target_url:
+            norm_ext = canonicalize_url(rec.target_url).lower()
+            lead_disc_id = primary_discussion_by_target.get(norm_ext)
+            if lead_disc_id is None:
+                primary_discussion_by_target[norm_ext] = eid
+                url_to_entity_id[norm_ext] = eid
+            elif lead_disc_id != eid:
+                _attach_community_target(eid, did, canon_url, rec)
 
-    # Attach relations sorted deterministically
+    # Attach relations sorted deterministically + bidirectional paper/article->repo resonance
     rels_by_source: dict[str, list[EntityRelation]] = {}
     all_relations = [
         EntityRelation(source_entity_id=s, relation=rel, target_entity_id=t)
@@ -526,9 +649,38 @@ def resolve_identities(
     ]
     for r_obj in all_relations:
         rels_by_source.setdefault(r_obj.source_entity_id, []).append(r_obj)
+        if (
+            r_obj.relation == "references_repo"
+            and r_obj.source_entity_id in entities_by_id
+            and r_obj.target_entity_id in entities_by_id
+        ):
+            src_ent = entities_by_id[r_obj.source_entity_id]
+            tgt_ent = entities_by_id[r_obj.target_entity_id]
+            for plat in src_ent.platforms:
+                if plat not in tgt_ent.platforms:
+                    tgt_ent.platforms.append(plat)
+            tgt_ent.platforms.sort(key=lambda p: p.value)
+            tgt_ent.resonance_count = len(tgt_ent.platforms)
+            rev_rel = (
+                "referenced_by_paper"
+                if src_ent.entity_type == EntityType.PAPER
+                else "referenced_by_article"
+            )
+            rels_by_source.setdefault(r_obj.target_entity_id, []).append(
+                EntityRelation(
+                    source_entity_id=r_obj.target_entity_id,
+                    relation=rev_rel,
+                    target_entity_id=r_obj.source_entity_id,
+                )
+            )
     for eid, rlist in rels_by_source.items():
         if eid in entities_by_id:
-            entities_by_id[eid].relations = rlist
+            dedup_rels = {
+                (r.source_entity_id, r.relation, r.target_entity_id): r for r in rlist
+            }
+            entities_by_id[eid].relations = [
+                dedup_rels[k] for k in sorted(dedup_rels)
+            ]
 
     # Near-duplicate detection ONLY across article:url:* entities (never alters strong IDs!)
     articles = [
@@ -551,12 +703,14 @@ def resolve_identities(
         ent.near_duplicate_ids.sort()
         ent.community_evidence.sort(key=lambda ev: (ev.platform.value, ev.discussion_id))
 
-    # Build MetricObservation rows for current run
+    # Build MetricObservation rows for cumulative velocity-bearing metrics only
     bucket_date = as_of_utc.strftime("%Y-%m-%d")
     observations: list[MetricObservation] = []
     for eid in sorted(entities_by_id):
         ent = entities_by_id[eid]
         for mname in sorted(ent.metrics):
+            if mname not in CUMULATIVE_VELOCITY_METRICS:
+                continue
             observations.append(
                 MetricObservation(
                     entity_id=eid,

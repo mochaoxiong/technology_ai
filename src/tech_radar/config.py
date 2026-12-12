@@ -30,6 +30,7 @@ class GitHubRisingConfig(BaseModel):
     lookback_days: int = 30
     min_stars: int = 30
     per_page: int = 25
+    min_interval_seconds: float = 0.0
     deadline_seconds: float = 25.0
     queries: list[GitHubQueryConfig] = Field(default_factory=list)
 
@@ -44,9 +45,14 @@ class HackerNewsConfig(BaseModel):
     enabled: bool = True
     front_page_url: str = "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=35"
     recent_url: str = "https://hn.algolia.com/api/v1/search_by_date"
+    firebase_top_url: str = "https://hacker-news.firebaseio.com/v0/topstories.json"
+    firebase_item_url_template: str = (
+        "https://hacker-news.firebaseio.com/v0/item/{item_id}.json"
+    )
+    firebase_fallback_limit: int = 30
     min_points: int = 60
     lookback_hours: int = 48
-    deadline_seconds: float = 20.0
+    deadline_seconds: float = 35.0
 
 
 class ArxivConfig(BaseModel):
@@ -69,8 +75,10 @@ class RssFeedItemConfig(BaseModel):
 
 class RssFeedsConfig(BaseModel):
     enabled: bool = True
-    deadline_seconds: float = 35.0
+    deadline_seconds: float = 45.0
     max_entries_per_feed: int = 15
+    max_age_days: int = 30
+    max_workers: int = 6
     feeds: list[RssFeedItemConfig] = Field(default_factory=list)
 
 
@@ -288,7 +296,7 @@ class LlmBudgetConfig(BaseModel):
 class CheckpointConfig(BaseModel):
     retention_days: int = 30
     max_entities: int = 4000
-    max_bytes: int = 1048576
+    max_bytes: int = 2097152
 
 
 class PublishGateConfig(BaseModel):

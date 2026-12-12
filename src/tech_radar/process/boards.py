@@ -17,6 +17,7 @@ from tech_radar.models import (
 )
 from tech_radar.process.classifier import DomainClassifier
 from tech_radar.process.grounding import has_unambiguous_tech_grounding
+from tech_radar.process.identity import _HF_PACKAGING_SUFFIX_RE
 
 _BASIS_PRIORITY = {
     VelocityBasis.MEASURED_DELTA: 0,
@@ -33,6 +34,104 @@ _EV_LABELS: dict[Platform, str] = {
     Platform.DEVTO: "DEV.to",
     Platform.V2EX: "V2EX",
 }
+
+
+def _is_anomalous_star_burst(ent: CanonicalEntity) -> bool:
+    """Detect single-source, paperless, ultra-low-fork burst anomalies."""
+    if ent.entity_type != EntityType.REPO or "forks" not in ent.metrics:
+        return False
+    stars = float(ent.metrics.get("stars_total", 0.0))
+    forks = float(ent.metrics.get("forks", 0.0))
+    rate = float(ent.velocity.net_rate_per_day or 0.0)
+    if stars < 400.0 or rate < 150.0:
+        return False
+    if (forks / max(1.0, stars)) >= 0.008:
+        return False
+    if ent.resonance_count > 1 or ent.community_evidence:
+        return False
+    if any(r.relation == "referenced_by_paper" for r in ent.relations):
+        return False
+    return ent.language is None or forks <= 2.0
+
+
+def _compute_hf_packaging_families(entities: list[CanonicalEntity]) -> dict[str, str]:
+    """Map HF packaging/quantization/abliteration models to a single canonical family key."""
+    models = [e for e in entities if not e.is_excluded and e.entity_type == EntityType.MODEL]
+    model_by_slug: dict[str, CanonicalEntity] = {
+        e.title.strip().lower(): e for e in models
+    }
+    canon_by_full: dict[str, str] = {}
+    canon_by_leaf: dict[str, str] = {}
+
+    def _is_pkg_variant(ent: CanonicalEntity) -> bool:
+        leaf = ent.title.strip().lower().split("/", 1)[-1]
+        return (ent.base_model is not None and ent.base_model_relation == "quantized") or bool(
+            _HF_PACKAGING_SUFFIX_RE.search(leaf)
+        )
+
+    def _resolve_pkg_root(ent: CanonicalEntity) -> str | None:
+        cur = ent
+        visited: set[str] = set()
+        root_slug: str | None = None
+        for _ in range(5):
+            if not cur.base_model or not _is_pkg_variant(cur):
+                break
+            parent_slug = cur.base_model.strip().lower()
+            if parent_slug in visited:
+                break
+            visited.add(parent_slug)
+            root_slug = parent_slug
+            parent_ent = model_by_slug.get(parent_slug)
+            if parent_ent is None:
+                break
+            cur = parent_ent
+        return root_slug
+
+    for e in models:
+        mid = e.title.strip().lower()
+        leaf = mid.split("/", 1)[-1]
+        if not _is_pkg_variant(e):
+            canon_by_full[mid] = mid
+            canon_by_leaf.setdefault(leaf, mid)
+
+    fam_by_eid: dict[str, str] = {}
+    fam_members: dict[str, list[CanonicalEntity]] = {}
+    for e in models:
+        mid = e.title.strip().lower()
+        leaf = mid.split("/", 1)[-1]
+        fam_key: str | None = _resolve_pkg_root(e)
+        if fam_key is None and e.base_model is None:
+            stripped = _HF_PACKAGING_SUFFIX_RE.sub("", leaf).strip("-_.")
+            if _HF_PACKAGING_SUFFIX_RE.search(leaf):
+                fam_key = (
+                    canon_by_full.get(mid)
+                    or canon_by_leaf.get(stripped)
+                    or f"stem:{stripped}"
+                )
+            elif mid in canon_by_full:
+                fam_key = mid
+        elif fam_key is None and mid in canon_by_full:
+            fam_key = mid
+
+        if fam_key:
+            fam_by_eid[e.entity_id] = fam_key
+            fam_members.setdefault(fam_key, []).append(e)
+
+    for e in models:
+        e.variant_count = 0
+    for fam_key, members in fam_members.items():
+        if len(members) <= 1:
+            continue
+        pkg_count = sum(1 for m in members if m.title.strip().lower() != fam_key)
+        if pkg_count <= 0:
+            continue
+        for m in members:
+            if m.title.strip().lower() == fam_key or m is members[0]:
+                m.variant_count = pkg_count
+            else:
+                m.variant_count = max(0, pkg_count - 1)
+
+    return fam_by_eid
 
 
 def _log_norm(value: float, anchor: float, weight: float) -> float:
@@ -111,7 +210,10 @@ def compute_hotness_and_frontier(
             base = min(76.0, base + best_boost)
 
         resonance_bonus = min(24.0, max(0, ent.resonance_count - 1) * 12.0)
-        ent.hotness_score = round(min(100.0, base + resonance_bonus), 2)
+        hotness = min(100.0, base + resonance_bonus)
+        if _is_anomalous_star_burst(ent):
+            hotness = min(hotness, 56.0)
+        ent.hotness_score = round(hotness, 2)
 
         # 2. Explicit frontier criteria E1 / E2 / E3
         reasons: list[str] = []
@@ -238,9 +340,60 @@ def _metric_summary(ent: CanonicalEntity) -> str:
         parts.append(f"{ev_label} +{best_ev.points} pts")
     if ent.resonance_count > 1:
         parts.append(f"共振×{ent.resonance_count}")
+    if ent.variant_count > 0:
+        parts.append(f"聚合衍生×{ent.variant_count}")
     if parts:
         return " · ".join(parts)
     return f"频道匹配 {ent.domain_relevance}" if ent.matched_domains else "全网趋势"
+
+
+def _select_board_candidates(
+    sorted_cands: list[CanonicalEntity],
+    *,
+    limit: int,
+    hf_families: dict[str, str],
+) -> list[CanonicalEntity]:
+    """Fold bound discussions, deduplicate near-duplicate articles, and cap HF packaging clones."""
+    cand_ids = {e.entity_id for e in sorted_cands}
+    # If canonical HF parent model is present in candidate pool, track it so clones don't win first
+    canonical_present_fams: set[str] = {
+        hf_families[e.entity_id]
+        for e in sorted_cands
+        if e.entity_id in hf_families and e.title.strip().lower() == hf_families[e.entity_id]
+    }
+    selected: list[CanonicalEntity] = []
+    selected_ids: set[str] = set()
+    used_hf_fams: set[str] = set()
+    used_adapter_bases: set[str] = set()
+
+    for e in sorted_cands:
+        if e.entity_type == EntityType.DISCUSSION and any(
+            r.relation == "discusses" and r.target_entity_id in cand_ids for r in e.relations
+        ):
+            continue
+        if (
+            e.entity_type == EntityType.ARTICLE
+            and any(dup_id in selected_ids for dup_id in e.near_duplicate_ids)
+        ):
+            continue
+        if e.base_model_relation == "adapter" and e.base_model:
+            ab_key = e.base_model.strip().lower()
+            if ab_key in used_adapter_bases:
+                continue
+            used_adapter_bases.add(ab_key)
+        fam_key = hf_families.get(e.entity_id)
+        if fam_key:
+            if fam_key in used_hf_fams:
+                continue
+            # Prefer canonical parent model over packaging clone when both qualify on this board
+            if fam_key in canonical_present_fams and e.title.strip().lower() != fam_key:
+                continue
+            used_hf_fams.add(fam_key)
+        selected.append(e)
+        selected_ids.add(e.entity_id)
+        if len(selected) >= limit:
+            break
+    return selected
 
 
 def build_boards_and_tiers(
@@ -256,6 +409,7 @@ def build_boards_and_tiers(
     latest_low = as_of_utc - timedelta(hours=b.latest_window_hours)
     latest_high = as_of_utc + timedelta(hours=b.latest_future_skew_hours)
     hot_low = as_of_utc - timedelta(days=b.hot_window_days)
+    hf_families = _compute_hf_packaging_families(entities)
 
     # 1. Latest board: strict verified event_at_utc inside [as_of-72h, as_of+1h]
     latest_cands = [
@@ -273,6 +427,9 @@ def build_boards_and_tiers(
             e.entity_id,
         )
     )
+    latest_picked = _select_board_candidates(
+        latest_cands, limit=b.board_size, hf_families=hf_families
+    )
     latest_board = [
         BoardEntry(
             entity_id=e.entity_id,
@@ -282,7 +439,7 @@ def build_boards_and_tiers(
             if e.event_at_utc
             else "",
         )
-        for idx, e in enumerate(latest_cands[: b.board_size])
+        for idx, e in enumerate(latest_picked)
     ]
 
     # 2. Hot board
@@ -308,6 +465,9 @@ def build_boards_and_tiers(
             e.entity_id,
         )
     )
+    hot_picked = _select_board_candidates(
+        hot_cands, limit=b.board_size, hf_families=hf_families
+    )
     hot_board = [
         BoardEntry(
             entity_id=e.entity_id,
@@ -315,7 +475,7 @@ def build_boards_and_tiers(
             metric_summary=_metric_summary(e),
             basis_badge=f"热度 {e.hotness_score:.1f}",
         )
-        for idx, e in enumerate(hot_cands[: b.board_size])
+        for idx, e in enumerate(hot_picked)
     ]
 
     # 3. Rising board (strictly measured_positive or bounded source_period_positive)
@@ -329,11 +489,17 @@ def build_boards_and_tiers(
     ]
     rising_cands.sort(
         key=lambda e: (
-            -(e.velocity.velocity_score or 0.0),
+            -(
+                (e.velocity.velocity_score or 0.0)
+                * (0.55 if _is_anomalous_star_burst(e) else 1.0)
+            ),
             _BASIS_PRIORITY.get(e.velocity.basis, 9),
             -(e.velocity.net_rate_per_day or 0.0),
             e.entity_id,
         )
+    )
+    rising_picked = _select_board_candidates(
+        rising_cands, limit=b.board_size, hf_families=hf_families
     )
     rising_board = [
         BoardEntry(
@@ -342,7 +508,7 @@ def build_boards_and_tiers(
             metric_summary=_metric_summary(e),
             basis_badge=e.velocity.display_label,
         )
-        for idx, e in enumerate(rising_cands[: b.board_size])
+        for idx, e in enumerate(rising_picked)
     ]
 
     # 4. Future board
@@ -357,6 +523,9 @@ def build_boards_and_tiers(
             e.entity_id,
         )
     )
+    future_picked = _select_board_candidates(
+        future_cands, limit=b.board_size, hf_families=hf_families
+    )
     future_board = [
         BoardEntry(
             entity_id=e.entity_id,
@@ -364,7 +533,7 @@ def build_boards_and_tiers(
             metric_summary=_metric_summary(e),
             basis_badge=", ".join(e.frontier_reasons),
         )
-        for idx, e in enumerate(future_cands[: b.board_size])
+        for idx, e in enumerate(future_picked)
     ]
 
     future_ids = {b_item.entity_id for b_item in future_board}
@@ -383,6 +552,12 @@ def build_boards_and_tiers(
             or (ent.resonance_count >= 2 and (ent.hotness_score >= 45.0 or vscore >= 45.0))
         ) and (ent.hotness_score >= 45.0 or vscore >= 45.0):
             ent.signal_tier = SignalTier.DEEP_EVAL
+        elif (
+            ent.entity_id in future_ids
+            and ent.frontier_score >= 55.0
+            and ent.hotness_score < 62.0
+        ):
+            ent.signal_tier = SignalTier.HORIZON
         elif ent.hotness_score >= 38.0 or vscore >= 40.0:
             ent.signal_tier = SignalTier.TRACK
         elif ent.entity_id in future_ids and ent.frontier_score >= 45.0:

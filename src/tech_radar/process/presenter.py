@@ -12,6 +12,7 @@ from tech_radar.models import (
     BoardEntry,
     CanonicalEntity,
     DomainMeta,
+    EntityType,
     ExecutiveBrief,
     LlmPresentation,
     LlmTelemetry,
@@ -79,6 +80,75 @@ def build_deterministic_brief(
     )
 
 
+_PILLAR_TAKEAWAYS: dict[str, str] = {
+    "manufacturing_physical_ai": (
+        "建议优先评估产线质检、设备协议互联（Hermes/SMEMA/Modbus/OPC-UA）或工控机端侧部署验证"
+    ),
+    "ai_agent": (
+        "可评估用于多智能体编排、MCP/Skills 工具集成、AI Coding 评测与桌面/浏览器 GUI 自动化"
+    ),
+    "llm_foundation": (
+        "可跟踪基座推理精度、对齐微调范式与推理成本变化，作为团队模型底座选型参考"
+    ),
+    "edge_inference": (
+        "适合评估局域网网关、低显存量化压缩与本地推理加速，用于降低终端与工位响应延迟"
+    ),
+    "multimodal_vision": (
+        "聚焦视觉检测/分割/深度估计与 VLM 多模态交互，可评估向工业相机与光学质检迁移"
+    ),
+    "ml_dl_core": (
+        "适合作为时序异常检测、表格建模与科学计算验证底座，可评估用于良率分析与预测性维护"
+    ),
+    "data_knowledge": (
+        "适合作为文档解析、GraphRAG 知识库与设备故障知识图谱底座，助力 SOP 智能检索"
+    ),
+    "systems_devtools": (
+        "聚焦开发工具链、FastAPI/桌面壳层与 Playwright 自动化，可评估用于工程基座与 HMI 提效"
+    ),
+    "general_tech": (
+        "属全网高关注通用技术动向，建议结合研发工程需求与生态成熟度持续跟踪"
+    ),
+}
+
+
+def build_deterministic_engineering_takeaway(
+    ent: CanonicalEntity, domains_cfg: DomainsConfig
+) -> str:
+    """Synthesize a specific, non-generic Chinese engineering assessment with zero LLM tokens."""
+    parts: list[str] = []
+    if ent.manufacturing_score >= 45:
+        parts.append(_PILLAR_TAKEAWAYS["manufacturing_physical_ai"])
+    elif ent.manufacturing_score >= 30:
+        parts.append("具备边缘推理或工业视觉迁移潜力，建议纳入跨产线试点评估")
+    else:
+        parts.append(
+            _PILLAR_TAKEAWAYS.get(ent.primary_domain, _PILLAR_TAKEAWAYS["general_tech"])
+        )
+
+    qualifiers: list[str] = []
+    if ent.entity_type == EntityType.MODEL and ent.base_model:
+        base_org = ent.base_model.split("/", 1)[0].lower()
+        cur_org = ent.title.split("/", 1)[0].strip().lower()
+        if ent.base_model_relation == "quantized" and base_org and cur_org and base_org != cur_org:
+            qualifiers.append("属第三方社区量化版本，落地前建议核验权重校验和与安全性")
+    if ent.variant_count > 0:
+        qualifiers.append(f"已聚合 {ent.variant_count} 个量化衍生变体，优先验证主干权重即可")
+    if ent.license_name and ent.license_name.upper() != "NOASSERTION":
+        low_lic = ent.license_name.lower()
+        if "gpl" in low_lic or "agpl" in low_lic:
+            qualifiers.append(f"{ent.license_name} 传染性协议，商业集成需做好进程隔离")
+        else:
+            qualifiers.append(f"{ent.license_name} 协议友好")
+    if ent.resonance_count >= 2:
+        qualifiers.append(f"获 {ent.resonance_count} 个独立平台共振背书")
+    elif any(r.relation == "referenced_by_paper" for r in ent.relations):
+        qualifiers.append("有权威论文实现引用")
+
+    if qualifiers:
+        parts.append("；".join(qualifiers))
+    return "；".join(parts) + "。"
+
+
 def project_published_entity(ent: CanonicalEntity) -> PublishedEntity:
     safe_evidence = []
     for ev in ent.community_evidence:
@@ -92,6 +162,12 @@ def project_published_entity(ent: CanonicalEntity) -> PublishedEntity:
         entity_type=ent.entity_type,
         title=ent.title,
         url=sanitize_public_url(ent.canonical_url),
+        target_url=sanitize_public_url(ent.target_url),
+        slug_alias=ent.slug_alias,
+        base_model=ent.base_model,
+        base_model_relation=ent.base_model_relation,
+        variant_count=ent.variant_count,
+        metric_history=ent.metric_history,
         description=ent.description[:900],
         authors=ent.authors[:10],
         tags=ent.tags[:12],
@@ -124,6 +200,7 @@ def project_published_entity(ent: CanonicalEntity) -> PublishedEntity:
         features=[f[:220] for f in ent.features[:4]],
         zh_overview=ent.zh_overview[:400],
         zh_features=[f[:220] for f in ent.zh_features[:4]],
+        engineering_takeaway=ent.engineering_takeaway[:260],
         llm=ent.llm,
     )
 
@@ -162,15 +239,23 @@ def assemble_radar_bundle(
     published_entities: list[PublishedEntity] = []
     for ent in entities:
         # Attach read-only presentation & excerpt fields ONLY; never alters ranks or scores
+        pres = pres_map.get(ent.entity_id)
+        takeaway = (
+            pres.manufacturing_takeaway.strip()
+            if pres and pres.manufacturing_takeaway.strip()
+            else ent.engineering_takeaway.strip()
+            or build_deterministic_engineering_takeaway(ent, domains_cfg)
+        )
         copied = ent.model_copy(
             update={
-                "llm": pres_map.get(ent.entity_id),
+                "llm": pres,
                 "core_excerpt": core_map.get(ent.entity_id, ent.core_excerpt),
                 "zh_excerpt": zh_map.get(ent.entity_id, ent.zh_excerpt),
                 "overview": ov_map.get(ent.entity_id, ent.overview),
                 "features": feat_map.get(ent.entity_id, ent.features),
                 "zh_overview": zh_ov_map.get(ent.entity_id, ent.zh_overview),
                 "zh_features": zh_feat_map.get(ent.entity_id, ent.zh_features),
+                "engineering_takeaway": takeaway,
             }
         )
         published_entities.append(project_published_entity(copied))

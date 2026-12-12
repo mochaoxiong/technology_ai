@@ -37,16 +37,16 @@ llm:
   schema_version: "v1"
 
 content_enrich:
-  max_items: 140
-  deadline_seconds: 60.0
+  max_items: 420
+  deadline_seconds: 75.0
   cache_hours: 72
   translate_enabled: true
-  translate_deadline_seconds: 70.0
+  translate_deadline_seconds: 120.0
 
 checkpoint:
   retention_days: 30
   max_entities: 4000
-  max_bytes: 1048576
+  max_bytes: 2097152
 
 publish_gate:
   core_sources:

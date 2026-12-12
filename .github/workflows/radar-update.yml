@@ -13,6 +13,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     outputs:
@@ -138,6 +139,7 @@ jobs:
   publish-state:
     needs: collect
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     outputs:
@@ -180,9 +182,9 @@ jobs:
 
           rm -rf site reports/daily state
           mkdir -p site reports/daily state
-          cp -r staged/site/* site/
+          cp -a staged/site/. site/
           cp staged/state/metrics_checkpoint.json state/metrics_checkpoint.json
-          cp -r staged/reports/daily/* reports/daily/
+          cp -a staged/reports/daily/. reports/daily/
 
           git add -f site state/metrics_checkpoint.json reports/daily
           git commit -m "chore(radar): publish ${{ needs.collect.outputs.report_date }} (${{ needs.collect.outputs.run_id }})"
@@ -197,6 +199,7 @@ jobs:
   deploy-pages:
     needs: [collect, publish-state]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pages: write

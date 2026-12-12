@@ -17,11 +17,11 @@
         </div>
       </div>
 
-      <nav class="tabs" aria-label="视图导航">
-        <button class="tab-btn active" data-tab="boards" type="button">情报榜单</button>
-        <button class="tab-btn" data-tab="radar" type="button">趋势雷达</button>
-        <button class="tab-btn" data-tab="explorer" type="button">全量检索</button>
-        <button class="tab-btn" data-tab="health" type="button">数据源</button>
+      <nav class="tabs" role="tablist" aria-label="视图导航">
+        <button class="tab-btn active" data-tab="boards" type="button" role="tab" aria-selected="true">情报榜单</button>
+        <button class="tab-btn" data-tab="radar" type="button" role="tab" aria-selected="false">趋势雷达</button>
+        <button class="tab-btn" data-tab="explorer" type="button" role="tab" aria-selected="false">全量检索</button>
+        <button class="tab-btn" data-tab="health" type="button" role="tab" aria-selected="false">数据源</button>
       </nav>
 
       <div class="topbar-search-wrap">
@@ -56,8 +56,8 @@
           </div>
           <div class="kpi-strip" id="kpi-grid"></div>
         </div>
-        <details class="brief-details">
-          <summary class="brief-summary-toggle">展开今日要点与频道说明</summary>
+        <details class="brief-details" open>
+          <summary class="brief-summary-toggle">今日高管要点与频道聚焦</summary>
           <div class="brief-bottom-row">
             <ul id="brief-highlights" class="brief-inline-highlights"></ul>
             <div id="brief-mfg-box" class="mfg-inline-callout"></div>
@@ -112,6 +112,16 @@
             <button id="btn-toggle-weights" class="btn-ghost" type="button">自定义权重</button>
           </div>
           <div class="ranking-control-group">
+            <label class="control-inline-label" for="select-entity-type">类型</label>
+            <select id="select-entity-type" class="select-input" aria-label="筛选信号类型">
+              <option value="all">全部类型</option>
+              <option value="repo">开源项目</option>
+              <option value="model">开源模型</option>
+              <option value="paper">研究论文</option>
+              <option value="article">工程博客/发版</option>
+              <option value="discussion">社区讨论</option>
+              <option value="space">AI Space</option>
+            </select>
             <label class="control-inline-label" for="select-compare-release">周期对比</label>
             <select id="select-compare-release" class="select-input">
               <option value="auto_7d">自动对比上周 (≈7天)</option>
@@ -125,6 +135,9 @@
               <option value="50">50 条/页</option>
               <option value="100">100 条/页</option>
             </select>
+            <button id="btn-export-md" class="btn-ghost" type="button" title="导出当前视图为 Markdown">导出 Markdown</button>
+            <button id="btn-export-csv" class="btn-ghost" type="button" title="导出当前视图为 CSV">导出 CSV</button>
+            <button id="btn-open-report" class="btn-ghost" type="button" title="在新标签页查看当前日报 Markdown 全文">查看日报全文</button>
           </div>
         </div>
 
@@ -229,6 +242,15 @@
               <option value="track">持续跟踪 (track)</option>
               <option value="watch">早期观察 (watch)</option>
               <option value="horizon">远期风向 (horizon)</option>
+            </select>
+            <select id="filter-type" class="select-input" aria-label="按类型筛选">
+              <option value="all">全部类型</option>
+              <option value="repo">开源项目</option>
+              <option value="model">开源模型</option>
+              <option value="paper">研究论文</option>
+              <option value="article">工程博客/发版</option>
+              <option value="discussion">社区讨论</option>
+              <option value="space">AI Space</option>
             </select>
             <select id="filter-platform" class="select-input">
               <option value="all">全部来源平台</option>

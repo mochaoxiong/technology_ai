@@ -38,7 +38,7 @@ def stage_release(site_dir: Path, bundle: RadarBundle, report_md: str) -> Manife
     staging_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        bundle_json = bundle.model_dump_json(indent=2)
+        bundle_json = bundle.model_dump_json()
         bundle_bytes = bundle_json.encode("utf-8")
         bundle_sha256 = hashlib.sha256(bundle_bytes).hexdigest()
 

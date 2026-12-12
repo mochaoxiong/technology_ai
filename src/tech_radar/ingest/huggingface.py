@@ -233,7 +233,15 @@ class _BaseHuggingFaceArtifactCollector(SourceCollector):
             if not artifact_id or "/" not in artifact_id:
                 continue
             created_at = parse_iso_utc(item.get("createdAt"))
-            tags = [str(t) for t in (item.get("tags") or []) if isinstance(t, str)]
+            raw_tags = [str(t) for t in (item.get("tags") or []) if isinstance(t, str)]
+            # Prioritize lineage / paper tags so base_model:* and arxiv:* are never truncated
+            priority_tags = [
+                t for t in raw_tags if t.startswith(("base_model:", "arxiv:"))
+            ]
+            other_tags = [
+                t for t in raw_tags if not t.startswith(("base_model:", "arxiv:"))
+            ]
+            tags = other_tags + priority_tags
             pipeline_tag = item.get("pipeline_tag")
             if isinstance(pipeline_tag, str) and pipeline_tag and pipeline_tag not in tags:
                 tags.insert(0, pipeline_tag)
@@ -241,6 +249,10 @@ class _BaseHuggingFaceArtifactCollector(SourceCollector):
             if isinstance(sdk, str) and sdk and sdk not in tags:
                 tags.append(sdk)
             lib = item.get("library_name")
+            if isinstance(lib, str) and lib and lib not in tags:
+                tags.insert(1 if pipeline_tag else 0, lib)
+            base_tags = [t for t in tags if not t.startswith(("base_model:", "arxiv:"))][:18]
+            kept_tags = base_tags + priority_tags[:8]
             desc_parts = []
             if pipeline_tag:
                 desc_parts.append(f"Task: {pipeline_tag}")
@@ -248,8 +260,8 @@ class _BaseHuggingFaceArtifactCollector(SourceCollector):
                 desc_parts.append(f"SDK: {sdk}")
             if lib:
                 desc_parts.append(f"Library: {lib}")
-            if tags:
-                desc_parts.append("Tags: " + ", ".join(tags[:8]))
+            if kept_tags:
+                desc_parts.append("Tags: " + ", ".join(kept_tags[:10]))
 
             metrics: dict[str, float] = {}
             if item.get("likes") is not None:
@@ -268,7 +280,7 @@ class _BaseHuggingFaceArtifactCollector(SourceCollector):
                     title=artifact_id,
                     url=f"{self.url_prefix}/{artifact_id}",
                     description=" | ".join(desc_parts),
-                    tags=tags[:15],
+                    tags=kept_tags,
                     created_at_utc=created_at,
                     published_at_utc=created_at,
                     fetched_at_utc=as_of_utc,

@@ -31,16 +31,21 @@ domains:
       - dpo
       - pretraining
       - post-training
+      - post training
+      - finetuning
       - foundation model
       - mixture of experts
       - loop transformer
       - diffusion language model
       - synthetic data
+      - qwen4
+      - rlvr
     medium_keywords:
       - transformer
       - transformers
       - deepseek
       - qwen
+      - qwen3.5
       - llama
       - claude
       - gemini
@@ -58,6 +63,7 @@ domains:
       - tokenizer
       - moe
       - reasoning
+      - reasoning models
       - language model
       - dense language model
     weak_keywords:
@@ -89,10 +95,18 @@ domains:
       - agent evaluation
       - model context protocol
       - mcp
+      - a2a
+      - agent-to-agent
+      - ag-ui
+      - agentgateway
+      - context engineering
       - pydantic-ai
       - pydantic ai
       - computer use
+      - computer-use
       - browser use
+      - gui agent
+      - browser agent
       - ui automation
       - gui automation
       - windows automation
@@ -156,6 +170,8 @@ domains:
       - point cloud
       - 3d reconstruction
       - gaussian splatting
+      - gaussian splats
+      - 3d generative
       - yolo
       - segment anything
       - sam2
@@ -166,6 +182,11 @@ domains:
       - metric depth
       - monocular depth
       - opencv
+      - anomalib
+      - genicam
+      - gige vision
+      - halcon
+      - industrial inspection
       - image-to-video
       - video generation
       - image generation
@@ -242,6 +263,7 @@ domains:
       - machine learning
       - deep learning
       - time series
+      - timeseries
       - forecasting
       - anomaly detection
       - reinforcement learning
@@ -260,6 +282,8 @@ domains:
       - formal verification
       - lean 4
       - mathlib
+      - alphaproof
+      - conformal prediction
       - ai4science
       - alphaFold
       - protein folding
@@ -314,6 +338,7 @@ domains:
       - openvino
       - mlx
       - quantization
+      - quantized
       - awq
       - gptq
       - fp8
@@ -454,6 +479,12 @@ domains:
       - fastapi
       - playwright
       - e2e testing
+      - restate
+      - gpui
+      - wgpu
+      - webview2
+      - pywinauto
+      - uiautomation
       - desktop app
       - hmi
       - portable app
@@ -554,6 +585,14 @@ domains:
       - equipment integration
       - line changeover
       - shop floor
+      - anomalib
+      - genicam
+      - gige vision
+      - ethercat
+      - profinet
+      - secs/gem
+      - zenoh
+      - halcon
     medium_keywords:
       - robotics
       - robot
@@ -628,6 +667,14 @@ manufacturing_relevance_terms:
     - hil
     - production line
     - pcb
+    - anomalib
+    - genicam
+    - gige vision
+    - ethercat
+    - profinet
+    - secs/gem
+    - zenoh
+    - halcon
   medium:
     - tensorrt
     - onnx
@@ -689,6 +736,13 @@ frontier_keywords:
   - knowledge graph
   - coding agent
   - mcp
+  - a2a
+  - ag-ui
+  - agentgateway
+  - context engineering
+  - rlvr
+  - anomalib
+  - zenoh
   - computer use
 
 exclude_keywords:
@@ -704,6 +758,20 @@ exclude_keywords:
   - sports betting
   - token presale
   - web3 wallet
+  - money-maker
+  - money maker
+  - make money
+  - side hustle
+  - passive income
+  - 副业
+  - 赚钱
+  - 变现
+  - 引流
+  - 涨粉
+  - 网赚
+  - interview cheat
+  - stealth interview
+  - save the dates
   - cybersecurity
   - red team
   - red-teaming

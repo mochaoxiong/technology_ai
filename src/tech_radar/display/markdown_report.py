@@ -98,8 +98,38 @@ def _channel_tags_label(ent: PublishedEntity, domain_labels: dict[str, str]) -> 
     return " / ".join(names)
 
 
+_RELATION_LABELS = {
+    "references_repo": "关联代码仓",
+    "referenced_by_paper": "被论文引用",
+    "referenced_by_article": "关联工程文章",
+    "discusses": "讨论指向",
+}
+
+
+def _format_relation_text(
+    rel_type: str, target_id: str, by_id: dict[str, PublishedEntity]
+) -> str:
+    label = _RELATION_LABELS.get(rel_type, rel_type)
+    target_ent = by_id.get(target_id)
+    if target_ent is not None:
+        return f"{label} {target_ent.title}"
+    clean_id = (
+        target_id.removeprefix("repo:slug:")
+        .removeprefix("repo:ghid:")
+        .removeprefix("paper:arxiv:")
+        .removeprefix("article:url:")
+    )
+    if target_id.startswith("repo:ghid:"):
+        clean_id = f"GitHub#{clean_id}"
+    return f"{label} {clean_id}"
+
+
 def _synthesize_cn_traits(
-    ent: PublishedEntity, domain_labels: dict[str, str], *, has_body: bool
+    ent: PublishedEntity,
+    domain_labels: dict[str, str],
+    *,
+    has_body: bool,
+    by_id: dict[str, PublishedEntity] | None = None,
 ) -> str:
     facts: list[str] = []
     if ent.language:
@@ -109,11 +139,12 @@ def _synthesize_cn_traits(
     if ent.tags:
         facts.append(f"标签 {', '.join(ent.tags[:4])}")
     if ent.relations:
-        targets = [
-            r.target_entity_id.replace("repo:slug:", "").replace("repo:ghid:", "GitHub#")
+        entity_map = by_id or {}
+        rel_strs = [
+            _format_relation_text(r.relation, r.target_entity_id, entity_map)
             for r in ent.relations[:2]
         ]
-        facts.append(f"关联代码仓 {', '.join(targets)}")
+        facts.append("；".join(rel_strs))
     if ent.community_evidence:
         best_ev = max(ent.community_evidence, key=lambda ev: ev.points)
         plat = _PLATFORM_SHORT.get(best_ev.platform.value, best_ev.platform.value)
@@ -134,13 +165,16 @@ def _synthesize_cn_traits(
 
 
 def _render_item_summary_lines(
-    ent: PublishedEntity, domain_labels: dict[str, str]
+    ent: PublishedEntity,
+    domain_labels: dict[str, str],
+    *,
+    by_id: dict[str, PublishedEntity] | None = None,
 ) -> list[str]:
     """Render crisp Chinese Overview sentence + structured Features bullets."""
     if ent.llm and (ent.llm.zh_overview.strip() or ent.llm.zh_summary.strip()):
         ov = (ent.llm.zh_overview or ent.llm.zh_summary).strip()
         feats = [f.strip() for f in ent.llm.zh_features if f.strip()][:3]
-        takeaway = ent.llm.manufacturing_takeaway.strip()
+        takeaway = (ent.llm.manufacturing_takeaway or ent.engineering_takeaway).strip()
     else:
         ov = (
             ent.zh_overview.strip()
@@ -153,7 +187,7 @@ def _render_item_summary_lines(
             ent.zh_features if (ent.zh_overview.strip() or ent.zh_features) else ent.features
         )
         feats = [f.strip() for f in raw_feats if f.strip()][:3]
-        takeaway = ""
+        takeaway = ent.engineering_takeaway.strip()
 
     lines: list[str] = []
     if ov:
@@ -163,7 +197,7 @@ def _render_item_summary_lines(
         for feat in feats:
             lines.append(f"  - {escape_md_text(feat)}")
     else:
-        traits = _synthesize_cn_traits(ent, domain_labels, has_body=bool(ov))
+        traits = _synthesize_cn_traits(ent, domain_labels, has_body=bool(ov), by_id=by_id)
         fallback_line = traits or f"「{ent.title}」高关注技术动态。"
         lines.append(f"- **核心与特点**：{escape_md_text(fallback_line)}")
     if takeaway:
@@ -243,7 +277,7 @@ def render_markdown_report(bundle: RadarBundle) -> str:
                 [
                     f"#### {item.rank}. {link_md}",
                     f"- **标签 / 分级 / 依据**：`{ch_tags}` · `{tier}` · {basis}{mfg_part}",
-                    *_render_item_summary_lines(ent, domain_labels),
+                    *_render_item_summary_lines(ent, domain_labels, by_id=by_id),
                     "",
                 ]
             )
@@ -298,7 +332,7 @@ def render_markdown_report(bundle: RadarBundle) -> str:
                 [
                     f"#### {idx}. {link_md}",
                     f"- **信号指标**：{' · '.join(meta_bits)}",
-                    *_render_item_summary_lines(ent, domain_labels),
+                    *_render_item_summary_lines(ent, domain_labels, by_id=by_id),
                     "",
                 ]
             )

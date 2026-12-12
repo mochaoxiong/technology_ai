@@ -244,6 +244,11 @@ class CanonicalEntity(BaseModel):
     relations: list[EntityRelation] = Field(default_factory=list)
     community_evidence: list[CommunityEvidence] = Field(default_factory=list)
     near_duplicate_ids: list[str] = Field(default_factory=list)
+    slug_alias: str | None = None
+    base_model: str | None = None
+    base_model_relation: str | None = None
+    variant_count: int = 0
+    metric_history: list[float] = Field(default_factory=list)
 
     # Filled by classifier / velocity / boards
     is_excluded: bool = False
@@ -263,6 +268,7 @@ class CanonicalEntity(BaseModel):
     features: list[str] = Field(default_factory=list)
     zh_overview: str = ""
     zh_features: list[str] = Field(default_factory=list)
+    engineering_takeaway: str = ""
     llm: LlmPresentation | None = None
 
 
@@ -292,6 +298,12 @@ class PublishedEntity(BaseModel):
     entity_type: EntityType
     title: str
     url: str | None
+    target_url: str | None = None
+    slug_alias: str | None = None
+    base_model: str | None = None
+    base_model_relation: str | None = None
+    variant_count: int = 0
+    metric_history: list[float] = Field(default_factory=list)
     description: str
     authors: list[str]
     tags: list[str]
@@ -324,6 +336,7 @@ class PublishedEntity(BaseModel):
     features: list[str] = Field(default_factory=list)
     zh_overview: str = ""
     zh_features: list[str] = Field(default_factory=list)
+    engineering_takeaway: str = ""
     llm: LlmPresentation | None = None
 
 

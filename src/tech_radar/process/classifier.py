@@ -53,10 +53,10 @@ class DomainClassifier:
 
     @staticmethod
     def _entity_text(ent: CanonicalEntity) -> str:
-        raw_parts = [ent.title, ent.description, " ".join(ent.tags)]
+        raw_parts = [ent.title, ent.description, " ".join(ent.tags), " ".join(ent.authors)]
         if ent.language:
             raw_parts.append(ent.language)
-        raw_blob = " \n ".join(raw_parts)
+        raw_blob = re.sub(r"[\u2010-\u2015\u2212]", "-", " \n ".join(raw_parts))
         # Normalize separators (-/_/.) and letter-to-digit boundaries (e.g. Qwen3 -> Qwen 3)
         norm = re.sub(r"[-_/]+", " ", raw_blob)
         norm = re.sub(r"([a-zA-Z])(\d)", r"\1 \2", norm)
@@ -125,6 +125,12 @@ class DomainClassifier:
                 mfg_raw = 30 * len(mfg_strong) + 15 * len(mfg_med) + 8 * len(mfg_weak)
                 if "manufacturing_physical_ai" in ent.domain_hints:
                     mfg_raw += 15
+                if (
+                    not mfg_strong
+                    and "manufacturing_physical_ai" not in ent.domain_hints
+                    and "manufacturing_physical_ai" not in matched
+                ):
+                    mfg_raw = min(mfg_raw, 22)
             mfg_score = max(0, min(100, mfg_raw - penalty))
 
             ent.is_excluded = exclude_hits > 0

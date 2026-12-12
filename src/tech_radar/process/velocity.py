@@ -22,6 +22,7 @@ _PRIMARY_METRIC_BY_TYPE: dict[EntityType, tuple[str, str]] = {
     EntityType.MODEL: ("likes", "likes"),
     EntityType.SPACE: ("likes", "likes"),
     EntityType.DISCUSSION: ("points", "points"),
+    EntityType.ARTICLE: ("reactions", "reactions"),
 }
 
 
@@ -69,6 +70,8 @@ def _anchor_for_metric(metric_name: str, scoring: ScoringConfig) -> float:
         return a.likes_per_day
     if metric_name == "points":
         return a.points_per_day
+    if metric_name == "reactions":
+        return max(30.0, scoring.hotness_anchors.devto_reactions)
     return a.stars_per_day
 
 
@@ -105,16 +108,36 @@ def compute_velocities(
             if mname in ent.metrics:
                 v_now = float(ent.metrics[mname])
                 candidates = prior_index.get((ent.entity_id, mname, munit), [])
-                best_prior: MetricObservation | None = None
-                best_dt_h = 0.0
-                for cand in reversed(candidates):
+
+                # Build compact daily sparkline trajectory (up to 10 UTC daily buckets)
+                daily_buckets: dict[str, float] = {}
+                for cand in candidates:
+                    daily_buckets[cand.bucket_date_utc] = float(cand.value)
+                daily_buckets[as_of_utc.strftime("%Y-%m-%d")] = v_now
+                ordered_vals = [daily_buckets[d] for d in sorted(daily_buckets)]
+                if len(ordered_vals) >= 2:
+                    ent.metric_history = [round(v, 2) for v in ordered_vals[-10:]]
+
+                qualifying: list[tuple[MetricObservation, float]] = []
+                for cand in candidates:
                     dt_hours = (
                         as_of_utc - cand.observed_at_utc.astimezone(UTC)
                     ).total_seconds() / 3600.0
                     if min_h <= dt_hours <= max_h:
-                        best_prior = cand
-                        best_dt_h = dt_hours
-                        break
+                        qualifying.append((cand, dt_hours))
+
+                best_prior: MetricObservation | None = None
+                best_dt_h = 0.0
+                if qualifying:
+                    daily_window = [
+                        pair for pair in qualifying if 18.0 <= pair[1] <= 36.0
+                    ]
+                    if daily_window:
+                        best_prior, best_dt_h = min(
+                            daily_window, key=lambda pair: abs(pair[1] - 24.0)
+                        )
+                    else:
+                        best_prior, best_dt_h = qualifying[-1]
 
                 if best_prior is not None:
                     measured_resolved = True
@@ -161,6 +184,24 @@ def compute_velocities(
         # Bounded source period deltas ONLY (never HF trendingScore, never stars/age_days!)
         stars_24h = float(ent.metrics.get("stars_24h", 0.0))
         stars_7d = float(ent.metrics.get("stars_7d", 0.0))
+        stars_tot = float(ent.metrics.get("stars_total", 0.0))
+        if ent.entity_type == EntityType.REPO and not ent.metric_history and stars_tot > 0:
+            if stars_7d > 0 and stars_24h > 0 and stars_7d >= stars_24h:
+                ent.metric_history = [
+                    round(max(0.0, stars_tot - stars_7d), 2),
+                    round(max(0.0, stars_tot - stars_24h), 2),
+                    round(stars_tot, 2),
+                ]
+            elif stars_24h > 0:
+                ent.metric_history = [
+                    round(max(0.0, stars_tot - stars_24h), 2),
+                    round(stars_tot, 2),
+                ]
+            elif stars_7d > 0:
+                ent.metric_history = [
+                    round(max(0.0, stars_tot - stars_7d), 2),
+                    round(stars_tot, 2),
+                ]
         if ent.entity_type == EntityType.REPO and stars_24h > 0:
             score = _log_anchor_score(stars_24h, scoring.velocity_anchors.stars_per_day)
             ent.velocity = VelocityAssessment(

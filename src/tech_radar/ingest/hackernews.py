@@ -1,4 +1,4 @@
-"""Hacker News Algolia collector (front page + high-signal recent stories)."""
+"""Hacker News collector (Algolia primary + official Firebase fallback + self-post grounding)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ import json
 import re
 import time
 import urllib.parse
-from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, datetime, timedelta
 
 from bs4 import BeautifulSoup
 
@@ -20,8 +21,10 @@ from tech_radar.ingest.base import (
     parse_iso_utc,
 )
 from tech_radar.models import EntityType, Platform, RawRecord, SourceResult, SourceStatus
+from tech_radar.process.grounding import extract_grounded_target_url
 
 _WS_RE = re.compile(r"\s+")
+_HN_SELF_HOSTS = frozenset({"news.ycombinator.com", "ycombinator.com"})
 
 
 def _clean_story_text(raw: object) -> str:
@@ -71,11 +74,13 @@ class HackerNewsCollector(SourceCollector):
         errors: list[str] = []
 
         for label, url in urls:
-            if time.monotonic() >= deadline:
+            now_m = time.monotonic()
+            if now_m >= deadline:
                 errors.append(f"{label}: deadline exceeded")
                 break
+            query_deadline = min(deadline, now_m + 14.0)
             try:
-                resp = self._fetcher.get(url, deadline_monotonic=deadline)
+                resp = self._fetcher.get(url, deadline_monotonic=query_deadline)
             except Exception as exc:
                 errors.append(f"{label}: {sanitize_error_text(exc)}")
                 continue
@@ -105,18 +110,27 @@ class HackerNewsCollector(SourceCollector):
                 if not isinstance(hit, dict) or not hit.get("objectID") or not hit.get("title"):
                     continue
                 oid = str(hit["objectID"])
+                title = str(hit["title"]).strip()
                 pub_at = parse_iso_utc(hit.get("created_at"))
-                target_url = str(hit["url"]).strip() if hit.get("url") else None
+                raw_story_html = str(hit.get("story_text") or "")
+                raw_url = str(hit["url"]).strip() if hit.get("url") else None
+                target_url, linked_gh = extract_grounded_target_url(
+                    title=title,
+                    body_text=html.unescape(raw_story_html),
+                    direct_url=raw_url,
+                    self_hosts=_HN_SELF_HOSTS,
+                )
                 author = str(hit["author"]) if hit.get("author") else None
                 rec = RawRecord(
                     source_name=self.name,
                     platform=self.platform,
                     entity_type=EntityType.DISCUSSION,
                     source_record_id=oid,
-                    title=str(hit["title"]).strip(),
+                    title=title,
                     url=f"https://news.ycombinator.com/item?id={oid}",
-                    target_url=target_url,
-                    description=_clean_story_text(hit.get("story_text")),
+                    target_url=target_url or raw_url,
+                    linked_github_url=linked_gh,
+                    description=_clean_story_text(raw_story_html),
                     authors=[author] if author else [],
                     published_at_utc=pub_at,
                     created_at_utc=pub_at,
@@ -130,6 +144,17 @@ class HackerNewsCollector(SourceCollector):
                 if oid not in by_id:
                     by_id[oid] = rec
 
+        # Official HN Firebase fallback when Algolia search endpoints both time out / fail
+        firebase_used = False
+        if ok_queries == 0 and time.monotonic() < deadline - 2.0 and self._config.firebase_top_url:
+            fb_records = self._collect_firebase_fallback(as_of_utc, deadline)
+            if fb_records:
+                firebase_used = True
+                ok_queries += 1
+                for rec in fb_records:
+                    if rec.source_record_id not in by_id:
+                        by_id[rec.source_record_id] = rec
+
         records = list(by_id.values())
         if ok_queries == 0:
             if rate_limited > 0:
@@ -138,12 +163,21 @@ class HackerNewsCollector(SourceCollector):
                 status = SourceStatus.SCHEMA_CHANGED
             else:
                 status = SourceStatus.ERROR
-        elif errors:
+        elif errors and not firebase_used:
             status = SourceStatus.PARTIAL
+        elif firebase_used:
+            status = SourceStatus.OK
         elif not records:
             status = SourceStatus.OK_EMPTY
         else:
             status = SourceStatus.OK
+
+        if firebase_used:
+            msg = f"{len(records)} HN stories (Firebase fallback)"
+        elif errors:
+            msg = "; ".join(errors[:3])
+        else:
+            msg = f"{len(records)} HN stories"
 
         return SourceResult(
             source_name=self.name,
@@ -151,6 +185,97 @@ class HackerNewsCollector(SourceCollector):
             status=status,
             records=records,
             duration_ms=elapsed_ms(start_mono),
-            message="; ".join(errors[:3]) if errors else f"{len(records)} HN stories",
+            message=msg,
             started_at_utc=as_of_utc,
         )
+
+    def _collect_firebase_fallback(
+        self, as_of_utc: datetime, deadline: float
+    ) -> list[RawRecord]:
+        try:
+            top_resp = self._fetcher.get(
+                self._config.firebase_top_url,
+                deadline_monotonic=min(deadline, time.monotonic() + 8.0),
+            )
+            if top_resp.status_code != 200:
+                return []
+            story_ids = json.loads(top_resp.text)
+            if not isinstance(story_ids, list) or not story_ids:
+                return []
+        except Exception:
+            return []
+
+        picked_ids = [
+            int(sid)
+            for sid in story_ids[: max(1, self._config.firebase_fallback_limit)]
+            if isinstance(sid, int) or (isinstance(sid, str) and sid.isdigit())
+        ]
+        if not picked_ids:
+            return []
+
+        def _fetch_one(sid: int) -> RawRecord | None:
+            if time.monotonic() >= deadline:
+                return None
+            item_url = self._config.firebase_item_url_template.format(item_id=sid)
+            try:
+                iresp = self._fetcher.get(
+                    item_url, deadline_monotonic=min(deadline, time.monotonic() + 6.0)
+                )
+                if iresp.status_code != 200:
+                    return None
+                item = json.loads(iresp.text)
+            except Exception:
+                return None
+            if not isinstance(item, dict) or item.get("type") != "story" or item.get("dead"):
+                return None
+            title = str(item.get("title") or "").strip()
+            if not title:
+                return None
+            oid = str(item.get("id") or sid)
+            ts = item.get("time")
+            pub_at = (
+                datetime.fromtimestamp(float(ts), tz=UTC)
+                if isinstance(ts, (int, float)) and ts > 0
+                else None
+            )
+            raw_html = str(item.get("text") or "")
+            raw_url = str(item["url"]).strip() if item.get("url") else None
+            target_url, linked_gh = extract_grounded_target_url(
+                title=title,
+                body_text=html.unescape(raw_html),
+                direct_url=raw_url,
+                self_hosts=_HN_SELF_HOSTS,
+            )
+            author = str(item["by"]) if item.get("by") else None
+            return RawRecord(
+                source_name=self.name,
+                platform=self.platform,
+                entity_type=EntityType.DISCUSSION,
+                source_record_id=oid,
+                title=title,
+                url=f"https://news.ycombinator.com/item?id={oid}",
+                target_url=target_url or raw_url,
+                linked_github_url=linked_gh,
+                description=_clean_story_text(raw_html),
+                authors=[author] if author else [],
+                published_at_utc=pub_at,
+                created_at_utc=pub_at,
+                fetched_at_utc=as_of_utc,
+                hn_story_id=oid,
+                metrics={
+                    "points": float(item.get("score") or 0),
+                    "num_comments": float(item.get("descendants") or 0),
+                },
+            )
+
+        out: list[RawRecord] = []
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = {pool.submit(_fetch_one, sid): idx for idx, sid in enumerate(picked_ids)}
+            indexed: list[tuple[int, RawRecord]] = []
+            for fut in as_completed(futs):
+                rec = fut.result()
+                if rec is not None:
+                    indexed.append((futs[fut], rec))
+            indexed.sort(key=lambda pair: pair[0])
+            out = [r for _, r in indexed]
+        return out

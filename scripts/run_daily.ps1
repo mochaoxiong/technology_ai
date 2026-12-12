@@ -4,6 +4,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+try {
+    [Console]::InputEncoding = $Utf8NoBom
+    [Console]::OutputEncoding = $Utf8NoBom
+} catch { }
+$OutputEncoding = $Utf8NoBom
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $RepoRoot
 
@@ -45,27 +51,52 @@ if (Test-Path $VenvExe) {
 
 $StartTime = Get-Date
 $Banner = "=== TechPulse Radar Daily Run Started: {0} ===" -f $StartTime.ToString("yyyy-MM-dd HH:mm:ss zzz")
-Add-Content -Path $LogFile -Value $Banner -Encoding utf8
+[System.IO.File]::AppendAllText($LogFile, $Banner + [Environment]::NewLine, $Utf8NoBom)
+
+# Wait briefly for Windows Modern Standby wake-up DNS / network interface readiness
+for ($probe = 1; $probe -le 4; $probe++) {
+    try {
+        [void][System.Net.Dns]::GetHostAddresses("api.github.com")
+        break
+    } catch {
+        if ($probe -lt 4) {
+            Start-Sleep -Seconds 5
+        }
+    }
+}
 
 $ExitCode = 0
+$OutputLines = @()
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
-$OutputLines = & $RunnerExe @RunnerArgs 2>&1 | ForEach-Object {
-    $line = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { [string]$_ }
-    $line
+for ($attempt = 1; $attempt -le 2; $attempt++) {
+    $attemptLines = & $RunnerExe @RunnerArgs 2>&1 | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { [string]$_ }
+    }
+    $ExitCode = $LASTEXITCODE
+    if ($attemptLines) {
+        $OutputLines += $attemptLines
+    }
+    # Retry once after 30s if cold network/proxy caused PublishGate REJECTED (exit=2)
+    if ($ExitCode -ne 2 -or $attempt -ge 2) {
+        break
+    }
+    $retryMsg = "=== Transient publish rejection (exit=2); waiting 30s before automatic retry ==="
+    $OutputLines += $retryMsg
+    Start-Sleep -Seconds 30
 }
-$ExitCode = $LASTEXITCODE
 $ErrorActionPreference = $prevEap
 
-if ($OutputLines) {
-    Add-Content -Path $LogFile -Value $OutputLines -Encoding utf8
+if ($OutputLines.Count -gt 0) {
+    $LogBlock = ($OutputLines -join [Environment]::NewLine) + [Environment]::NewLine
+    [System.IO.File]::AppendAllText($LogFile, $LogBlock, $Utf8NoBom)
     $OutputLines | ForEach-Object { Write-Output $_ }
 }
 
 $EndTime = Get-Date
 $DurationSec = [Math]::Round(($EndTime - $StartTime).TotalSeconds, 2)
 $EndBanner = "=== TechPulse Radar Daily Run Finished: {0} (duration={1}s, exit={2}) ===" -f $EndTime.ToString("yyyy-MM-dd HH:mm:ss zzz"), $DurationSec, $ExitCode
-Add-Content -Path $LogFile -Value $EndBanner -Encoding utf8
+[System.IO.File]::AppendAllText($LogFile, $EndBanner + [Environment]::NewLine, $Utf8NoBom)
 
 # Keep only recent 30 days of daily logs
 $Cutoff = (Get-Date).AddDays(-30)

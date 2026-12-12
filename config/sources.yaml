@@ -16,25 +16,24 @@ github_rising:
   enabled: true
   lookback_days: 30
   min_stars: 30
-  per_page: 20
-  deadline_seconds: 50
+  per_page: 25
+  min_interval_seconds: 1.5
+  deadline_seconds: 55
   queries:
     - name: agent_ecosystem
-      q: '("ai agent" OR "multi-agent" OR mcp OR "coding agent" OR "pydantic-ai")'
+      q: '("ai agent" OR "multi-agent" OR mcp OR "coding agent" OR "pydantic-ai" OR a2a)'
     - name: llm_foundation
-      q: '(llm OR "reasoning model" OR "fine-tuning" OR lora OR grpo)'
+      q: '(llm OR "reasoning model" OR "fine-tuning" OR lora OR grpo OR "post-training")'
     - name: edge_inference
-      q: '(gguf OR "llama.cpp" OR vllm OR quantization OR openvino)'
+      q: '(gguf OR "llama.cpp" OR vllm OR sglang OR onnxruntime OR openvino)'
     - name: cv_multimodal
-      q: '("computer vision" OR "object detection" OR segmentation OR vlm OR opencv)'
-    - name: ml_dl_core
-      q: '("machine learning" OR "deep learning" OR "time series" OR "anomaly detection" OR "graph neural")'
-    - name: data_knowledge
-      q: '("knowledge graph" OR graphrag OR rag OR ontology OR duckdb)'
+      q: '("computer vision" OR "object detection" OR segmentation OR vlm OR "3d vision" OR anomalib)'
+    - name: ml_data_knowledge
+      q: '("time series" OR "anomaly detection" OR "knowledge graph" OR graphrag OR rag OR duckdb)'
     - name: manufacturing_physical_ai
-      q: '("industrial vision" OR "defect detection" OR "physical ai" OR modbus OR "opc-ua")'
+      q: '("industrial vision" OR "defect detection" OR "physical ai" OR modbus OR "opc-ua" OR ros2)'
     - name: desktop_systems_devtools
-      q: '(fastapi OR playwright OR "ui automation" OR opentelemetry OR kubernetes)'
+      q: '(fastapi OR playwright OR "ui automation" OR opentelemetry OR rust OR webview2)'
 
 huggingface_papers:
   enabled: true
@@ -43,8 +42,8 @@ huggingface_papers:
 
 huggingface_models:
   enabled: true
-  url: "https://huggingface.co/api/models?sort=trendingScore&direction=-1&limit=40"
-  deadline_seconds: 20
+  url: "https://huggingface.co/api/models?sort=trendingScore&direction=-1&limit=80"
+  deadline_seconds: 25
 
 huggingface_spaces:
   enabled: true
@@ -55,9 +54,12 @@ hackernews:
   enabled: true
   front_page_url: "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=35"
   recent_url: "https://hn.algolia.com/api/v1/search_by_date"
+  firebase_top_url: "https://hacker-news.firebaseio.com/v0/topstories.json"
+  firebase_item_url_template: "https://hacker-news.firebaseio.com/v0/item/{item_id}.json"
+  firebase_fallback_limit: 30
   min_points: 60
   lookback_hours: 48
-  deadline_seconds: 20
+  deadline_seconds: 35
 
 lobsters:
   enabled: true
@@ -162,8 +164,10 @@ arxiv:
 
 rss_feeds:
   enabled: true
-  deadline_seconds: 65
+  deadline_seconds: 50
   max_entries_per_feed: 15
+  max_age_days: 30
+  max_workers: 6
   feeds:
     - name: NVIDIA Developer Blog
       url: "https://developer.nvidia.com/blog/feed/"
@@ -228,6 +232,34 @@ rss_feeds:
     - name: Cloudflare Blog
       url: "https://blog.cloudflare.com/rss/"
       domain_hint: null
+      is_frontier_source: false
+    - name: vLLM Releases
+      url: "https://github.com/vllm-project/vllm/releases.atom"
+      domain_hint: edge_inference
+      is_frontier_source: false
+    - name: llama.cpp Releases
+      url: "https://github.com/ggml-org/llama.cpp/releases.atom"
+      domain_hint: edge_inference
+      is_frontier_source: false
+    - name: ONNX Runtime Releases
+      url: "https://github.com/microsoft/onnxruntime/releases.atom"
+      domain_hint: edge_inference
+      is_frontier_source: false
+    - name: OpenVINO Anomalib Releases
+      url: "https://github.com/open-edge-platform/anomalib/releases.atom"
+      domain_hint: manufacturing_physical_ai
+      is_frontier_source: false
+    - name: PydanticAI Releases
+      url: "https://github.com/pydantic/pydantic-ai/releases.atom"
+      domain_hint: ai_agent
+      is_frontier_source: false
+    - name: Astral uv Releases
+      url: "https://github.com/astral-sh/uv/releases.atom"
+      domain_hint: systems_devtools
+      is_frontier_source: false
+    - name: Playwright Releases
+      url: "https://github.com/microsoft/playwright/releases.atom"
+      domain_hint: systems_devtools
       is_frontier_source: false
 
 x:

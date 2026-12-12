@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -421,6 +421,22 @@ class SqliteStore:
                     (upg.old_entity_id, upg.old_entity_id),
                 )
                 self._conn.execute(
+                    "UPDATE OR IGNORE content_cache SET entity_id = ? WHERE entity_id = ?",
+                    (upg.new_entity_id, upg.old_entity_id),
+                )
+                self._conn.execute(
+                    "DELETE FROM content_cache WHERE entity_id = ?",
+                    (upg.old_entity_id,),
+                )
+                self._conn.execute(
+                    "UPDATE OR IGNORE llm_cache SET entity_id = ? WHERE entity_id = ?",
+                    (upg.new_entity_id, upg.old_entity_id),
+                )
+                self._conn.execute(
+                    "DELETE FROM llm_cache WHERE entity_id = ?",
+                    (upg.old_entity_id,),
+                )
+                self._conn.execute(
                     "DELETE FROM entities WHERE entity_id = ?",
                     (upg.old_entity_id,),
                 )
@@ -474,11 +490,24 @@ class SqliteStore:
             for obs in observations:
                 self._upsert_observation_cur(obs)
             self._insert_source_runs_cur(run_id, started_at_utc, source_runs)
+            self._prune_old_records_cur(started_at_utc)
 
             self._conn.execute("COMMIT")
         except Exception:
             self._conn.execute("ROLLBACK")
             raise
+
+    def _prune_old_records_cur(self, as_of_utc: datetime, retention_days: int = 90) -> None:
+        cutoff = fmt_utc(as_of_utc - timedelta(days=retention_days))
+        self._conn.execute(
+            "DELETE FROM metric_observations WHERE observed_at_utc < ? "
+            "OR metric_name NOT IN ('stars_total', 'upvotes', 'likes', 'points', 'reactions')",
+            (cutoff,),
+        )
+        self._conn.execute(
+            "DELETE FROM content_cache WHERE fetched_at_utc < ?",
+            (cutoff,),
+        )
 
     def get_llm_cache(
         self,
@@ -633,6 +662,16 @@ class SqliteStore:
             (text_hash, target_lang),
         ).fetchone()
         return str(row["translated_text"]) if row else None
+
+    def get_translation_cache_any(
+        self, text_hash: str, target_langs: tuple[str, ...]
+    ) -> str | None:
+        """Look up translated_text across preferred target_lang versions in priority order."""
+        for lang in target_langs:
+            val = self.get_translation_cache(text_hash, lang)
+            if val:
+                return val
+        return None
 
     def put_translation_cache(
         self,

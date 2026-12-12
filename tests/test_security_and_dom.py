@@ -366,10 +366,11 @@ class FakeDocument {
       "filter-domain", "filter-tier", "filter-platform", "filter-mfg-only",
       "toggle-boards-mfg", "toggle-boards-resonance", "toggle-boards-bookmarks",
       "toggle-boards-movers", "select-rank-mode", "btn-toggle-weights",
-      "select-compare-release", "select-board-page-size", "custom-weights-panel",
+      "select-compare-release", "select-board-page-size", "select-entity-type",
+      "custom-weights-panel", "btn-export-md", "btn-export-csv", "btn-open-report",
       "compare-summary-bar", "board-pagination", "select-explorer-sort",
-      "select-explorer-page-size", "explorer-pagination",
-      "btn-theme", "detail-drawer", "drawer-backdrop", "drawer-title", "drawer-body"
+      "select-explorer-page-size", "filter-type", "explorer-pagination",
+      "btn-theme", "detail-drawer", "drawer-close", "drawer-backdrop", "drawer-title", "drawer-body"
     ];
     ids.forEach((id) => {
       const n = this.createElement("div");
@@ -414,6 +415,9 @@ assert(xssEnt, "XSS test entity must exist in bundle");
 assert.strictEqual(xssEnt.url, null, "javascript: URL must be stripped by backend allowlist too");
 xssEnt.zh_overview = "<script>alert('ov')</script>概述文本";
 xssEnt.zh_features = ["<img src=x onerror=alert('ft')>安全特点"];
+xssEnt.metric_history = [100, 145, 210];
+xssEnt.target_url = "https://github.com/acme/target-repo";
+xssEnt.slug_alias = "repo:slug:acme/target-repo";
 bmSet.add(xssEnt.entity_id);
 appMod.renderBundle(
   doc, bundle, { activeChannel: "all", boardsMfgOnly: false, bookmarksSet: bmSet }
@@ -456,13 +460,31 @@ assert.strictEqual(appMod.pickCompareRelease(fakeManifest, "r3", "none"), null);
 
 const diffMap = appMod.computeRankDiffMap(
   [
-    { entity_id: "e1", rank: 1, entity: { metrics: { stars_total: 200 } } },
-    { entity_id: "e3", rank: 2, entity: { metrics: { stars_total: 80 } } },
-    { entity_id: "e2", rank: 3, entity: { metrics: { stars_total: 100 } } }
+    { entity_id: "e1", rank: 1, entity: {
+      entity_type: "repo", title: "acme/e1",
+      slug_alias: "repo:slug:acme/e1", metrics: { stars_total: 200 }
+    } },
+    { entity_id: "e3", rank: 2, entity: {
+      entity_type: "repo", title: "acme/e3", metrics: { stars_total: 80 }
+    } },
+    { entity_id: "e2", rank: 3, entity: {
+      entity_type: "repo", title: "acme/e2", metrics: { stars_total: 100 }
+    } },
+    { entity_id: "repo:ghid:901", rank: 4, entity: {
+      entity_type: "repo", title: "acme/upgraded",
+      slug_alias: "repo:slug:acme/upgraded", metrics: { stars_total: 320 }
+    } }
   ],
   [
-    { entity_id: "e2", rank: 1, entity: { metrics: { stars_total: 90 } } },
-    { entity_id: "e1", rank: 2, entity: { metrics: { stars_total: 150 } } }
+    { entity_id: "e2", rank: 1, entity: {
+      entity_type: "repo", title: "acme/e2", metrics: { stars_total: 90 }
+    } },
+    { entity_id: "e1", rank: 2, entity: {
+      entity_type: "repo", title: "acme/e1", metrics: { stars_total: 150 }
+    } },
+    { entity_id: "repo:slug:acme/upgraded", rank: 3, entity: {
+      entity_type: "repo", title: "acme/upgraded", metrics: { stars_total: 220 }
+    } }
   ]
 );
 assert.strictEqual(diffMap.get("e1").status, "up");
@@ -471,6 +493,14 @@ assert.strictEqual(diffMap.get("e1").starsDelta, 50);
 assert.strictEqual(diffMap.get("e3").status, "new");
 assert.strictEqual(diffMap.get("e2").status, "down");
 assert.strictEqual(diffMap.get("e2").delta, -2);
+assert.strictEqual(diffMap.get("repo:ghid:901").status, "down");
+assert.strictEqual(diffMap.get("repo:ghid:901").starsDelta, 100);
+
+// Verify pure-SVG sparkline creation with zero forbidden tags
+const svgNodes = doc.allNodes.filter(
+  (n) => n.tagName === "svg" && n.className === "signal-sparkline"
+);
+assert(svgNodes.length > 0, "Expected at least one pure-SVG sparkline to render");
 
 // Render with custom ranking weights, compareBundle, and page 2 pagination
 const prevBundle = JSON.parse(JSON.stringify(bundle));

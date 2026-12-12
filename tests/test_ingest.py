@@ -722,3 +722,92 @@ def test_reddit_collector_oauth_public_pacing_and_selfpost_grounding() -> None:
     ).collect(AS_OF)
     assert rd_pub.status == SourceStatus.OK
     assert sleeps == [1.1]
+
+
+def test_hn_firebase_fallback_and_rss_atom_link_grounding() -> None:
+    def hn_fb_handler(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        if "hn.algolia.com" in str(req.headers.get("host", "")):
+            return httpx.Response(503, text="algolia unavailable")
+        if u.endswith("/topstories.json"):
+            return httpx.Response(200, json=[7001])
+        if "/item/7001.json" in u:
+            return httpx.Response(
+                200,
+                json={
+                    "id": 7001,
+                    "type": "story",
+                    "title": "Show HN: Hermes-AOI Vision Inspector",
+                    "url": "https://github.com/factory-ai/hermes-aoi",
+                    "score": 165,
+                    "descendants": 28,
+                    "time": 1795480000,
+                    "by": "smt_eng",
+                },
+            )
+        return httpx.Response(404)
+
+    hn_fb_res = HackerNewsCollector(
+        _make_client(hn_fb_handler),
+        HackerNewsConfig(firebase_fallback_limit=5),
+    ).collect(AS_OF)
+    assert hn_fb_res.status == SourceStatus.OK
+    assert "Firebase fallback" in hn_fb_res.message
+    assert len(hn_fb_res.records) == 1
+    assert hn_fb_res.records[0].target_url == "https://github.com/factory-ai/hermes-aoi"
+
+    # RSS HTML <a href> grounding + GitHub releases.atom grounding + >30d staleness filtering
+    atom_and_rss = """<?xml version="1.0"?><rss version="2.0"><channel><title>EngBlog</title>
+    <item>
+      <title>Deep dive into sglang KV cache kernels</title>
+      <link>https://eng.example.org/posts/sglang-kv</link>
+      <pubDate>Mon, 23 Nov 2026 09:00:00 GMT</pubDate>
+      <description><![CDATA[<p>Read source at
+        <a href="https://github.com/sgl-project/sglang">sglang repo</a>.</p>]]></description>
+    </item>
+    <item>
+      <title>Old Webinar From Last Quarter</title>
+      <link>https://eng.example.org/posts/old-webinar</link>
+      <pubDate>Fri, 18 Sep 2026 09:00:00 GMT</pubDate>
+      <description>Old event</description>
+    </item>
+    </channel></rss>"""
+
+    gh_atom = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Release notes from vllm</title>
+      <entry>
+        <id>tag:github.com,2008:Repository/1/v0.12.0</id>
+        <updated>2026-11-23T18:00:00Z</updated>
+        <link rel="alternate" type="text/html" href="https://github.com/vllm-project/vllm/releases/tag/v0.12.0"/>
+        <title>v0.12.0</title>
+        <content type="html">Faster quantized serving</content>
+      </entry>
+    </feed>"""
+
+    def mixed_rss_handler(req: httpx.Request) -> httpx.Response:
+        if "github.com" in str(req.headers.get("host", "")):
+            return httpx.Response(200, content=gh_atom.encode("utf-8"))
+        return httpx.Response(200, content=atom_and_rss.encode("utf-8"))
+
+    rss_res = RssFeedsCollector(
+        _make_client(mixed_rss_handler),
+        RssFeedsConfig(
+            max_age_days=30,
+            max_workers=2,
+            feeds=[
+                RssFeedItemConfig(name="EngBlog", url="https://eng.example.org/feed.xml"),
+                RssFeedItemConfig(
+                    name="vLLM Releases",
+                    url="https://github.com/vllm-project/vllm/releases.atom",
+                    domain_hint="edge_inference",
+                ),
+            ],
+        ),
+    ).collect(AS_OF)
+    assert rss_res.status == SourceStatus.OK
+    by_src = {r.source_name: r for r in rss_res.records}
+    assert len(rss_res.records) == 2  # Old webinar filtered out!
+    assert by_src["EngBlog"].target_url == "https://github.com/sgl-project/sglang"
+    assert by_src["vLLM Releases"].target_url == "https://github.com/vllm-project/vllm"
+    assert "vllm-project/vllm" in by_src["vLLM Releases"].title

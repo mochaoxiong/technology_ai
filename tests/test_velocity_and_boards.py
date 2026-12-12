@@ -654,3 +654,143 @@ def test_eight_pillar_edge_ai_taxonomy_and_cybersecurity_exclusion() -> None:
     assert smt_aoi.manufacturing_score >= 60
     assert {"ai_agent", "systems_devtools"} <= set(agent_workstation.matched_domains)
     assert "edge_inference" in edge_gateway.matched_domains
+    # Pure GGUF + llama.cpp without mfg_strong MUST stay below manufacturing threshold (<30)
+    assert edge_gateway.manufacturing_score < 30
+
+
+def test_hf_packaging_collapse_discussion_folding_and_spam_filter() -> None:
+    cfg = load_app_config(Path("config"))
+    classifier = DomainClassifier(cfg.domains)
+
+    base_model = CanonicalEntity(
+        entity_id="model:hf:qwen/qwen4-35b-a3b",
+        entity_type=EntityType.MODEL,
+        canonical_url="https://huggingface.co/Qwen/Qwen4-35B-A3B",
+        title="Qwen/Qwen4-35B-A3B",
+        description="Task: text-generation | Library: transformers",
+        tags=["transformers", "qwen4"],
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HUGGINGFACE],
+        metrics={"likes": 1200.0},
+    )
+    gguf_1 = CanonicalEntity(
+        entity_id="model:hf:unsloth/qwen4-35b-a3b-gguf",
+        entity_type=EntityType.MODEL,
+        canonical_url="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
+        title="unsloth/Qwen4-35B-A3B-GGUF",
+        base_model="qwen/qwen4-35b-a3b",
+        base_model_relation="quantized",
+        description="Task: text-generation | Tags: gguf",
+        tags=["gguf", "qwen4"],
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HUGGINGFACE],
+        metrics={"likes": 850.0},
+    )
+    gguf_2 = CanonicalEntity(
+        entity_id="model:hf:bartowski/qwen4-35b-a3b-gguf",
+        entity_type=EntityType.MODEL,
+        canonical_url="https://huggingface.co/bartowski/Qwen4-35B-A3B-GGUF",
+        title="bartowski/Qwen4-35B-A3B-GGUF",
+        base_model="qwen/qwen4-35b-a3b",
+        base_model_relation="quantized",
+        description="Task: text-generation | Tags: gguf",
+        tags=["gguf", "qwen4"],
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HUGGINGFACE],
+        metrics={"likes": 620.0},
+    )
+    gguf_hop2 = CanonicalEntity(
+        entity_id="model:hf:openuncensored/qwen4-35b-a3b-uncensored-gguf",
+        entity_type=EntityType.MODEL,
+        canonical_url="https://huggingface.co/openuncensored/Qwen4-35B-A3B-Uncensored-GGUF",
+        title="openuncensored/Qwen4-35B-A3B-Uncensored-GGUF",
+        base_model="unsloth/qwen4-35b-a3b-gguf",
+        base_model_relation="quantized",
+        description="Task: text-generation | Tags: gguf",
+        tags=["gguf", "qwen4"],
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HUGGINGFACE],
+        metrics={"likes": 510.0},
+    )
+    gui_finetune = CanonicalEntity(
+        entity_id="model:hf:steelmanlabs/dexter-1-0.8b",
+        entity_type=EntityType.MODEL,
+        canonical_url="https://huggingface.co/SteelmanLabs/Dexter-1-0.8B",
+        title="SteelmanLabs/Dexter-1-0.8B",
+        base_model="qwen/qwen4-35b-a3b",
+        base_model_relation="finetune",
+        description="GUI manipulator AI agent fine-tuned for computer use",
+        tags=["ai agent", "gui agent"],
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HUGGINGFACE],
+        metrics={"likes": 410.0},
+    )
+    side_hustle = _repo(
+        "repo:ghid:9950",
+        "spam/ai-money-maker-handbook",
+        "AI副业赚钱大集合 make money with side hustle",
+        stars=12000.0,
+        created_at=AS_OF - timedelta(hours=5),
+        stars_24h=950.0,
+    )
+    from tech_radar.models import EntityRelation
+
+    rss_article = CanonicalEntity(
+        entity_id="article:url:openai1",
+        entity_type=EntityType.ARTICLE,
+        canonical_url="https://openai.com/news/astra",
+        title="Introducing GPT-6.3 Astra",
+        description="Reasoning model benchmark update",
+        published_at_utc=AS_OF - timedelta(hours=3),
+        event_at_utc=AS_OF - timedelta(hours=3),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.RSS, Platform.HACKERNEWS],
+        resonance_count=2,
+    )
+    bound_hn = CanonicalEntity(
+        entity_id="discussion:hn:5085",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=5085",
+        target_url="https://openai.com/news/astra",
+        title="Introducing GPT-6.3 Astra",
+        published_at_utc=AS_OF - timedelta(hours=3),
+        event_at_utc=AS_OF - timedelta(hours=3),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS],
+        metrics={"points": 600.0},
+        relations=[
+            EntityRelation(
+                source_entity_id="discussion:hn:5085",
+                relation="discusses",
+                target_entity_id="article:url:openai1",
+            )
+        ],
+    )
+
+    ents = [base_model, gguf_1, gguf_2, gguf_hop2, gui_finetune, side_hustle, rss_article, bound_hn]
+    compute_velocities(ents, [], [], AS_OF, cfg.scoring)
+    classifier.classify(ents)
+    compute_hotness_and_frontier(ents, classifier, AS_OF, cfg.scoring)
+    boards = build_boards_and_tiers(ents, AS_OF, cfg.scoring)
+    hot_ids = [b.entity_id for b in boards["hot"]]
+
+    # Canonical parent kept with variant_count=3 (incl 2-hop), clones collapsed, fine-tune kept!
+    assert "model:hf:qwen/qwen4-35b-a3b" in hot_ids
+    assert "model:hf:unsloth/qwen4-35b-a3b-gguf" not in hot_ids
+    assert "model:hf:bartowski/qwen4-35b-a3b-gguf" not in hot_ids
+    assert "model:hf:openuncensored/qwen4-35b-a3b-uncensored-gguf" not in hot_ids
+    assert "model:hf:steelmanlabs/dexter-1-0.8b" in hot_ids
+    assert base_model.variant_count == 3
+    # Bound HN discussion folded when target article is already ranked on Hot!
+    assert "article:url:openai1" in hot_ids
+    assert "discussion:hn:5085" not in hot_ids
+    # Side hustle excluded
+    assert side_hustle.is_excluded is True
+    assert "repo:ghid:9950" not in hot_ids
