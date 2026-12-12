@@ -68,7 +68,7 @@ from tech_radar.models import (
     SourceRunStatus,
     SourceStatus,
 )
-from tech_radar.notify.dispatcher import dispatch_notifications
+from tech_radar.notify.dispatcher import build_notification_digest, dispatch_notifications
 from tech_radar.process.boards import build_boards_and_tiers, compute_hotness_and_frontier
 from tech_radar.process.classifier import DomainClassifier
 from tech_radar.process.identity import resolve_identities
@@ -869,8 +869,13 @@ def run_pipeline(
             )
             prune_unreferenced_releases(paths.site_dir, manifest)
 
-            # Non-authoritative derived convenience report + attempt log
+            # Non-authoritative derived convenience report + executive morning brief + attempt log
             sync_daily_report(paths.reports_dir, report_date, report_md)
+            dashboard_url = cfg.secrets.public_url or "http://127.0.0.1:8787/"
+            atomic_write_text(
+                paths.reports_dir / "daily" / "latest_brief.md",
+                build_notification_digest(bundle, dashboard_url=dashboard_url) + "\n",
+            )
             _write_last_attempt(
                 paths.state_dir,
                 AttemptSummary(
@@ -903,6 +908,7 @@ def run_pipeline(
                     bundle=bundle,
                     report_md=report_md,
                     now_utc=now_utc,
+                    dashboard_url=dashboard_url,
                 )
                 notify_status = outcome.status
 

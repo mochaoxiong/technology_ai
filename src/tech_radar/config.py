@@ -353,6 +353,7 @@ class RuntimeSecrets(BaseModel):
     webhook_url: str | None = None
     webhook_channel: str = "generic"
     webhook_allowed_hosts: list[str] = Field(default_factory=list)
+    public_url: str | None = None
 
 
 class AppConfig(BaseModel):
@@ -422,6 +423,7 @@ def load_secrets_from_env() -> RuntimeSecrets:
             os.environ.get("TECH_RADAR_WEBHOOK_CHANNEL", "").strip().lower() or "generic"
         ),
         webhook_allowed_hosts=allowed_hosts,
+        public_url=os.environ.get("TECH_RADAR_PUBLIC_URL", "").strip() or None,
     )
 
 

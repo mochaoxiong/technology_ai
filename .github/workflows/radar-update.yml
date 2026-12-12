@@ -87,6 +87,7 @@ jobs:
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
           TECH_RADAR_WEBHOOK_URL: ${{ secrets.TECH_RADAR_WEBHOOK_URL }}
           TECH_RADAR_WEBHOOK_CHANNEL: ${{ secrets.TECH_RADAR_WEBHOOK_CHANNEL }}
+          TECH_RADAR_PUBLIC_URL: ${{ secrets.TECH_RADAR_PUBLIC_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
         run: |
           set +e
           tech-radar run \

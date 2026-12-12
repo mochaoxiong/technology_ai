@@ -75,6 +75,73 @@
     };
   }
 
+  const WEIGHT_PRESETS = {
+    balanced: { hotness: 35, velocity: 30, resonance: 15, manufacturing: 15, frontier: 5 },
+    agent_llm: { hotness: 30, velocity: 35, resonance: 20, manufacturing: 0, frontier: 15 },
+    mfg_edge: { hotness: 20, velocity: 20, resonance: 15, manufacturing: 35, frontier: 10 }
+  };
+
+  function parseMutedKeywords(raw) {
+    if (!raw) return [];
+    const list = Array.isArray(raw) ? raw : String(raw).split(/[,，\n;；]/);
+    return Array.from(new Set(list.map((s) => String(s).trim().toLowerCase()).filter(Boolean))).slice(0, 40);
+  }
+
+  function isMutedByUser(ent, mutedKeywords) {
+    if (!ent || !Array.isArray(mutedKeywords) || mutedKeywords.length === 0) return false;
+    const blob = [
+      ent.title || "",
+      ent.zh_overview || "",
+      ent.overview || "",
+      ent.description || "",
+      (ent.tags || []).join(" "),
+      (ent.llm && ent.llm.zh_title) || ""
+    ].join(" ").toLowerCase();
+    return mutedKeywords.some((kw) => kw && blob.includes(kw));
+  }
+
+  function buildMorningBriefText(bundle, mutedKeywords) {
+    if (!bundle) return "";
+    const muted = Array.isArray(mutedKeywords) ? mutedKeywords : [];
+    const visible = (bundle.entities || []).filter((e) => !e.is_excluded && !isMutedByUser(e, muted));
+    const byId = new Map(visible.map((e) => [e.entity_id, e]));
+    const resCnt = visible.filter((e) => (e.resonance_count || 1) >= 2).length;
+    const lines = [
+      `📡 TechPulse Radar ${bundle.report_date} 技术情报早报（信号 ${visible.length} 条 · 跨源共振 ${resCnt} 条）`,
+      ""
+    ];
+    const addTop = (title, bkey, n) => {
+      const picked = ((bundle.boards && bundle.boards[bkey]) || [])
+        .map((be) => ({ be, ent: byId.get(be.entity_id) }))
+        .filter((x) => x.ent)
+        .slice(0, n);
+      if (!picked.length) return;
+      lines.push(title);
+      picked.forEach(({ be, ent }) => {
+        const ov = trimSentence(pickStructuredSummary(ent).overview, 52);
+        const badge = trimSentence(be.basis_badge || be.metric_summary || "", 28);
+        lines.push(`- #${be.rank} ${ent.title}${badge ? `（${badge}）` : ""}${ov ? `：${ov}` : ""}${ent.url ? ` ${ent.url}` : ""}`);
+      });
+      lines.push("");
+    };
+    addTop("🚀 增长最快 Top 3", "rising", 3);
+    addTop("🔥 社区最火 Top 3", "hot", 3);
+    const mfg = visible
+      .filter((e) => (e.manufacturing_score || 0) >= 30 || ["manufacturing_physical_ai", "edge_inference", "multimodal_vision"].includes(e.primary_domain))
+      .sort((a, b) => (b.manufacturing_score || 0) - (a.manufacturing_score || 0) || (b.hotness_score || 0) - (a.hotness_score || 0))
+      .slice(0, 3);
+    if (mfg.length) {
+      lines.push("🏭 工业制造 / 端侧物理 AI 重点");
+      mfg.forEach((ent) => {
+        const note = trimSentence(ent.engineering_takeaway || pickStructuredSummary(ent).overview, 60);
+        lines.push(`- ${ent.title}（制造 ${ent.manufacturing_score || 0}）：${note}${ent.url ? ` ${ent.url}` : ""}`);
+      });
+      lines.push("");
+    }
+    addTop("🔮 未来前沿 Top 2", "future", 2);
+    return lines.join("\n").trim();
+  }
+
   function loadPrefs() {
     const defaults = {
       boardPageSize: 20,
@@ -82,6 +149,7 @@
       rankMode: "default",
       compareMode: "auto_7d",
       theme: null,
+      mutedKeywords: [],
       customWeights: { ...DEFAULT_CUSTOM_WEIGHTS }
     };
     try {
@@ -99,6 +167,7 @@
         rankMode: typeof parsed.rankMode === "string" ? parsed.rankMode : defaults.rankMode,
         compareMode: typeof parsed.compareMode === "string" ? parsed.compareMode : defaults.compareMode,
         theme: parsed.theme === "dark" || parsed.theme === "light" ? parsed.theme : null,
+        mutedKeywords: parseMutedKeywords(parsed.mutedKeywords),
         customWeights: sanitizeWeights(parsed.customWeights)
       };
     } catch (_e) {
@@ -115,6 +184,7 @@
         rankMode: state.rankMode,
         compareMode: state.compareMode,
         theme: state.theme || null,
+        mutedKeywords: state.mutedKeywords || [],
         customWeights: state.customWeights
       }));
     } catch (_e) {
@@ -612,6 +682,7 @@
     const bookmarksSet = opts.bookmarksSet || null;
     const bookmarkSnapshots = opts.bookmarkSnapshots || null;
     const query = (opts.query || "").trim();
+    const mutedKeywords = Array.isArray(opts.mutedKeywords) ? opts.mutedKeywords : [];
     const rankMode = opts.rankMode || "default";
     const customWeights = sanitizeWeights(opts.customWeights);
 
@@ -636,6 +707,7 @@
       && !onlyBookmarks
       && entityTypeFilter === "all"
       && !query
+      && mutedKeywords.length === 0
       && rankMode === "default"
       && bundle.boards
     ) {
@@ -664,6 +736,7 @@
 
     const pool = entityList.filter((e) => {
       if (e.is_excluded) return false;
+      if (isMutedByUser(e, mutedKeywords)) return false;
       if (!matchesChannel(e, activeChannel, bookmarksSet)) return false;
       if (entityTypeFilter !== "all" && e.entity_type !== entityTypeFilter) return false;
       if (activeChannel === "all") {
@@ -1145,6 +1218,7 @@
     const bookmarksSet = currentState.bookmarksSet || null;
     const bookmarkSnapshots = currentState.bookmarkSnapshots || null;
     const quickSearch = (currentState.quickSearch || "").trim();
+    const mutedKeywords = Array.isArray(currentState.mutedKeywords) ? currentState.mutedKeywords : [];
     const boardView = currentState.boardView || "rising";
     const activeTab = currentState.activeTab || "boards";
     const rankMode = currentState.rankMode || "default";
@@ -1213,6 +1287,15 @@
       if (briefMfg) briefMfg.textContent = bundle.executive_brief.manufacturing_focus;
     }
 
+    const muteBadge = doc.getElementById("mute-count-badge");
+    if (muteBadge) {
+      const mutedCnt = mutedKeywords.length > 0
+        ? (bundle.entities || []).filter((e) => !e.is_excluded && isMutedByUser(e, mutedKeywords)).length
+        : 0;
+      muteBadge.textContent = `已屏蔽 ${mutedCnt} 条`;
+      muteBadge.classList.toggle("hidden", mutedKeywords.length === 0);
+    }
+
     const channelBoards = buildChannelBoards(bundle, activeChannel, {
       mfgOnly: boardsMfgOnly,
       onlyResonance,
@@ -1221,6 +1304,7 @@
       bookmarksSet,
       bookmarkSnapshots,
       query: quickSearch,
+      mutedKeywords,
       rankMode,
       customWeights
     });
@@ -1234,6 +1318,7 @@
           bookmarksSet,
           bookmarkSnapshots,
           query: quickSearch,
+          mutedKeywords,
           rankMode,
           customWeights
         })
@@ -1559,9 +1644,11 @@
     const expPageSize = clampInt((sizeEl && sizeEl.value) || st.explorerPageSize || 50, 10, 200, 50);
     const expPage = st.explorerPage || 1;
     const customWeights = sanitizeWeights(st.customWeights);
+    const mutedKeywords = Array.isArray(st.mutedKeywords) ? st.mutedKeywords : [];
 
     const domainMetaMap = new Map((bundle.domains || []).map((d) => [d.key, d]));
     const rows = (bundle.entities || []).filter((ent) => {
+      if (isMutedByUser(ent, mutedKeywords)) return false;
       if (domVal !== "all" && !matchesChannel(ent, domVal, bookmarksSet)) return false;
       if (typeVal !== "all" && ent.entity_type !== typeVal) return false;
       if (tierVal !== "all" && ent.signal_tier !== tierVal) return false;
@@ -1602,10 +1689,12 @@
       chTd.appendChild(wrap);
       tr.appendChild(chTd);
 
-      tr.appendChild(createEl(doc, "td", "", TIER_LABELS[ent.signal_tier] || ent.signal_tier));
-      tr.appendChild(createEl(doc, "td", "", String(ent.hotness_score)));
+      const tierCell = createEl(doc, "td", "nowrap-cell", TIER_LABELS[ent.signal_tier] || ent.signal_tier);
+      tr.appendChild(tierCell);
+      tr.appendChild(createEl(doc, "td", "nowrap-cell", String(ent.hotness_score)));
       tr.appendChild(createEl(doc, "td", "", ent.velocity ? ent.velocity.display_label : "unknown"));
-      tr.appendChild(createEl(doc, "td", "", `${(ent.platforms || []).join(", ")} (×${ent.resonance_count})`));
+      const platLabels = (ent.platforms || []).map((p) => PLATFORM_NAMES[p] || p).join(", ");
+      tr.appendChild(createEl(doc, "td", "", `${platLabels} (×${ent.resonance_count})`));
       tr.addEventListener("click", () => openDrawer && openDrawer(ent));
       tbody.appendChild(tr);
     });
@@ -1745,6 +1834,7 @@
       rankMode: prefs.rankMode,
       compareMode: prefs.compareMode,
       theme: prefs.theme,
+      mutedKeywords: prefs.mutedKeywords || [],
       customWeights: prefs.customWeights,
       compareBundle: null,
       compareMeta: null,
@@ -2035,6 +2125,24 @@
         }
       });
     }
+    const btnCopyBrief = doc.getElementById("btn-copy-brief");
+    if (btnCopyBrief) {
+      btnCopyBrief.addEventListener("click", async () => {
+        if (!activeBundle) return;
+        const briefText = buildMorningBriefText(activeBundle, state.mutedKeywords);
+        if (!briefText) return;
+        try {
+          if (global.navigator && global.navigator.clipboard && typeof global.navigator.clipboard.writeText === "function") {
+            await global.navigator.clipboard.writeText(briefText);
+          }
+          btnCopyBrief.textContent = "已复制早报 ✓";
+          setTimeout(() => { btnCopyBrief.textContent = "复制今日早报"; }, 1800);
+        } catch (_e) {
+          btnCopyBrief.textContent = "复制失败";
+          setTimeout(() => { btnCopyBrief.textContent = "复制今日早报"; }, 1800);
+        }
+      });
+    }
 
     const mfgToggle = doc.getElementById("toggle-boards-mfg");
     if (mfgToggle) {
@@ -2134,6 +2242,46 @@
         state.customWeights = { ...DEFAULT_CUSTOM_WEIGHTS };
         state.boardPage = 1;
         syncWeightInputs();
+        savePrefs(state);
+        rerender();
+      });
+    }
+    if (typeof doc.querySelectorAll === "function") {
+      const presetBtns = doc.querySelectorAll(".weight-preset-btn");
+      presetBtns.forEach((pBtn) => {
+        pBtn.addEventListener("click", () => {
+          const pKey = pBtn.getAttribute("data-weight-preset");
+          const preset = WEIGHT_PRESETS[pKey];
+          if (!preset) return;
+          state.customWeights = { ...preset };
+          state.rankMode = "custom";
+          if (rankSel) rankSel.value = "custom";
+          state.boardPage = 1;
+          presetBtns.forEach((b) => b.classList.toggle("is-active", b === pBtn));
+          syncWeightInputs();
+          savePrefs(state);
+          rerender();
+        });
+      });
+    }
+    const muteInput = doc.getElementById("input-mute-keywords");
+    const clearMutesBtn = doc.getElementById("btn-clear-mutes");
+    if (muteInput) {
+      muteInput.value = (state.mutedKeywords || []).join(", ");
+      muteInput.addEventListener("input", () => {
+        state.mutedKeywords = parseMutedKeywords(muteInput.value);
+        state.boardPage = 1;
+        state.explorerPage = 1;
+        savePrefs(state);
+        rerenderDebounced();
+      });
+    }
+    if (clearMutesBtn) {
+      clearMutesBtn.addEventListener("click", () => {
+        state.mutedKeywords = [];
+        if (muteInput) muteInput.value = "";
+        state.boardPage = 1;
+        state.explorerPage = 1;
         savePrefs(state);
         rerender();
       });

@@ -101,20 +101,19 @@ tech-radar rollback --run-id <RUN_ID>
 
 ## 4. 社区热榜、X (Twitter) 与 LLM / Webhook 可选配置
 
-- **可选社区与热榜适配器**：在 `config/sources.yaml` 中默认启用 `lobsters`（JSON 热榜）与 `devto`（Forem 公开免 Key API，自动剔除新手水贴与短链垃圾并做跨源代码仓共振锚定）；同时内置 `reddit`（支持 GitHub Actions 安全的 `REDDIT_CLIENT_ID` + `REDDIT_CLIENT_SECRET` 官方 OAuth2 模式，或本地开启 `allow_public_json: true` 限速抓取 `r/LocalLLaMA`、`r/computervision`、`r/PLC` 等技术版块）、`v2ex_hot`（中文社区热门节点白名单）及 `external_hotlist`（兼容自部署 `DailyHotApi` / `newsnow` JSON 接口）。
+- **可选社区与热榜适配器**：在 `config/sources.yaml` 中默认启用 `v2ex_hot`（中文开发者技术节点白名单 + 中文实体接地保护）、`lobsters`（JSON 热榜）、`devto`（Forem 公开免 Key API，自动剔除新手水贴与短链垃圾并做跨源代码仓共振锚定）以及美团技术博客、量子位（QbitAI）、阮一峰技术周刊等中文技术/工程 RSS；同时内置 `reddit`（支持 GitHub Actions 安全的 `REDDIT_CLIENT_ID` + `REDDIT_CLIENT_SECRET` 官方 OAuth2 模式）及 `external_hotlist`（兼容自部署 `DailyHotApi` / `newsnow` JSON 接口）。
 - **X 适配器**：在 `config/sources.yaml` 配置 `x.mode: auto`，按优先级支持 `X_BEARER_TOKEN`（官方按量计费 API v2）、`TAVILY_API_KEY`（索引检索，无完整时间线或可比互动指标）或自定义合规 `custom_rss_urls`。默认 `allow_public_export: false`，即使本地启用也不写入公开网页或 Git 归档。
 - **Stage 2.5 中文增强与 LLM 只读精炼**：默认内置 GitHub README / HF Model·Space Card / 文章正文提取及 SQLite 缓存中文翻译；配置 `.env` 中的 `TECH_RADAR_LLM_API_KEY`、`TECH_RADAR_LLM_BASE_URL`、`TECH_RADAR_LLM_MODEL` 与 `TECH_RADAR_LLM_PROTOCOL`（支持 OpenAI 兼容与 Anthropic `/v1/messages` 双协议，或本地 Ollama 配合 `TECH_RADAR_ALLOW_LOCAL_LLM=1`）即可由大模型精炼高管级中文点评，仅补充表达层摘要，绝不篡改排名、指标或分级。
-- **Webhook 推送**：设置 `TECH_RADAR_WEBHOOK_URL` 与 `TECH_RADAR_WEBHOOK_CHANNEL`（`feishu` / `dingtalk` / `wecom` / `generic`），仅在发布指针原子切换成功后触发，按 `(run_id, channel)` 去重。
+- **Webhook 与桌面主动通知**：在 `.env` 设置 `TECH_RADAR_WEBHOOK_URL` 即可自动识别通道（`feishu` / `dingtalk` / `wecom`，可配 `TECH_RADAR_PUBLIC_URL` 附上可点击控制台链接），仅在发布指针原子切换成功后发送 `< 2600` 字节精炼早报，按 `(run_id, channel)` 去重；可通过 `tech-radar notify-test --dry-run` 随时预览或演练推送效果；Windows 每日任务完跑还会触发系统桌面 Toast 提醒（传 `-NoToast` 可关闭）。
 
 ---
 
 ## 5. GitHub 同步与 GitHub Pages 上线指引（Phase B）
 
-1. 在 GitHub 创建空仓库 `mochaoxiong/technology_ai`，并将本地 `main` 分支推送：
+1. 打开 https://github.com/new 创建空仓库 `mochaoxiong/technology_ai`（不要勾选 README/License），或准备好 `GITHUB_TOKEN` 后在本地执行一键同步脚本（自动推送 `main`、将本地 13+ 天历史快照与检查点种子同步到 `radar-data` 分支以保留 7 日排名对比，并在传入 Token 时自动开启 Pages）：
    ```powershell
-   git push -u origin main
+   powershell -ExecutionPolicy Bypass -File scripts/publish_github.ps1
    ```
-2. 进入仓库 **Settings → Pages → Build and deployment → Source**，选择 **`GitHub Actions`**。
-3. （可选）在 **Settings → Secrets and variables → Actions** 添加 `TECH_RADAR_LLM_API_KEY` 等密钥。
-4. 进入 **Actions → Daily TechPulse Radar Update → Run workflow** 手动触发首轮运行（系统将自动初始化 `radar-data` 数据分支并部署 GitHub Pages）；若需校验跨日净增速，在间隔 ≥12 小时后或每日定时（UTC 23:30 / 北京时间 07:30）运行第二轮即可激活 `measured_delta` 实测增速榜。
-5. 若遇到定时调度延迟或 Pages artifact 过期，可手动触发 `.github/workflows/deploy-pages.yml` 直接基于 `radar-data` 最新状态重部署页面。
+2. 若未传 `GITHUB_TOKEN`，可在推送完成后进入仓库 **Settings → Pages → Build and deployment → Source**，选择 **`GitHub Actions`**，并在 **Actions → Recover / Redeploy GitHub Pages from radar-data → Run workflow** 手动触发一次部署即可立即上线。
+3. （可选）在 **Settings → Secrets and variables → Actions** 添加 `TECH_RADAR_WEBHOOK_URL`（群机器人推送）、`REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` 或 `TECH_RADAR_LLM_API_KEY` 等密钥。
+4. 每天 UTC 23:30（北京时间 07:30）将自动运行 `.github/workflows/radar-update.yml` 续跑更新并部署最新 Pages。

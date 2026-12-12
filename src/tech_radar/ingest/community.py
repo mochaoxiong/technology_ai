@@ -17,6 +17,7 @@ from tech_radar.ingest.base import (
     parse_iso_utc,
 )
 from tech_radar.models import EntityType, Platform, RawRecord, SourceResult, SourceStatus
+from tech_radar.process.grounding import contains_link_shortener, extract_grounded_target_url
 
 _NUM_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)")
 
@@ -244,6 +245,15 @@ class V2exHotCollector(SourceCollector):
             if allowed and node_name not in allowed:
                 continue
 
+            content = str(item.get("content") or "").strip()
+            if contains_link_shortener(title) or contains_link_shortener(content[:1000]):
+                continue
+            target_url, linked_gh = extract_grounded_target_url(
+                title=title,
+                body_text=content[:3000],
+                self_hosts=frozenset({"v2ex.com"}),
+            )
+
             created_epoch = item.get("created")
             pub_at: datetime | None = None
             if isinstance(created_epoch, (int, float)) and 946684800 < created_epoch < 4102444800:
@@ -259,7 +269,9 @@ class V2exHotCollector(SourceCollector):
                     source_record_id=tid,
                     title=title,
                     url=url,
-                    description=str(item.get("content") or "")[:600],
+                    target_url=target_url,
+                    linked_github_url=linked_gh,
+                    description=content[:600],
                     authors=[author] if author else [],
                     tags=[node_name] if node_name else [],
                     published_at_utc=pub_at,
@@ -345,9 +357,16 @@ class ExternalHotlistCollector(SourceCollector):
                 url = str(item.get("url") or item.get("mobileUrl") or "").strip()
                 if not title or not url.startswith(("http://", "https://")):
                     continue
+                if contains_link_shortener(title) or contains_link_shortener(url):
+                    continue
                 extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
                 raw_desc = item.get("desc") or extra.get("hover") or extra.get("info") or ""
                 desc = str(raw_desc).strip()
+                target_url, linked_gh = extract_grounded_target_url(
+                    title=title,
+                    body_text=desc,
+                    direct_url=url,
+                )
                 hot_val = _parse_hot_metric(item.get("hot") or extra.get("info"))
                 metrics: dict[str, float] = {}
                 if hot_val is not None:
@@ -363,6 +382,8 @@ class ExternalHotlistCollector(SourceCollector):
                         source_record_id=sid,
                         title=title,
                         url=url,
+                        target_url=target_url,
+                        linked_github_url=linked_gh,
                         description=desc[:600],
                         tags=[ep.name],
                         published_at_utc=pub_at,

@@ -109,7 +109,7 @@
               <option value="latest">最新发布优先</option>
               <option value="custom">自定义权重…</option>
             </select>
-            <button id="btn-toggle-weights" class="btn-ghost" type="button">自定义权重</button>
+            <button id="btn-toggle-weights" class="btn-ghost" type="button">权重与偏好</button>
           </div>
           <div class="ranking-control-group">
             <label class="control-inline-label" for="select-entity-type">类型</label>
@@ -135,6 +135,7 @@
               <option value="50">50 条/页</option>
               <option value="100">100 条/页</option>
             </select>
+            <button id="btn-copy-brief" class="btn-ghost" type="button" title="复制适合发到飞书/企微/钉钉的今日精简技术早报">复制今日早报</button>
             <button id="btn-export-md" class="btn-ghost" type="button" title="导出当前视图为 Markdown">导出 Markdown</button>
             <button id="btn-export-csv" class="btn-ghost" type="button" title="导出当前视图为 CSV">导出 CSV</button>
             <button id="btn-open-report" class="btn-ghost" type="button" title="在新标签页查看当前日报 Markdown 全文">查看日报全文</button>
@@ -148,6 +149,12 @@
               <span id="weights-formula-hint" class="weights-hint"></span>
               <button id="btn-reset-weights" class="btn-ghost" type="button">恢复默认</button>
             </div>
+          </div>
+          <div class="weights-presets-row">
+            <span class="control-inline-label">快捷视角</span>
+            <button class="btn-ghost weight-preset-btn" type="button" data-weight-preset="balanced">均衡全局</button>
+            <button class="btn-ghost weight-preset-btn" type="button" data-weight-preset="agent_llm">Agent / 大模型优先</button>
+            <button class="btn-ghost weight-preset-btn" type="button" data-weight-preset="mfg_edge">工业视觉 / 产线端侧优先</button>
           </div>
           <div class="weights-sliders-grid">
             <label class="weight-slider-item" for="weight-hotness">
@@ -170,6 +177,12 @@
               <span class="weight-slider-top"><span>前沿度</span><strong id="weight-frontier-val">5</strong></span>
               <input id="weight-frontier" type="range" min="0" max="100" step="5" value="5" />
             </label>
+          </div>
+          <div class="mute-keywords-row">
+            <label class="control-inline-label" for="input-mute-keywords">屏蔽词</label>
+            <input id="input-mute-keywords" class="text-input mute-keywords-input" type="search" placeholder="输入不想看的屏蔽词，逗号分隔（如：游戏, 零售, 加密货币）" aria-label="屏蔽关键词" />
+            <span id="mute-count-badge" class="pill pill-neutral hidden">已屏蔽 0 条</span>
+            <button id="btn-clear-mutes" class="btn-ghost" type="button">清空屏蔽</button>
           </div>
         </div>
 

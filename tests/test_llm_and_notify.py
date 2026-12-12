@@ -503,3 +503,76 @@ def test_llm_structured_overview_and_features(tmp_path: Path) -> None:
     assert "**概述**" in report_md
     assert "**核心与特点**" in report_md
     assert "TensorRT INT8 量化" in report_md
+
+
+def test_webhook_auto_channel_wecom_cap_and_morning_digest(tmp_path: Path) -> None:
+    from tech_radar.adapters.webhook_client import infer_webhook_channel
+    from tech_radar.notify.dispatcher import build_notification_digest
+
+    feishu_u = "https://open.feishu.cn/open-apis/bot/v2/hook/abc"
+    lark_u = "https://open.larksuite.com/open-apis/bot/v2/hook/abc"
+    ding_u = "https://oapi.dingtalk.com/robot/send?access_token=abc"
+    wecom_u = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc"
+    assert infer_webhook_channel(feishu_u) == "feishu"
+    assert infer_webhook_channel(lark_u) == "feishu"
+    assert infer_webhook_channel(ding_u) == "dingtalk"
+    assert infer_webhook_channel(wecom_u) == "wecom"
+    assert infer_webhook_channel(wecom_u, "dingtalk") == "dingtalk"
+
+    # WeCom UTF-8 truncation (< 4096 bytes) & errcode rejection guard
+    err_resp = {"errcode": 93000, "errmsg": "bad key"}
+    wecom_client = WebhookClient(
+        webhook_url="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=err_resp)),
+    )
+    wecom_client._fetcher._resolver = lambda _h, _p: ["93.184.216.34"]  # noqa: SLF001
+    assert wecom_client.channel == "wecom"
+    huge_payload = wecom_client.format_payload("日报", "中文" * 3000, {})
+    assert len(huge_payload["markdown"]["content"].encode("utf-8")) <= 3950
+    try:
+        wecom_client.send("日报", "测试", {})
+        raise AssertionError("Expected RuntimeError on IM errcode != 0")
+    except RuntimeError as exc:
+        assert "code=93000" in str(exc)
+
+    # Feishu rich multi-paragraph payload includes dashboard hyperlink
+    feishu_client = WebhookClient(
+        webhook_url="https://open.feishu.cn/open-apis/bot/v2/hook/test-auto",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"code": 0})),
+    )
+    assert feishu_client.channel == "feishu"
+    f_payload = feishu_client.format_payload(
+        "TechPulse 每日早报",
+        "第一行摘要\n第二行焦点",
+        {"dashboard_url": "https://mochaoxiong.github.io/technology_ai/"},
+    )
+    rows = f_payload["content"]["post"]["zh_cn"]["content"]
+    assert any(cell.get("tag") == "a" for row in rows for cell in row)
+
+    # Morning brief generation fits IM payload caps cleanly & CLI notify-test works offline
+    cfg = load_app_config(Path("config"))
+    paths = PipelinePaths.from_root(tmp_path)
+    cols = [
+        _SampleCollector("github_trending", Platform.GITHUB, 4),
+        _SampleCollector("github_rising", Platform.GITHUB, 4),
+        _SampleCollector("huggingface_papers", Platform.HUGGINGFACE, 4),
+    ]
+    out = run_pipeline(
+        cfg=cfg,
+        paths=paths,
+        as_of_utc=AS_OF,
+        run_id="r-brief-1",
+        enable_llm=False,
+        enable_notify=False,
+        collectors=cols,
+    )
+    assert out.exit_code == 0
+    latest_brief = paths.reports_dir / "daily" / "latest_brief.md"
+    assert latest_brief.is_file()
+    bundle = RadarBundle.model_validate_json(
+        (paths.site_dir / "releases" / "r-brief-1" / "bundle.json").read_text(encoding="utf-8")
+    )
+    digest = build_notification_digest(bundle, dashboard_url="http://127.0.0.1:8787/")
+    assert len(digest.encode("utf-8")) <= 2600
+    assert "技术情报早报" in digest
+    assert "http://127.0.0.1:8787/" in digest

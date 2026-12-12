@@ -524,6 +524,20 @@ assert.strictEqual(appMod.safeExternalUrl("javascript:alert(1)"), null);
 assert.strictEqual(appMod.safeExternalUrl("data:text/html,<script>alert(1)</script>"), null);
 assert.strictEqual(appMod.safeExternalUrl("https://github.com/org/repo"), "https://github.com/org/repo");
 
+// Verify mute-keyword filtering excludes matched entities cleanly across boards
+appMod.renderBundle(doc, bundle, {
+  activeChannel: "all",
+  boardView: "hot",
+  mutedKeywords: ["alert"],
+  bookmarksSet: bmSet
+});
+assert(
+  appMod.buildChannelBoards(bundle, "all", { mutedKeywords: ["xss"] }).hot.every(
+    (item) => !item.entity.title.toLowerCase().includes("xss")
+  ),
+  "Muted keyword should filter matching entity from boards"
+);
+
 // Inspect every DOM node created by radar.js & app.js
 for (const n of doc.allNodes) {
   assert(!["script", "img", "iframe"].includes(n.tagName), "Forbidden tag created: " + n.tagName);

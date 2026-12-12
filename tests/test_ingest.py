@@ -811,3 +811,68 @@ def test_hn_firebase_fallback_and_rss_atom_link_grounding() -> None:
     assert by_src["EngBlog"].target_url == "https://github.com/sgl-project/sglang"
     assert by_src["vLLM Releases"].target_url == "https://github.com/vllm-project/vllm"
     assert "vllm-project/vllm" in by_src["vLLM Releases"].title
+
+
+def test_v2ex_grounding_shortener_filter_and_cjk_digest() -> None:
+    from tech_radar.config import V2exHotConfig
+    from tech_radar.ingest.community import V2exHotCollector
+    from tech_radar.models import CanonicalEntity
+    from tech_radar.process.grounding import (
+        extract_grounded_target_url,
+        has_unambiguous_tech_grounding,
+    )
+
+    # Chinese digest roundup with 2 repos should not falsely bind target_url
+    t_roundup, _ = extract_grounded_target_url(
+        title="科技爱好者周刊（第 423 期）",
+        body_text="https://github.com/a/one and https://github.com/b/two",
+    )
+    assert t_roundup is None
+
+    # Chinese technical anchor check
+    zh_disc = CanonicalEntity(
+        entity_id="discussion:v2ex:1",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://www.v2ex.com/t/1",
+        title="本地部署开源大模型量化与推理性能实测",
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.V2EX],
+    )
+    assert has_unambiguous_tech_grounding(zh_disc, zh_disc.title) is True
+
+    v2ex_payload = [
+        {
+            "id": 9001,
+            "title": "vLLM 端侧推理加速实践分享",
+            "url": "https://www.v2ex.com/t/9001",
+            "replies": 24,
+            "created": 1795480000,
+            "content": "参考仓库 https://github.com/vllm-project/vllm",
+            "node": {"name": "ai"},
+            "member": {"username": "edge_dev"},
+        },
+        {
+            "id": 9002,
+            "title": "短链广告贴",
+            "url": "https://www.v2ex.com/t/9002",
+            "replies": 50,
+            "content": "点击 https://bit.ly/ad-spam",
+            "node": {"name": "programmer"},
+        },
+        {
+            "id": 9003,
+            "title": "闲聊贴",
+            "url": "https://www.v2ex.com/t/9003",
+            "replies": 120,
+            "node": {"name": "qna"},
+        },
+    ]
+    res = V2exHotCollector(
+        _make_client(lambda _r: httpx.Response(200, json=v2ex_payload)),
+        V2exHotConfig(enabled=True, min_replies=8),
+    ).collect(AS_OF)
+    assert res.status == SourceStatus.OK
+    assert len(res.records) == 1
+    assert res.records[0].target_url == "https://github.com/vllm-project/vllm"
+    assert res.records[0].linked_github_url == "https://github.com/vllm-project/vllm"

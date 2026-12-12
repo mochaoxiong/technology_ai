@@ -117,23 +117,33 @@ reddit:
   max_items: 40
   deadline_seconds: 30
 
-# Optional Chinese tech community discussion stream (enable to include V2EX hot tech threads)
+# Chinese tech community discussion stream (technical nodes allowlist + CJK entity grounding)
 v2ex_hot:
-  enabled: false
+  enabled: true
   url: "https://www.v2ex.com/api/topics/hot.json"
-  min_replies: 10
+  min_replies: 8
   allowed_nodes:
     - programmer
     - python
     - ai
-    - create
+    - openai
+    - claude
+    - llm
+    - ollama
+    - cursor
     - linux
     - devops
     - cloud
+    - docker
+    - kubernetes
+    - database
     - hardware
     - rust
     - go
-  max_items: 20
+    - nodejs
+    - cpp
+    - iot
+  max_items: 25
   deadline_seconds: 15
 
 # Optional external aggregators (DailyHotApi / newsnow JSON endpoints, e.g. self-hosted instance)
@@ -164,7 +174,7 @@ arxiv:
 
 rss_feeds:
   enabled: true
-  deadline_seconds: 50
+  deadline_seconds: 55
   max_entries_per_feed: 15
   max_age_days: 30
   max_workers: 6
@@ -260,6 +270,18 @@ rss_feeds:
     - name: Playwright Releases
       url: "https://github.com/microsoft/playwright/releases.atom"
       domain_hint: systems_devtools
+      is_frontier_source: false
+    - name: Meituan Tech Blog
+      url: "https://tech.meituan.com/feed/"
+      domain_hint: null
+      is_frontier_source: false
+    - name: QbitAI 量子位
+      url: "https://www.qbitai.com/feed"
+      domain_hint: null
+      is_frontier_source: false
+    - name: Ruanyifeng Tech Blog
+      url: "https://www.ruanyifeng.com/blog/atom.xml"
+      domain_hint: null
       is_frontier_source: false
 
 x:

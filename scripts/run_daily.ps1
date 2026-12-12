@@ -1,6 +1,7 @@
-param(
+﻿param(
     [switch]$NoLlm,
-    [switch]$NoNotify
+    [switch]$NoNotify,
+    [switch]$NoToast
 )
 
 $ErrorActionPreference = "Stop"
@@ -103,5 +104,30 @@ $Cutoff = (Get-Date).AddDays(-30)
 Get-ChildItem -Path $LogsDir -Filter "daily_*.log" -File -ErrorAction SilentlyContinue |
     Where-Object { $_.LastWriteTime -lt $Cutoff } |
     Remove-Item -Force -ErrorAction SilentlyContinue
+
+# Best-effort Windows desktop Toast alert when daily update finishes cleanly
+if ($ExitCode -eq 0 -and -not $NoNotify -and -not $NoToast) {
+    try {
+        $ReasonText = "点击或访问 http://127.0.0.1:8787/ 查看最新榜单"
+        if ($OutputLines.Count -gt 0) {
+            try {
+                $OutcomeObj = ($OutputLines -join "`n") | ConvertFrom-Json -ErrorAction Stop
+                if ($OutcomeObj.publish_reason) {
+                    $ReasonText = "$($OutcomeObj.publish_reason) · 访问 http://127.0.0.1:8787/"
+                }
+            } catch { }
+        }
+        $TitleEsc = [System.Security.SecurityElement]::Escape("TechPulse Radar 今日技术早报已更新")
+        $BodyEsc = [System.Security.SecurityElement]::Escape($ReasonText)
+        $ToastXmlStr = "<toast><visual><binding template='ToastGeneric'><text>$TitleEsc</text><text>$BodyEsc</text></binding></visual></toast>"
+        [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+        [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+        $XmlDoc = New-Object Windows.Data.Xml.Dom.XmlDocument
+        $XmlDoc.LoadXml($ToastXmlStr)
+        $Toast = [Windows.UI.Notifications.ToastNotification]::new($XmlDoc)
+        $Notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("Windows.SystemToast.BackgroundTask")
+        $Notifier.Show($Toast)
+    } catch { }
+}
 
 exit $ExitCode

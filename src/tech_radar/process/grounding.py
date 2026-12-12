@@ -47,6 +47,7 @@ _NON_TARGET_HOSTS = frozenset(
         "giphy.com",
         "youtube.com",
         "youtu.be",
+        "v2ex.com",
     }
 )
 
@@ -140,8 +141,9 @@ _URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>()\[\]\"']+", re.I)
 _GH_PATH_RE = re.compile(r"^/([^/]+)/([^/]+?)(?:\.git)?(?:/.*)?$")
 _ARXIV_URL_PATH_RE = re.compile(r"^/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)(?:\.pdf)?$", re.I)
 _LISTICLE_TITLE_RE = re.compile(
-    r"\b(?:top\s+\d+|\d+\s+(?:best|top|open[- ]source|github|ai|python|rust)\b|"
-    r"awesome\s+|roundup|weekly\s+digest|monthly\s+digest|curated\s+list)\b",
+    r"(?:\b(?:top\s+\d+|\d+\s+(?:best|top|open[- ]source|github|ai|python|rust)\b|"
+    r"awesome\s+|roundup|weekly\s+digest|monthly\s+digest|curated\s+list)\b|"
+    r"(?:周刊|月刊|早报|晚报|日报|精选|盘点|汇总|合集|大盘点))",
     re.I,
 )
 _WORD_TOKEN_RE = re.compile(r"[a-z0-9]{2,}", re.I)
@@ -220,6 +222,12 @@ _UNAMBIGUOUS_TECH_ANCHOR_RE = re.compile(
     r"code|coding|developer|programming|firmware|embedded|iot"
     r")\b",
     re.I,
+)
+
+_CJK_TECH_ANCHOR_RE = re.compile(
+    r"(?:大模型|开源|推理|智能体|算法|量化|部署|架构|数据库|内核|编译器|容器|机器人|"
+    r"具身|多模态|知识图谱|向量|微调|算力|端侧|工业视觉|缺陷检测|上位机|边缘计算|"
+    r"神经网络|强化学习|代码生成|协议|网关|算子)"
 )
 
 
@@ -419,7 +427,7 @@ def has_unambiguous_tech_grounding(ent: CanonicalEntity, text: str) -> bool:
     for u in (ent.canonical_url, ent.target_url):
         if u and _parse_technical_artifact(u) is not None:
             return True
-    return bool(_UNAMBIGUOUS_TECH_ANCHOR_RE.search(text))
+    return bool(_UNAMBIGUOUS_TECH_ANCHOR_RE.search(text) or _CJK_TECH_ANCHOR_RE.search(text))
 
 
 def requires_polysemy_grounding(ent: CanonicalEntity) -> bool:
