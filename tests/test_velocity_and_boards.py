@@ -884,11 +884,17 @@ def test_v3_taxonomy_boundaries_nsfw_block_latest_cap_and_non_parrot_brief() -> 
     # High-momentum core item reaches DEEP_EVAL even without HN
     assert hermes_repo.signal_tier == SignalTier.DEEP_EVAL
 
-    # Non-parrot engineering takeaway: specific cue for hermes, empty for plain generic repo
+    # Zero AI-slop slogans: ordinary repos stay clean (""), only objective facts emit notes
     tk_hermes = build_deterministic_engineering_takeaway(hermes_repo, cfg.domains)
     tk_plain = build_deterministic_engineering_takeaway(plain_repo, cfg.domains)
-    assert "聚焦" in tk_hermes or "增速" in tk_hermes or "榜单" in tk_hermes
+    assert "聚焦" not in tk_hermes
     assert tk_plain == ""
+    gpl_repo = hermes_repo.model_copy(
+        update={"license_name": "GPL-3.0", "resonance_count": 2}
+    )
+    tk_gpl = build_deterministic_engineering_takeaway(gpl_repo, cfg.domains)
+    assert "GPL-3.0 协议" in tk_gpl
+    assert "跨 2 个平台讨论" in tk_gpl
 
     # Executive brief populates clickable must_read and theme_pulse
     brief = build_deterministic_brief(ents, boards, "2026-11-24", domains_cfg=cfg.domains)

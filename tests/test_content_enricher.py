@@ -691,18 +691,35 @@ def test_v7_boilerplate_stripping_v6_translator_fixes_and_title_batch(tmp_path: 
     assert "Co-authored by" not in cleaned
     assert "open robotics stack" in cleaned
 
-    hf_noisy = """
-# MyModel
-The model weights are hosted in a separate repository on Hugging Face.
-See the configuration reference for advanced options.
-
-## Capabilities
-- Native 128K context window with FP8 KV-cache quantization for edge GPUs.
-"""
+    hf_noisy = (
+        "# MyModel\n"
+        "This repository contains model weights and configuration files "
+        "for the post-trained model in Hugging Face Transformers format.\n"
+        "See the configuration reference for advanced options.\n\n"
+        "## Capabilities\n"
+        "- Do not use the Demo wordmark, logo or brand in derivative forks.\n"
+        "- `workbench/contrib/webview` · #595, #444, #414\n"
+        "- Native 128K context window with FP8 KV-cache quantization for edge GPUs.\n"
+    )
     hf_ctx = extract_readme_structured(hf_noisy)
-    assert "separate repository" not in hf_ctx.overview.lower()
+    assert "model weights and configuration files" not in hf_ctx.overview.lower()
     assert "configuration reference" not in " ".join(hf_ctx.features).lower()
+    assert "wordmark" not in " ".join(hf_ctx.features).lower()
+    assert "#595" not in " ".join(hf_ctx.features)
     assert any("128K context window" in t for t in [hf_ctx.overview, *hf_ctx.features])
+
+    assert (
+        clean_rss_boilerplate(
+            "现代 Windows 任务管理器 · A modern task manager for Windows, built with Rust and GPUI."
+        )
+        == "现代 Windows 任务管理器"
+    )
+    dev_mt = polish_technical_chinese("Claude代码、法典、光标等的特工技能，含 3B 活动参数。")
+    assert "Claude Code" in dev_mt
+    assert "Codex" in dev_mt
+    assert "Cursor 等" in dev_mt
+    assert "Agent 技能" in dev_mt
+    assert "激活参数" in dev_mt
 
     # 2. v6 technical terminology fixes
     bad_zh = (

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TechPulse Radar · 技术情报与趋势雷达</title>
+  <title>TechPulse · 技术动态</title>
   <link rel="stylesheet" href="./assets/styles.css" />
 </head>
 <body>
@@ -11,36 +11,33 @@
     <div class="topbar-inner">
       <div class="brand-group">
         <div class="brand-mark" aria-hidden="true">TP</div>
-        <div class="brand-text">
-          <h1 class="brand-title">TechPulse Radar</h1>
-          <span class="brand-sub">技术情报雷达</span>
-        </div>
+        <h1 class="brand-title">TechPulse</h1>
       </div>
 
-      <nav class="tabs" role="tablist" aria-label="视图导航">
-        <button class="tab-btn active" data-tab="boards" type="button" role="tab" aria-selected="true">情报榜单</button>
-        <button class="tab-btn" data-tab="radar" type="button" role="tab" aria-selected="false">趋势雷达</button>
-        <button class="tab-btn" data-tab="explorer" type="button" role="tab" aria-selected="false">全量检索</button>
+      <nav class="tabs" role="tablist" aria-label="主导航">
+        <button class="tab-btn active" data-tab="boards" type="button" role="tab" aria-selected="true">榜单</button>
+        <button class="tab-btn" data-tab="radar" type="button" role="tab" aria-selected="false">雷达</button>
+        <button class="tab-btn" data-tab="explorer" type="button" role="tab" aria-selected="false">检索</button>
         <button class="tab-btn" data-tab="health" type="button" role="tab" aria-selected="false">数据源</button>
       </nav>
 
       <div class="topbar-search-wrap">
-        <input id="global-search-input" class="topbar-search" type="search" placeholder="搜索项目、特性、关键词... (/)" aria-label="全局快速检索" />
+        <input id="global-search-input" class="topbar-search" type="search" placeholder="搜索项目或关键词 (/)" aria-label="快速搜索" />
       </div>
 
       <div class="topbar-controls">
-        <span id="badge-report-date" class="meta-badge">加载中...</span>
-        <span id="badge-freshness" class="meta-badge">--</span>
-        <span id="badge-publish-status" class="meta-badge">--</span>
-        <label class="sr-only" for="select-release">选择历史归档</label>
-        <select id="select-release" class="select-input" title="切换历史发布版本"></select>
-        <button id="btn-theme" class="btn-ghost" type="button" title="切换深浅主题">深色模式</button>
+        <span id="badge-report-date" class="sr-only">加载中</span>
+        <span id="badge-freshness" class="sr-only">--</span>
+        <span id="badge-publish-status" class="status-indicator" title="数据采集状态">--</span>
+        <label class="sr-only" for="select-release">选择日期快照</label>
+        <select id="select-release" class="select-input select-release" title="切换历史日期"></select>
+        <button id="btn-theme" class="btn-subtle" type="button" title="切换深浅色">深色</button>
       </div>
     </div>
   </header>
 
   <div class="workspace-shell">
-    <aside class="sidebar-rail" aria-label="技术分类导航">
+    <aside class="sidebar-rail" aria-label="技术领域分类">
       <div id="channel-bar" class="channel-pills"></div>
     </aside>
 
@@ -48,158 +45,165 @@
       <div id="degraded-banner" class="alert-banner hidden" role="alert"></div>
       <div id="error-banner" class="alert-banner alert-danger hidden" role="alert"></div>
 
-      <section class="canvas-header">
-        <div class="brief-top-row">
-          <div class="brief-title-group">
+      <section class="page-head">
+        <div class="page-head-row">
+          <div class="page-title-group">
+            <h2 id="brief-headline" class="page-title">全部趋势</h2>
             <span id="brief-source-tag" class="pill pill-subtle hidden"></span>
-            <h2 id="brief-headline" class="brief-headline">正在读取最新技术情报...</h2>
+            <span id="boards-channel-summary" class="page-meta-text">加载中…</span>
+            <span id="compare-summary-bar" class="compare-inline-bar hidden" aria-live="polite"></span>
           </div>
-          <div class="kpi-strip" id="kpi-grid"></div>
-        </div>
-        <details id="brief-details" class="brief-details" open>
-          <summary class="brief-summary-toggle">今日必看与赛道脉动（30 秒速览）</summary>
-          <div id="brief-must-read-grid" class="must-read-grid"></div>
-          <div id="brief-theme-pulse" class="theme-pulse-row"></div>
-          <div id="brief-legacy-row" class="brief-bottom-row">
-            <ul id="brief-highlights" class="brief-inline-highlights"></ul>
-            <div id="brief-mfg-box" class="mfg-inline-callout"></div>
-          </div>
-          <p id="active-channel-desc" class="channel-desc-line"></p>
-        </details>
-      </section>
-
-      <section id="tab-boards" class="tab-panel active">
-        <div class="board-toolbar">
-          <div id="board-view-switcher" class="segmented-control" role="tablist" aria-label="榜单视图切换">
-            <button class="seg-btn active" data-board-view="rising" type="button">增长最快</button>
-            <button class="seg-btn" data-board-view="hot" type="button">全网最火</button>
-            <button class="seg-btn" data-board-view="latest" type="button">最新发布</button>
-            <button class="seg-btn" data-board-view="future" type="button">未来前沿</button>
-            <button class="seg-btn" data-board-view="overview" type="button">四榜概览</button>
-          </div>
-          <div class="board-toolbar-right">
-            <select id="select-signal-tier" class="select-input" aria-label="按成熟度筛选">
-              <option value="all">全部级别</option>
-              <option value="deep_eval">重点评估 (可落地)</option>
-              <option value="track">持续跟踪</option>
-              <option value="watch">早期观察</option>
-              <option value="horizon">远期风向</option>
-            </select>
-            <select id="select-entity-type" class="select-input" aria-label="筛选信号类型">
-              <option value="all">全部类型</option>
-              <option value="repo">开源项目</option>
-              <option value="model">开源模型</option>
-              <option value="paper">研究论文</option>
-              <option value="article">工程博客/发版</option>
-              <option value="discussion">论坛与社区</option>
-              <option value="space">AI Space</option>
-            </select>
-            <button id="btn-copy-brief" class="btn-ghost" type="button" title="复制适合发到飞书/企微/钉钉的今日精简技术早报">复制早报</button>
-            <button id="btn-toggle-weights" class="btn-ghost" type="button">权重与屏蔽</button>
+          <div class="page-head-actions">
+            <button id="btn-toggle-brief" class="btn-subtle" type="button" aria-expanded="false" aria-controls="brief-details">今日速览 ▾</button>
+            <button id="btn-expand-all" class="btn-subtle" type="button" aria-pressed="false" title="切换当前列表全部展开或收起">展开全部</button>
             <details id="more-tools-menu" class="more-tools-menu">
-              <summary class="btn-ghost more-tools-trigger">更多操作</summary>
+              <summary class="btn-subtle more-tools-trigger">更多 ▾</summary>
               <div class="more-tools-popover">
                 <div class="popover-row">
-                  <label class="control-inline-label" for="select-rank-mode">排名规则</label>
+                  <label class="control-inline-label" for="select-rank-mode">排序方式</label>
                   <select id="select-rank-mode" class="select-input">
-                    <option value="default">榜单默认排序</option>
+                    <option value="default">榜单默认</option>
                     <option value="balanced">综合加权</option>
-                    <option value="velocity">增速优先</option>
-                    <option value="hotness">社区热度 / Star 优先</option>
-                    <option value="manufacturing">制造 / 产线相关优先</option>
-                    <option value="resonance">多源共振优先</option>
-                    <option value="latest">最新发布优先</option>
+                    <option value="velocity">按增速</option>
+                    <option value="hotness">按热度 / Star</option>
+                    <option value="manufacturing">按制造相关</option>
+                    <option value="resonance">按多源讨论</option>
+                    <option value="latest">按发布时间</option>
                     <option value="custom">自定义权重…</option>
                   </select>
                 </div>
                 <div class="popover-row">
                   <label class="control-inline-label" for="select-compare-release">周期对比</label>
                   <select id="select-compare-release" class="select-input">
-                    <option value="auto_7d">自动对比上周 (≈7天)</option>
-                    <option value="auto_prev">对比上次发布</option>
-                    <option value="none">关闭对比</option>
+                    <option value="auto_7d">对比上周 (≈7天)</option>
+                    <option value="auto_prev">对比上次更新</option>
+                    <option value="none">不对比</option>
                   </select>
                 </div>
                 <div class="popover-row">
                   <label class="control-inline-label" for="select-board-page-size">每页条数</label>
                   <select id="select-board-page-size" class="select-input">
-                    <option value="15">15 条/页</option>
-                    <option value="20" selected>20 条/页</option>
-                    <option value="50">50 条/页</option>
-                    <option value="100">100 条/页</option>
+                    <option value="15">15 条</option>
+                    <option value="20" selected>20 条</option>
+                    <option value="50">50 条</option>
+                    <option value="100">100 条</option>
                   </select>
                 </div>
+                <div class="popover-checks">
+                  <label class="toggle-label">
+                    <input type="checkbox" id="toggle-boards-mfg" />
+                    <span>只看制造相关</span>
+                  </label>
+                  <label class="toggle-label">
+                    <input type="checkbox" id="toggle-boards-bookmarks" />
+                    <span>只看已收藏</span>
+                  </label>
+                </div>
                 <div class="popover-actions">
-                  <button id="btn-export-md" class="btn-ghost" type="button">导出 Markdown</button>
-                  <button id="btn-export-csv" class="btn-ghost" type="button">导出 CSV</button>
-                  <button id="btn-open-report" class="btn-ghost" type="button">查看日报全文</button>
-                  <button id="btn-mark-all-read" class="btn-ghost" type="button">当前页标为已读</button>
+                  <button id="btn-toggle-weights" class="btn-subtle" type="button">权重与屏蔽词</button>
+                  <button id="btn-copy-brief" class="btn-subtle" type="button">复制今日早报</button>
+                  <button id="btn-mark-all-read" class="btn-subtle" type="button">当前页标为已读</button>
+                  <button id="btn-export-md" class="btn-subtle" type="button">导出 Markdown</button>
+                  <button id="btn-export-csv" class="btn-subtle" type="button">导出 CSV</button>
+                  <button id="btn-open-report" class="btn-subtle" type="button">打开完整日报</button>
                 </div>
               </div>
             </details>
           </div>
         </div>
 
-        <div class="board-quick-filters">
-          <div class="quick-filter-toggles">
-            <span id="boards-channel-summary" class="board-summary-text">全网大盘</span>
-            <label class="toggle-label">
-              <input type="checkbox" id="toggle-boards-movers" />
-              <span>新上榜/上升</span>
-            </label>
-            <label class="toggle-label">
-              <input type="checkbox" id="toggle-boards-streak" />
-              <span>连榜趋势(≥3天)</span>
-            </label>
-            <label class="toggle-label">
-              <input type="checkbox" id="toggle-boards-unread" />
-              <span>仅看未读</span>
-            </label>
-            <label class="toggle-label">
-              <input type="checkbox" id="toggle-boards-resonance" />
-              <span>多源共振</span>
-            </label>
-            <label class="toggle-label">
-              <input type="checkbox" id="toggle-boards-mfg" />
-              <span>制造/物理AI</span>
-            </label>
-            <label class="toggle-label">
-              <input type="checkbox" id="toggle-boards-bookmarks" />
-              <span>收藏</span>
-            </label>
+        <details id="brief-details" class="brief-drawer-panel">
+          <summary class="sr-only">今日速览</summary>
+          <div class="brief-panel-inner">
+            <div class="brief-panel-top">
+              <div id="kpi-grid" class="kpi-inline-strip"></div>
+              <p id="active-channel-desc" class="brief-sub-note"></p>
+            </div>
+            <div id="brief-must-read-grid" class="must-read-grid"></div>
+            <div id="brief-theme-pulse" class="theme-pulse-row hidden"></div>
+            <div id="brief-legacy-row" class="brief-bottom-row hidden">
+              <ul id="brief-highlights" class="brief-inline-highlights"></ul>
+              <div id="brief-mfg-box" class="mfg-inline-callout"></div>
+            </div>
           </div>
-          <div id="compare-summary-bar" class="compare-inline-bar hidden" aria-live="polite"></div>
+        </details>
+      </section>
+
+      <section id="tab-boards" class="tab-panel active">
+        <div class="board-toolbar">
+          <div id="board-view-switcher" class="board-tabs" role="tablist" aria-label="榜单切换">
+            <button class="seg-btn active" data-board-view="rising" type="button">增长最快</button>
+            <button class="seg-btn" data-board-view="hot" type="button">最热门</button>
+            <button class="seg-btn" data-board-view="latest" type="button">最新发布</button>
+            <button class="seg-btn" data-board-view="future" type="button">前沿论文与新星</button>
+            <button class="seg-btn seg-btn-muted" data-board-view="overview" type="button">四榜并排</button>
+          </div>
+
+          <div class="board-filters">
+            <label class="filter-pill">
+              <input type="checkbox" id="toggle-boards-movers" />
+              <span>新上榜</span>
+            </label>
+            <label class="filter-pill">
+              <input type="checkbox" id="toggle-boards-streak" />
+              <span>连榜</span>
+            </label>
+            <label class="filter-pill">
+              <input type="checkbox" id="toggle-boards-unread" />
+              <span>未读</span>
+            </label>
+            <label class="filter-pill">
+              <input type="checkbox" id="toggle-boards-resonance" />
+              <span>多源讨论</span>
+            </label>
+            <select id="select-signal-tier" class="select-input select-compact" aria-label="按关注级别筛选">
+              <option value="all">全部级别</option>
+              <option value="deep_eval">重点评估</option>
+              <option value="track">持续跟踪</option>
+              <option value="watch">早期观察</option>
+              <option value="horizon">远期风向</option>
+            </select>
+            <select id="select-entity-type" class="select-input select-compact" aria-label="按内容类型筛选">
+              <option value="all">全部类型</option>
+              <option value="repo">开源项目</option>
+              <option value="model">开源模型</option>
+              <option value="paper">论文</option>
+              <option value="article">博客/发版</option>
+              <option value="discussion">论坛讨论</option>
+              <option value="space">AI Space</option>
+            </select>
+          </div>
         </div>
 
-        <div id="custom-weights-panel" class="weights-panel hidden" aria-label="自定义排名权重设置">
+        <div id="custom-weights-panel" class="weights-panel hidden" aria-label="自定义权重与屏蔽词">
           <div class="weights-panel-head">
-            <span class="weights-panel-title">自定义多维评分权重（实时重排当前榜单，自动按当前排序对比同期变化）</span>
+            <span class="weights-panel-title">自定义排序权重与关键词屏蔽</span>
             <div class="weights-head-actions">
               <span id="weights-formula-hint" class="weights-hint"></span>
-              <button id="btn-reset-weights" class="btn-ghost" type="button">恢复默认</button>
+              <button id="btn-reset-weights" class="btn-subtle" type="button">恢复默认</button>
             </div>
           </div>
           <div class="weights-presets-row">
-            <span class="control-inline-label">快捷视角</span>
-            <button class="btn-ghost weight-preset-btn" type="button" data-weight-preset="balanced">均衡全局</button>
-            <button class="btn-ghost weight-preset-btn" type="button" data-weight-preset="agent_llm">Agent / 大模型优先</button>
-            <button class="btn-ghost weight-preset-btn" type="button" data-weight-preset="mfg_edge">工业视觉 / 产线端侧优先</button>
+            <span class="control-inline-label">预设</span>
+            <button class="btn-subtle weight-preset-btn" type="button" data-weight-preset="balanced">均衡</button>
+            <button class="btn-subtle weight-preset-btn" type="button" data-weight-preset="agent_llm">大模型 / Agent</button>
+            <button class="btn-subtle weight-preset-btn" type="button" data-weight-preset="mfg_edge">工业视觉 / 端侧</button>
           </div>
           <div class="weights-sliders-grid">
             <label class="weight-slider-item" for="weight-hotness">
-              <span class="weight-slider-top"><span>社区热度</span><strong id="weight-hotness-val">35</strong></span>
+              <span class="weight-slider-top"><span>热度</span><strong id="weight-hotness-val">35</strong></span>
               <input id="weight-hotness" type="range" min="0" max="100" step="5" value="35" />
             </label>
             <label class="weight-slider-item" for="weight-velocity">
-              <span class="weight-slider-top"><span>增长速度</span><strong id="weight-velocity-val">30</strong></span>
+              <span class="weight-slider-top"><span>增速</span><strong id="weight-velocity-val">30</strong></span>
               <input id="weight-velocity" type="range" min="0" max="100" step="5" value="30" />
             </label>
             <label class="weight-slider-item" for="weight-resonance">
-              <span class="weight-slider-top"><span>跨源共振</span><strong id="weight-resonance-val">15</strong></span>
+              <span class="weight-slider-top"><span>多源讨论</span><strong id="weight-resonance-val">15</strong></span>
               <input id="weight-resonance" type="range" min="0" max="100" step="5" value="15" />
             </label>
             <label class="weight-slider-item" for="weight-manufacturing">
-              <span class="weight-slider-top"><span>制造/产线</span><strong id="weight-manufacturing-val">15</strong></span>
+              <span class="weight-slider-top"><span>制造相关</span><strong id="weight-manufacturing-val">15</strong></span>
               <input id="weight-manufacturing" type="range" min="0" max="100" step="5" value="15" />
             </label>
             <label class="weight-slider-item" for="weight-frontier">
@@ -209,38 +213,38 @@
           </div>
           <div class="mute-keywords-row">
             <label class="control-inline-label" for="input-mute-keywords">屏蔽词</label>
-            <input id="input-mute-keywords" class="text-input mute-keywords-input" type="search" placeholder="输入不想看的屏蔽词，逗号分隔（如：游戏, 零售, 加密货币）" aria-label="屏蔽关键词" />
-            <span id="mute-count-badge" class="pill pill-neutral hidden">已屏蔽 0 条</span>
-            <button id="btn-clear-mutes" class="btn-ghost" type="button">清空屏蔽</button>
+            <input id="input-mute-keywords" class="text-input mute-keywords-input" type="search" placeholder="逗号分隔（如：游戏, 加密）" aria-label="屏蔽关键词" />
+            <span id="mute-count-badge" class="pill pill-subtle hidden">已屏蔽 0 条</span>
+            <button id="btn-clear-mutes" class="btn-subtle" type="button">清空</button>
           </div>
         </div>
 
         <div id="boards-grid" class="boards-grid mode-single">
-          <article class="card board-col active-board" data-board="rising">
+          <article class="board-col active-board" data-board="rising">
             <div class="board-head">
-              <h3>增长最快 (Rising)</h3>
-              <span class="board-hint">实测跨日净增速 / 有界周期增量</span>
+              <h3>增长最快</h3>
+              <span class="board-hint">按跨日净增星与近期增量排序</span>
             </div>
             <ol id="list-rising" class="signal-list"></ol>
           </article>
-          <article class="card board-col" data-board="hot">
+          <article class="board-col" data-board="hot">
             <div class="board-head">
-              <h3>社区高关注 (Hot)</h3>
-              <span class="board-hint">全网社区热度 + 跨平台共振</span>
+              <h3>最热门</h3>
+              <span class="board-hint">社区高关注与跨平台讨论</span>
             </div>
             <ol id="list-hot" class="signal-list"></ol>
           </article>
-          <article class="card board-col" data-board="latest">
+          <article class="board-col" data-board="latest">
             <div class="board-head">
-              <h3>最新发布 (Latest ≤72h)</h3>
-              <span class="board-hint">严格按可验证首次发布时间</span>
+              <h3>最新发布</h3>
+              <span class="board-hint">近 72 小时首次发布或正式发版</span>
             </div>
             <ol id="list-latest" class="signal-list"></ol>
           </article>
-          <article class="card board-col" data-board="future">
+          <article class="board-col" data-board="future">
             <div class="board-head">
-              <h3>未来前沿 (Future Frontier)</h3>
-              <span class="board-hint">高赞研究论文 / 早期新仓 / 实验室前沿</span>
+              <h3>前沿论文与新星</h3>
+              <span class="board-hint">高赞论文、新开源项目与实验室发布</span>
             </div>
             <ol id="list-future" class="signal-list"></ol>
           </article>
@@ -249,12 +253,12 @@
       </section>
 
       <section id="tab-radar" class="tab-panel">
-        <div class="card radar-card">
+        <div class="surface-block radar-card">
           <div class="radar-header">
             <div>
-              <h2 id="radar-heading">四象限趋势雷达（全网大盘）</h2>
+              <h2 id="radar-heading">趋势雷达</h2>
               <p class="radar-disclaimer">
-                四象限对应「增长最快 / 当前最火 / 最新发布 / 未来前沿」，同心环反映信号成熟度与关注优先级（Deep-Eval / Track / Watch / Horizon），不替代企业合规与产线验收。
+                四个象限对应「增长最快 / 最热门 / 最新发布 / 前沿论文与新星」，由内向外代表关注优先级（重点评估 → 持续跟踪 → 早期观察 → 远期风向）。
               </p>
             </div>
             <div class="radar-legend" id="radar-legend"></div>
@@ -270,43 +274,43 @@
       </section>
 
       <section id="tab-explorer" class="tab-panel">
-        <div class="card explorer-card">
+        <div class="surface-block explorer-card">
           <div class="explorer-controls">
-            <input id="search-input" class="text-input" type="search" placeholder="搜索项目名、中文概述、特点、标签（如 MCP / GGUF / AOI / Modbus / Playwright / GraphRAG）..." />
+            <input id="search-input" class="text-input" type="search" placeholder="搜索标题、简介或标签…" />
             <select id="filter-domain" class="select-input">
-              <option value="all">全部视角（含通用趋势）</option>
+              <option value="all">全部领域</option>
             </select>
             <select id="filter-tier" class="select-input">
-              <option value="all">全部分级</option>
-              <option value="deep_eval">重点评估 (deep_eval)</option>
-              <option value="track">持续跟踪 (track)</option>
-              <option value="watch">早期观察 (watch)</option>
-              <option value="horizon">远期风向 (horizon)</option>
+              <option value="all">全部级别</option>
+              <option value="deep_eval">重点评估</option>
+              <option value="track">持续跟踪</option>
+              <option value="watch">早期观察</option>
+              <option value="horizon">远期风向</option>
             </select>
             <select id="filter-type" class="select-input" aria-label="按类型筛选">
               <option value="all">全部类型</option>
               <option value="repo">开源项目</option>
               <option value="model">开源模型</option>
-              <option value="paper">研究论文</option>
-              <option value="article">工程博客/发版</option>
-              <option value="discussion">社区讨论</option>
+              <option value="paper">论文</option>
+              <option value="article">博客/发版</option>
+              <option value="discussion">论坛讨论</option>
               <option value="space">AI Space</option>
             </select>
             <select id="filter-platform" class="select-input">
-              <option value="all">全部来源平台</option>
+              <option value="all">全部来源</option>
             </select>
-            <label class="toggle-label">
+            <label class="filter-pill">
               <input type="checkbox" id="filter-mfg-only" />
-              <span>制造高相关 (≥30分)</span>
+              <span>制造相关</span>
             </label>
-            <select id="select-explorer-sort" class="select-input" aria-label="全量检索排序规则">
-              <option value="default">排序：综合热度</option>
-              <option value="velocity">排序：增速优先</option>
-              <option value="manufacturing">排序：制造优先</option>
-              <option value="latest">排序：最新发布</option>
-              <option value="custom">排序：自定义权重</option>
+            <select id="select-explorer-sort" class="select-input" aria-label="排序方式">
+              <option value="default">按热度</option>
+              <option value="velocity">按增速</option>
+              <option value="manufacturing">按制造相关</option>
+              <option value="latest">按发布时间</option>
+              <option value="custom">自定义权重</option>
             </select>
-            <select id="select-explorer-page-size" class="select-input" aria-label="全量检索每页显示数量">
+            <select id="select-explorer-page-size" class="select-input" aria-label="每页条数">
               <option value="20">20 条/页</option>
               <option value="50" selected>50 条/页</option>
               <option value="100">100 条/页</option>
@@ -317,12 +321,12 @@
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>技术项目 / 核心概述</th>
-                  <th>命中支柱</th>
-                  <th>分级</th>
+                  <th>项目 / 简介</th>
+                  <th>领域</th>
+                  <th>级别</th>
                   <th>热度</th>
-                  <th>增速依据</th>
-                  <th>来源共振</th>
+                  <th>增速</th>
+                  <th>来源</th>
                 </tr>
               </thead>
               <tbody id="explorer-tbody"></tbody>
@@ -333,27 +337,27 @@
       </section>
 
       <section id="tab-health" class="tab-panel">
-        <div class="card health-card">
-          <h2 class="section-title">数据源健康度与采集遥测</h2>
+        <div class="surface-block health-card">
+          <h2 class="section-title">数据源状态</h2>
           <div class="table-wrap">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>采集源</th>
+                  <th>数据源</th>
                   <th>平台</th>
                   <th>状态</th>
-                  <th>采集条目</th>
+                  <th>采集数</th>
                   <th>耗时 (ms)</th>
-                  <th>状态说明</th>
+                  <th>说明</th>
                 </tr>
               </thead>
               <tbody id="health-tbody"></tbody>
             </table>
           </div>
           <div class="x-guide-box">
-            <h3>三层八大技术支柱与数据源说明</h3>
+            <h3>数据覆盖范围</h3>
             <p>
-              分类覆盖「AI 模型与智能体」「算力、数据与工程」「产业与物理世界」三层共 8 大交叉技术支柱（已剔除网络安全噪点，强化端侧推理、工业视觉、产线协议与 AI 编程智能体），允许跨层多维命中。默认启用零门槛公开源（GitHub Trending + 8 组 Rising、HF Papers/Models/Spaces、Hacker News、Lobsters、DEV.to、arXiv、16 路工程/研究 RSS）；可在 <code>config/sources.yaml</code> 按需开启 Reddit、V2EX、ExternalHotlist 与 X，或在 <code>.env</code> 配置可用 LLM Key 进一步提升摘要精炼度。
+              每日自动采集 GitHub Trending（日/周/月榜）与 Rising、Hugging Face（模型/论文/Space）、Hacker News、NVIDIA / ROS / Hugging Face / PyTorch 四大官方技术论坛、V2EX、Lobsters、DEV.to、arXiv 及 35 路官方工程博客与版本发布源，按 3 层 8 大技术方向归类。
             </p>
           </div>
         </div>
@@ -365,7 +369,7 @@
   <aside id="detail-drawer" class="detail-drawer hidden" aria-modal="true" role="dialog" aria-labelledby="drawer-title">
     <div class="drawer-head">
       <h2 id="drawer-title">详情</h2>
-      <button id="drawer-close" class="btn-ghost" type="button">关闭 (Esc)</button>
+      <button id="drawer-close" class="btn-subtle" type="button">关闭</button>
     </div>
     <div id="drawer-body" class="drawer-body"></div>
   </aside>

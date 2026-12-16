@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import urllib.parse
 from collections.abc import Sequence
 from datetime import datetime
@@ -24,7 +23,6 @@ from tech_radar.models import (
     PublishStatus,
     RadarBundle,
     SourceRunStatus,
-    VelocityStatus,
 )
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
@@ -72,163 +70,15 @@ def _short_overview_for_brief(ent: CanonicalEntity | PublishedEntity, max_chars:
     return _short_clause(raw, max_chars)
 
 
-# Specific capability cues so cards get concrete per-entity signals instead of parrot templates
-_CAPABILITY_CUES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (
-        re.compile(
-            r"\b(?:anomalib|aoi|defect detection|surface inspection|halcon|genicam|gige vision)\b",
-            re.I,
-        ),
-        "直接命中工业视觉质检与异常检测",
-    ),
-    (
-        re.compile(
-            r"\b(?:ipc-hermes|hermes-9852|smema|modbus|opc[- ]ua|plc|scada"
-            r"|ethercat|profinet|secs/gem|mes)\b",
-            re.I,
-        ),
-        "涉及产线设备协议互联与工控集成",
-    ),
-    (
-        re.compile(
-            r"\b(?:vla|vision-language-action|embodied|humanoid|robotic|ros2|sim2real|isaac)\b",
-            re.I,
-        ),
-        "聚焦具身智能 / 机器人控制与产线部署",
-    ),
-    (
-        re.compile(
-            r"\b(?:mcp|model context protocol|a2a|agent-to-agent|ag-ui|agentgateway)\b",
-            re.I,
-        ),
-        "聚焦 MCP / A2A 智能体协议与工具接入",
-    ),
-    (
-        re.compile(
-            r"\b(?:claude code|codex|coding agent|coding assistant|personal agent"
-            r"|autonomous agent|ai coding|eval harness|benchmark harness|code review)\b",
-            re.I,
-        ),
-        "聚焦 AI 编程代理与研发工作流提效",
-    ),
-    (
-        re.compile(
-            r"\b(?:browser use|computer use|gui agent|playwright"
-            r"|ui automation|desktop automation)\b",
-            re.I,
-        ),
-        "聚焦桌面 / 浏览器 GUI 自动化执行",
-    ),
-    (
-        re.compile(
-            r"\b(?:agent memory|memory system|context engineering|context window|hindsight)\b",
-            re.I,
-        ),
-        "聚焦 Agent 长程记忆与上下文管理",
-    ),
-    (
-        re.compile(
-            r"\b(?:llama\.cpp|gguf|ollama|mlx|quantiz|4-bit|int4|int8|fp8|edge inference|npu)\b",
-            re.I,
-        ),
-        "聚焦低显存量化压缩与本地端侧推理",
-    ),
-    (
-        re.compile(
-            r"\b(?:vllm|sglang|tensorrt|openvino|onnxruntime|kv cache|speculative decoding)\b",
-            re.I,
-        ),
-        "聚焦高吞吐推理引擎与延迟优化",
-    ),
-    (
-        re.compile(
-            r"\b(?:graphrag|lightrag|knowledge graph|ontology|neo4j"
-            r"|rag|hybrid search|qdrant|milvus)\b",
-            re.I,
-        ),
-        "聚焦 GraphRAG / 知识图谱与混合检索",
-    ),
-    (
-        re.compile(
-            r"\b(?:duckdb|clickhouse|postgresql|pgvector|sqlite|parquet|iceberg|lakehouse)\b",
-            re.I,
-        ),
-        "聚焦分析型数据底座与轻量化检索",
-    ),
-    (
-        re.compile(r"\b(?:ocr|document parsing|markdown|pdf|markitdown|docling|mineru)\b", re.I),
-        "聚焦多格式文档解析与知识库预处理",
-    ),
-    (
-        re.compile(
-            r"\b(?:mixture of experts|moe|reasoning model|rlvr|grpo"
-            r"|post-training|base model|open-weight)\b",
-            re.I,
-        ),
-        "开源基座/推理权重演进，可作团队底座选型参考",
-    ),
-    (
-        re.compile(
-            r"\b(?:3d|gaussian splat|b-rep|cad|blender|mesh|point cloud|depth estimation)\b",
-            re.I,
-        ),
-        "聚焦 3D 空间建模与几何视觉",
-    ),
-    (
-        re.compile(
-            r"\b(?:text-to-video|image-to-video|video generation"
-            r"|video editor|flux|diffusion|comfyui)\b",
-            re.I,
-        ),
-        "聚焦视觉/视频生成与多模态创作",
-    ),
-    (
-        re.compile(r"\b(?:tts|text-to-speech|asr|speech|voice|full-duplex|audio)\b", re.I),
-        "聚焦语音合成/识别与低延迟交互",
-    ),
-    (
-        re.compile(
-            r"\b(?:lean 4|formal verification|theorem|alphafold|protein"
-            r"|scientific|time series|forecasting)\b",
-            re.I,
-        ),
-        "聚焦形式化验证、时序建模或科学计算",
-    ),
-    (
-        re.compile(
-            r"\b(?:gpui|wgpu|webview2|tauri|wayland|desktop|windows|task manager)\b",
-            re.I,
-        ),
-        "聚焦高性能原生桌面端与交互壳层",
-    ),
-)
-
-
 def build_deterministic_engineering_takeaway(
     ent: CanonicalEntity, domains_cfg: DomainsConfig
 ) -> str:
-    """Synthesize a concise, entity-specific fact signal (never repeats generic pillar slogans)."""
-    blob = " ".join(
-        [
-            ent.title,
-            ent.description[:400],
-            ent.overview[:250],
-            " ".join(ent.tags[:10]),
-        ]
-    )
-    parts: list[str] = []
-
-    # 1. Specific capability cue matched from THIS entity's actual text/tags (max 1)
-    for pat, label in _CAPABILITY_CUES:
-        if pat.search(blob):
-            parts.append(label)
-            break
-
-    # 2. Concrete verified momentum / consensus / lineage / compliance facts for THIS entity
+    """Return ONLY objective, verifiable engineering facts (never AI-sounding slogans)."""
+    del domains_cfg
     facts: list[str] = []
-    has_ind_part = any("工业" in p or "产线" in p or "机器人" in p for p in parts)
-    if ent.manufacturing_score >= 45 and not has_ind_part:
-        facts.append(f"制造/物理 AI 强相关（{ent.manufacturing_score}分）")
+
+    if ent.manufacturing_score >= 50:
+        facts.append(f"制造 / 物理 AI 相关（{ent.manufacturing_score} 分）")
 
     if ent.entity_type == EntityType.MODEL and ent.base_model:
         base_org = ent.base_model.split("/", 1)[0].lower()
@@ -236,35 +86,21 @@ def build_deterministic_engineering_takeaway(
         if ent.base_model_relation == "quantized" and base_org and cur_org and base_org != cur_org:
             facts.append("第三方社区量化版，落地前请核验校验和")
     if ent.variant_count > 0:
-        facts.append(f"已聚合同源 {ent.variant_count} 个量化变体，优先验证主干权重")
+        facts.append(f"已聚合 {ent.variant_count} 个同源量化变体")
 
     if ent.license_name and ent.license_name.upper() != "NOASSERTION":
         low_lic = ent.license_name.lower()
         if "gpl" in low_lic or "agpl" in low_lic:
-            facts.append(f"{ent.license_name} 传染性协议，商业集成需进程隔离")
-        elif any(k in low_lic for k in ("mit", "apache", "bsd", "isc", "mpl")):
-            facts.append(f"{ent.license_name} 可商用")
+            facts.append(f"{ent.license_name} 协议，商业集成需进程隔离")
 
     if ent.resonance_count >= 2:
-        facts.append(f"跨 {ent.resonance_count} 个独立平台共振背书")
+        facts.append(f"跨 {ent.resonance_count} 个平台讨论")
     elif any(r.relation == "referenced_by_paper" for r in ent.relations):
         facts.append("含论文官方/引用实现")
     elif any(r.relation == "references_repo" for r in ent.relations):
-        facts.append("附带可复现开源代码仓")
+        facts.append("附带开源代码仓")
 
-    if len(ent.metric_history) >= 5:
-        facts.append(f"已连续跟踪 {len(ent.metric_history)} 个观测日")
-    elif (
-        ent.velocity.status
-        in {VelocityStatus.MEASURED_POSITIVE, VelocityStatus.SOURCE_PERIOD_POSITIVE}
-        and (ent.velocity.net_rate_per_day or 0.0) >= 500.0
-    ):
-        facts.append("近 24h 爆发式增长")
-
-    if not parts and not facts:
-        return ""
-    combined = [*parts, *facts[:3]]
-    return " · ".join(combined)
+    return " · ".join(facts[:3])
 
 
 def build_deterministic_brief(
@@ -422,10 +258,7 @@ def build_deterministic_brief(
             )
 
     res_cnt = sum(1 for e in entities if e.resonance_count >= 2)
-    headline = (
-        f"{report_date} 技术情报总览：监测 {len(entities)} 条公开信号"
-        f"（跨源共振 {res_cnt} 条）"
-    )
+    headline = f"{report_date} · 共收录 {len(entities)} 条技术动态（跨源讨论 {res_cnt} 条）"
     return ExecutiveBrief(
         headline=headline,
         highlights=highlights or ["已完成多源技术情报采集与确定性分层。"],

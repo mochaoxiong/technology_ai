@@ -31,9 +31,27 @@ _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 _DANGLING_ELLIPSIS_RE = re.compile(r"(?:\s*[+\-/,:、，]|\s*(?:以及|和|与))\s*…$")
 _AGENT_JOIN_RE = re.compile(r"Agent([工具的与和在可])")
 _README_JOIN_RE = re.compile(r"README([跟踪使用提供包含支持])")
-_CACHE_LANG = "zh-CN-v6"
-_COMPAT_CACHE_LANGS = ("zh-CN-v6", "zh-CN-v5", "zh-CN-v4")
+_CACHE_LANG = "zh-CN-v7"
+_COMPAT_CACHE_LANGS = ("zh-CN-v7", "zh-CN-v6")
 _DLR_DISTRIBUTOR_PLACEHOLDER = "__TECHPULSE_DISTRIBUTOR__"
+_PRE_MT_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bembodied\s+ai\b", re.I), "具身智能"),
+    (re.compile(r"\bopen[- ]weight\b", re.I), "开源权重"),
+    (re.compile(r"\bactive\s+parameters?\b", re.I), "激活参数"),
+    (re.compile(r"\bnative\s+generation\b", re.I), "原生生成"),
+    (re.compile(r"\bagent\s+harness\b", re.I), "Agent 运行框架"),
+    (re.compile(r"\bagent\s+skills?\b", re.I), "Agent 技能"),
+)
+_CODEX_LIST_RE = re.compile(r"(Claude\s*Code[、,，\s]*)法典")
+_EMBODIED_CTX_RE = re.compile(r"(?:具身|机器人|工厂|车间|TARSBOT)")
+_TRAILING_ARTIFACT_RE = re.compile(r"(?:[_\*`]+|[\(（]\s*)$")
+
+
+def _pre_normalize_for_mt(text: str) -> str:
+    out = text
+    for pat, repl in _PRE_MT_REPLACEMENTS:
+        out = pat.sub(repl, out)
+    return out
 
 _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("法学硕士", "大语言模型(LLM)"),
@@ -139,6 +157,23 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("开放重量", "开源权重"),
     ("开放权重", "开源权重"),
     ("数据集代理", "Datasette Agent"),
+    ("Claude代码", "Claude Code"),
+    ("特工技能", "Agent 技能"),
+    ("光标等", "Cursor 等"),
+    ("双子座的决定", "Gemini Decision"),
+    ("活动参数", "激活参数"),
+    ("完整的降价", "完整 Markdown"),
+    ("提供商代币", "厂商密钥"),
+    ("从本地结帐安装", "从本地检出安装"),
+    ("代理利用", "Agent 运行框架"),
+    ("代理模式", "Agent 模式"),
+    ("运行代理", "运行 Agent"),
+    ("代理工作", "Agent 任务"),
+    ("代理和推理评估", "Agent 与推理评测"),
+    ("本地一代", "原生生成"),
+    ("您的 Agent IDE 内的机器人", "Agent IDE 内置自动化 Bot"),
+    ("马尾辫5", "Ponytail 5"),
+    ("俳句编码冲刺", "Haiku 编码冲刺"),
     ("长视野", "长程(Long-Horizon)"),
     ("实体视觉", "具身视觉"),
     ("实体人工智能", "具身智能"),
@@ -177,8 +212,12 @@ def polish_technical_chinese(text: str) -> str:
     out = out.replace(_DLR_DISTRIBUTOR_PLACEHOLDER, "代理商")
     out = _AGENT_JOIN_RE.sub(r"Agent \1", out)
     out = _README_JOIN_RE.sub(r"README \1", out)
+    out = _CODEX_LIST_RE.sub(r"\1Codex", out)
+    if "嵌入式人工智能" in out and _EMBODIED_CTX_RE.search(out):
+        out = out.replace("嵌入式人工智能", "具身智能")
     out = out.replace("。。", "。").replace(".。", "。")
     out = _DANGLING_ELLIPSIS_RE.sub("…", out)
+    out = _TRAILING_ARTIFACT_RE.sub("", out)
     return _WS_RE.sub(" ", out).strip()
 
 
@@ -265,13 +304,14 @@ class ChineseTranslator:
     def _fetch_translation(self, text: str, deadline_monotonic: float) -> tuple[str, str] | None:
         if time.monotonic() >= deadline_monotonic:
             return None
-        res = self._translate_via_gtx(text, deadline_monotonic)
+        prepped = _pre_normalize_for_mt(text)
+        res = self._translate_via_gtx(prepped, deadline_monotonic)
         if res and (not needs_chinese_translation(text) or _CJK_RE.search(res)):
             return res, "gtx"
         if time.monotonic() >= deadline_monotonic or self._mymemory_exhausted:
             return None
         try:
-            res = self._translate_via_mymemory(text, deadline_monotonic)
+            res = self._translate_via_mymemory(prepped, deadline_monotonic)
             if res and (not needs_chinese_translation(text) or _CJK_RE.search(res)):
                 return res, "mymemory"
         except Exception:

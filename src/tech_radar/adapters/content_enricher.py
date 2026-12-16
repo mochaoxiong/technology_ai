@@ -16,7 +16,7 @@ from tech_radar.adapters.http_fetch import PublicFetchClient
 from tech_radar.models import CanonicalEntity, CommunityEvidence, EntityType, Platform
 from tech_radar.storage.sqlite_store import SqliteStore
 
-EXTRACTOR_VERSION = "v8"
+EXTRACTOR_VERSION = "v9"
 
 _WS_RE = re.compile(r"\s+")
 _YAML_FM_RE = re.compile(r"^---\s*\n.*?\n---\s*(?:\n|$)", re.S)
@@ -311,8 +311,34 @@ _SENTENCE_NOISE_MARKERS = (
     "check out the configuration reference",
     "see the configuration reference",
     "model weights are hosted in a separate",
-    "contains the model weights and configuration files",
+    "model weights and configuration files",
     "this repository contains the model weights and configuration files",
+    "do not use the",
+    "wordmark",
+    "logo or brand",
+    "trademark",
+    "请勿在您自己的项目中使用",
+    "文字标记",
+    "open settings",
+    "open \"settings\"",
+    "打开“设置”",
+    "paste your key",
+    "粘贴您的密钥",
+    "docs/agent_setup",
+    "claude mcp add",
+    "在终端里运行",
+    "单击交给",
+    "co-written by",
+    "jointly authored by",
+    "共同撰写",
+    "methodology and correction policy",
+    "请参阅我们的研究方法",
+    "release notes released on",
+    "see today's video",
+    "for details, see today's",
+    "writeup & interactive demo",
+    "gitleaks (mit)",
+    "workbench/contrib/",
     "model weights and configuration files in hugging face transformers format",
     "not a release",
     "hi everyone, i'm",
@@ -438,6 +464,17 @@ def clean_rss_boilerplate(text: str) -> str:
     if cleaned.count('"') == 1:
         cleaned = cleaned.replace('"', "")
     cleaned = re.sub(r"\s+([,.;:!?。，；：！？])", r"\1", cleaned)
+    cleaned = re.sub(r"[_\*`]+\s*$", "", cleaned)
+    if cleaned.count("`") % 2 == 1:
+        cleaned = cleaned.replace("`", "")
+    # Strip duplicate English tagline after a Chinese lead (e.g. "中文简介 · English tagline").
+    if " · " in cleaned:
+        left, right = cleaned.split(" · ", 1)
+        left_cjk = sum(1 for ch in left if "\u4e00" <= ch <= "\u9fff")
+        right_cjk = sum(1 for ch in right if "\u4e00" <= ch <= "\u9fff")
+        right_alpha = sum(1 for ch in right if ch.isascii() and ch.isalpha())
+        if left_cjk >= 6 and right_cjk == 0 and right_alpha >= 20:
+            cleaned = left
     return _WS_RE.sub(" ", cleaned).strip()
 
 
@@ -467,6 +504,10 @@ def _is_noise_sentence(sent: str) -> bool:
     if not s:
         return True
     if _CHANGELOG_DATE_RE.match(s) or _PR_NUM_RE.search(s) or _PROMPT_QUOTE_RE.match(s):
+        return True
+    if len(re.findall(r"#\d{2,5}\b", s)) >= 2:
+        return True
+    if re.match(r"^(?:website|homepage|demo)\s*[:：]\s*\S+$", s, re.I):
         return True
     if _is_nav_or_author_line(s):
         return True

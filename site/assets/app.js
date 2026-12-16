@@ -42,10 +42,83 @@
   };
 
   const GROUP_ORDER = [
-    ["ai_models", "AI 模型与智能体"],
-    ["infra_data", "算力、数据与工程"],
-    ["industry_physical", "产业与物理世界"]
+    ["ai_models", "模型与智能体"],
+    ["infra_data", "算力与工程"],
+    ["industry_physical", "产业与物理"]
   ];
+
+  const SHORT_DOMAIN_LABELS = {
+    llm_foundation: "基础大模型",
+    ai_agent: "AI Agent",
+    multimodal_vision: "视觉与多模态",
+    ml_dl_core: "机器学习",
+    edge_inference: "端侧与推理",
+    data_knowledge: "数据与检索",
+    systems_devtools: "系统与工具",
+    manufacturing_physical_ai: "制造与物理 AI"
+  };
+
+  function shortDomainLabel(dkey, fallback) {
+    return SHORT_DOMAIN_LABELS[dkey] || fallback || dkey;
+  }
+
+  function formatCompactNumber(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return "";
+    if (n >= 100000) return `${(n / 1000).toFixed(0)}k`;
+    if (n >= 10000) return `${(n / 1000).toFixed(1)}k`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+    return String(Math.round(n));
+  }
+
+  function formatPrimaryRowMetric(ent, bkey, entry) {
+    const m = (ent && ent.metrics) || {};
+    const badge = (entry && entry.basis_badge) || "";
+    if (bkey === "rising" || badge.includes("/天")) {
+      const rate = ent && ent.velocity && ent.velocity.net_rate_per_day;
+      if (Number.isFinite(rate) && rate > 0) {
+        const rounded = rate >= 100 ? Math.round(rate).toLocaleString() : rate.toFixed(1);
+        return { text: `+${rounded}/天`, isVelocity: true };
+      }
+      const cleanBadge = badge.replace(/\s*\([^)]*\)\s*/g, "").trim();
+      return { text: cleanBadge || badge, isVelocity: true };
+    }
+    if (bkey === "latest") {
+      const cleanDate = badge.replace(/^发布\s*/, "").replace(/\s*UTC$/, "").trim();
+      return { text: cleanDate || formatUtcShort(ent.event_at_utc).replace(/^发布\s*/, "").replace(/\s*UTC$/, ""), isVelocity: false };
+    }
+    if (m.stars_total !== undefined && m.stars_total > 0) {
+      return { text: `★ ${formatCompactNumber(m.stars_total)}`, isVelocity: false };
+    }
+    if (m.upvotes !== undefined && m.upvotes > 0) {
+      return { text: `▲ ${Math.round(m.upvotes)}`, isVelocity: false };
+    }
+    if (m.likes !== undefined && m.likes > 0) {
+      return { text: `♥ ${formatCompactNumber(m.likes)}`, isVelocity: false };
+    }
+    if (m.points !== undefined && m.points > 0) {
+      return { text: `${Math.round(m.points)} 热度`, isVelocity: false };
+    }
+    return { text: badge.replace(/\s*\([^)]*\)\s*/g, "").trim(), isVelocity: false };
+  }
+
+  function formatReleaseOptionLabel(r, dateCounts) {
+    const d = r && r.report_date ? String(r.report_date) : "";
+    if (!d) return (r && r.run_id) || "";
+    if ((dateCounts.get(d) || 0) <= 1) return d;
+    try {
+      const dt = new Date(r.as_of_utc);
+      if (!Number.isNaN(dt.getTime())) {
+        const bj = new Date(dt.getTime() + 8 * 3600000);
+        const hh = String(bj.getUTCHours()).padStart(2, "0");
+        const mi = String(bj.getUTCMinutes()).padStart(2, "0");
+        return `${d} ${hh}:${mi}`;
+      }
+    } catch (_e) {
+      /* fallback */
+    }
+    return d;
+  }
 
   const BOOKMARKS_KEY = "techpulse_bookmarks_v1";
   const BOOKMARK_SNAPSHOTS_KEY = "techpulse_bookmark_snapshots_v1";
@@ -191,6 +264,7 @@
       rankMode: "default",
       compareMode: "auto_7d",
       theme: null,
+      expandAll: false,
       mutedKeywords: [],
       customWeights: { ...DEFAULT_CUSTOM_WEIGHTS }
     };
@@ -209,6 +283,7 @@
         rankMode: typeof parsed.rankMode === "string" ? parsed.rankMode : defaults.rankMode,
         compareMode: typeof parsed.compareMode === "string" ? parsed.compareMode : defaults.compareMode,
         theme: parsed.theme === "dark" || parsed.theme === "light" ? parsed.theme : null,
+        expandAll: Boolean(parsed.expandAll),
         mutedKeywords: parseMutedKeywords(parsed.mutedKeywords),
         customWeights: sanitizeWeights(parsed.customWeights)
       };
@@ -226,6 +301,7 @@
         rankMode: state.rankMode,
         compareMode: state.compareMode,
         theme: state.theme || null,
+        expandAll: Boolean(state.expandAll),
         mutedKeywords: state.mutedKeywords || [],
         customWeights: state.customWeights
       }));
@@ -1015,28 +1091,28 @@
     bodyEl.appendChild(pills);
 
     const descSec = createEl(doc, "div", "drawer-section");
-    descSec.appendChild(createEl(doc, "h4", "", "核心定位"));
+    descSec.appendChild(createEl(doc, "h4", "", "简介"));
     descSec.appendChild(createEl(doc, "div", "drawer-lead-card", summary.overview));
     if (summary.features.length > 0) {
-      const fh = createEl(doc, "h4", "", "核心特点与亮点");
+      const fh = createEl(doc, "h4", "", "要点");
       fh.style.marginTop = "12px";
       descSec.appendChild(fh);
-      const fUl = createEl(doc, "ul", "drawer-features");
+      const fUl = createEl(doc, "ul", "signal-features");
       summary.features.forEach((ft) => {
         fUl.appendChild(createEl(doc, "li", "", ft));
       });
       descSec.appendChild(fUl);
     }
     if (summary.takeaway) {
-      const callout = createEl(doc, "div", "mfg-inline-callout");
+      const callout = createEl(doc, "div", "signal-fact-note");
       callout.style.marginTop = "10px";
-      callout.textContent = `工程与产线评估：${summary.takeaway}`;
+      callout.textContent = `备注：${summary.takeaway}`;
       descSec.appendChild(callout);
     }
     bodyEl.appendChild(descSec);
 
     const velSec = createEl(doc, "div", "drawer-section");
-    velSec.appendChild(createEl(doc, "h4", "", "指标与溯源审计"));
+    velSec.appendChild(createEl(doc, "h4", "", "数据与趋势"));
     if (Array.isArray(ent.metric_history) && ent.metric_history.length >= 2) {
       const hist = ent.metric_history.map(Number).filter((n) => Number.isFinite(n));
       if (hist.length >= 2) {
@@ -1094,7 +1170,7 @@
     bodyEl.appendChild(velSec);
 
     const domSec = createEl(doc, "div", "drawer-section");
-    domSec.appendChild(createEl(doc, "h4", "", "八大技术支柱匹配度"));
+    domSec.appendChild(createEl(doc, "h4", "", "领域归属"));
     const sortedDomains = (bundle.domains || []).slice().sort((a, b) => {
       const sa = (ent.domain_scores && ent.domain_scores[a.key]) || 0;
       const sb = (ent.domain_scores && ent.domain_scores[b.key]) || 0;
@@ -1102,8 +1178,9 @@
     });
     sortedDomains.forEach((d) => {
       const score = (ent.domain_scores && ent.domain_scores[d.key]) || 0;
-      const row = createEl(doc, "div", `domain-bar-row${score === 0 ? " is-zero" : ""}`);
-      row.appendChild(createEl(doc, "span", "", d.display_name));
+      if (score === 0) return;
+      const row = createEl(doc, "div", "domain-bar-row");
+      row.appendChild(createEl(doc, "span", "", shortDomainLabel(d.key, d.display_name)));
       const track = createEl(doc, "div", "domain-bar-track");
       const fill = createEl(doc, "div", "domain-bar-fill");
       fill.style.width = `${Math.min(100, Math.max(0, score))}%`;
@@ -1149,7 +1226,7 @@
 
     if (ent.community_evidence && ent.community_evidence.length > 0) {
       const evSec = createEl(doc, "div", "drawer-section");
-      evSec.appendChild(createEl(doc, "h4", "", "外部社区讨论证据"));
+      evSec.appendChild(createEl(doc, "h4", "", "社区讨论"));
       ent.community_evidence.forEach((ev) => {
         const line = createEl(doc, "div");
         line.appendChild(createSafeLinkOrSpan(doc, `[${ev.platform}] ${ev.title} (${ev.points} pts)`, ev.discussion_url, "signal-title"));
@@ -1314,19 +1391,22 @@
     const dateBadge = doc.getElementById("badge-report-date");
     if (dateBadge) dateBadge.textContent = `${bundle.report_date}`;
 
+    const ageH = Math.max(0, (Date.now() - new Date(bundle.as_of_utc).getTime()) / 3600000);
     const freshBadge = doc.getElementById("badge-freshness");
     if (freshBadge) {
-      const ageH = Math.max(0, (Date.now() - new Date(bundle.as_of_utc).getTime()) / 3600000);
       freshBadge.textContent = ageH > 36 ? `滞后 ${Math.floor(ageH)}h` : `${Math.floor(ageH)}h前更新`;
-      freshBadge.className = ageH > 36 ? "meta-badge pill-warn" : "meta-badge pill-ok";
     }
 
     const statusBadge = doc.getElementById("badge-publish-status");
     if (statusBadge) {
-      statusBadge.textContent = bundle.publish_status === "ok" ? "采集正常" : `状态: ${bundle.publish_status}`;
+      const okText = ageH > 36 ? `滞后 ${Math.floor(ageH)}h` : "正常";
+      statusBadge.textContent = bundle.publish_status === "ok"
+        ? okText
+        : (bundle.publish_status === "degraded" ? "部分降级" : "异常");
       statusBadge.className = bundle.publish_status === "ok"
-        ? "meta-badge pill-ok"
-        : (bundle.publish_status === "degraded" ? "meta-badge pill-warn" : "meta-badge pill-danger");
+        ? (ageH > 36 ? "status-indicator is-warn" : "status-indicator is-ok")
+        : (bundle.publish_status === "degraded" ? "status-indicator is-warn" : "status-indicator is-err");
+      statusBadge.setAttribute("title", `${bundle.report_date} · ${Math.floor(ageH)} 小时前更新 · ${bundle.publish_reason || ""}`);
     }
 
     const degBanner = doc.getElementById("degraded-banner");
@@ -1458,14 +1538,24 @@
 
     const activeDom = domainMetaMap.get(activeChannel);
 
+    if (briefHeadline) {
+      if (activeChannel === "__bookmarks__") {
+        briefHeadline.textContent = "我的收藏";
+      } else if (activeChannel === "all") {
+        briefHeadline.textContent = "全部趋势";
+      } else {
+        briefHeadline.textContent = activeDom ? activeDom.display_name : activeChannel;
+      }
+    }
+
     const chDescEl = doc.getElementById("active-channel-desc");
     if (chDescEl) {
       if (activeChannel === "__bookmarks__") {
-        chDescEl.textContent = "已收藏的技术项目、论文与社区讨论（本地浏览器持久化保存）。";
+        chDescEl.textContent = "收藏保存在当前浏览器本地。";
       } else if (activeChannel === "all") {
-        chDescEl.textContent = "全网大盘不限行业，聚焦增长最快、最火、最新发布与未来前沿；左侧栏可切换 3 层 × 8 大技术支柱。";
+        chDescEl.textContent = `${bundle.report_date} 更新 · 跨源共振 ${(bundle.entities || []).filter((e) => (e.resonance_count || 1) >= 2).length} 条`;
       } else {
-        chDescEl.textContent = activeDom && activeDom.description ? `${activeDom.display_name}：${activeDom.description}` : "";
+        chDescEl.textContent = activeDom && activeDom.description ? activeDom.description : "";
       }
     }
 
@@ -1480,58 +1570,52 @@
         cmpBarEl.classList.remove("hidden");
         const baseEntry = compareMeta && compareMeta.entry;
         const baseDate = baseEntry ? `${baseEntry.report_date}` : compareBundle.report_date;
-        const daysLabel = compareMeta && typeof compareMeta.daysDiff === "number"
-          ? (compareMeta.daysDiff < 1 ? "同日早批" : `${compareMeta.daysDiff}天前`)
-          : "";
         let newCnt = 0;
         let upCnt = 0;
         let downCnt = 0;
-        let sameCnt = 0;
         activeDiffMap.forEach((d) => {
           if (d.status === "new") newCnt += 1;
           else if (d.status === "up") upCnt += 1;
           else if (d.status === "down") downCnt += 1;
-          else sameCnt += 1;
         });
-        cmpBarEl.appendChild(createEl(doc, "span", "compare-base-text", `对比 ${baseDate}${daysLabel ? `(${daysLabel})` : ""}`));
-        const statsWrap = createEl(doc, "div", "compare-stat-pills");
-        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-new", `新 ${newCnt}`));
-        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-up", `升 ${upCnt}`));
-        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-down", `降 ${downCnt}`));
-        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-same", `平 ${sameCnt}`));
-        cmpBarEl.appendChild(statsWrap);
+        cmpBarEl.appendChild(createEl(doc, "span", "", `· 较 ${baseDate.slice(5)}`));
+        cmpBarEl.appendChild(createEl(doc, "span", "cmp-num-new", `新 ${newCnt}`));
+        cmpBarEl.appendChild(createEl(doc, "span", "cmp-num-up", `升 ${upCnt}`));
+        cmpBarEl.appendChild(createEl(doc, "span", "cmp-num-down", `降 ${downCnt}`));
       }
     }
 
     const chSumEl = doc.getElementById("boards-channel-summary");
     if (chSumEl) {
-      const lbl = activeChannel === "__bookmarks__"
-        ? "我的收藏"
-        : (activeDom ? activeDom.display_name : "全网大盘");
       const matchCount = (bundle.entities || []).filter((e) => matchesChannel(e, activeChannel, bookmarksSet)).length;
-      chSumEl.textContent = `${lbl} · ${matchCount} 条信号`;
+      const activeListKey = boardView === "overview" ? "rising" : boardView;
+      const curBoardLen = (channelBoards[activeListKey] || []).length;
+      chSumEl.textContent = boardView === "overview"
+        ? `共 ${matchCount} 条`
+        : `共 ${matchCount} 条 · 本榜 ${curBoardLen} 条`;
     }
 
     const kpiGrid = doc.getElementById("kpi-grid");
     if (kpiGrid) {
       kpiGrid.replaceChildren();
-      const stats = bundle.stats || {};
-      const chPool = (bundle.entities || []).filter((e) => matchesChannel(e, activeChannel, bookmarksSet));
+      const allEnts = bundle.entities || [];
+      const chPool = allEnts.filter((e) => matchesChannel(e, activeChannel, bookmarksSet));
+      const mfgConsistentCnt = allEnts.filter((e) => matchesChannel(e, "manufacturing_physical_ai")).length;
       const kpis = activeChannel === "all"
         ? [
-            ["公开信号", String(stats.total_entities || 0)],
-            ["制造聚焦", String(stats.manufacturing_relevant_count || 0)],
-            ["增长最快", String(stats.rising_count || 0)],
-            ["最新 / 前沿", `${stats.latest_count || 0} / ${stats.future_count || 0}`]
+            ["收录", `${allEnts.length} 条`],
+            ["重点评估", `${allEnts.filter((e) => e.signal_tier === "deep_eval").length} 条`],
+            ["制造与物理 AI", `${mfgConsistentCnt} 条`],
+            ["跨源讨论", `${allEnts.filter((e) => (e.resonance_count || 1) >= 2).length} 条`]
           ]
         : [
-            ["频道命中", String(chPool.length)],
-            ["多源共振", String(chPool.filter((e) => (e.resonance_count || 1) >= 2).length)],
-            ["增长最快", String(channelBoards.rising.length)],
-            ["最新 / 前沿", `${channelBoards.latest.length} / ${channelBoards.future.length}`]
+            ["当前领域", `${chPool.length} 条`],
+            ["重点评估", `${chPool.filter((e) => e.signal_tier === "deep_eval").length} 条`],
+            ["增长最快", `${channelBoards.rising.length} 条`],
+            ["跨源讨论", `${chPool.filter((e) => (e.resonance_count || 1) >= 2).length} 条`]
           ];
       kpis.forEach(([label, val]) => {
-        const chip = createEl(doc, "div", "kpi-chip");
+        const chip = createEl(doc, "span", "kpi-chip");
         chip.appendChild(createEl(doc, "span", "kpi-chip-label", label));
         chip.appendChild(createEl(doc, "span", "kpi-chip-val", val));
         kpiGrid.appendChild(chip);
@@ -1573,12 +1657,21 @@
         visibleEntries = entries.slice(0, 15);
       }
 
+      const expandAllFlag = Boolean(currentState.expandAll);
+      const expandedSet = currentState.expandedIdsSet || null;
+
       visibleEntries.forEach((entry) => {
         const ent = entry.entity;
         if (!ent) return;
         const rankDiff = bDiffMap ? bDiffMap.get(ent.entity_id) || null : null;
         const isRead = Boolean(readIdsSet && readIdsSet.has(ent.entity_id));
-        const li = createEl(doc, "li", `signal-item${entry.rank <= 3 ? " is-top3" : ""}${isRead ? " is-read" : ""}`);
+        const rowKey = `${bkey}:${ent.entity_id}`;
+        const isExpanded = expandAllFlag || Boolean(expandedSet && expandedSet.has(rowKey));
+        const li = createEl(
+          doc,
+          "li",
+          `signal-item${entry.rank <= 3 ? " is-top3" : ""}${isRead ? " is-read" : ""}${isExpanded ? " is-expanded" : ""}`
+        );
         const rankCol = createEl(doc, "div", "signal-rank-col");
         rankCol.appendChild(createEl(doc, "span", "signal-rank-num", String(entry.rank).padStart(2, "0")));
         const deltaBadge = createRankDeltaBadge(doc, rankDiff, compareMeta);
@@ -1589,104 +1682,192 @@
         const top = createEl(doc, "div", "signal-top");
         const titleInfo = getPrimaryTitleInfo(ent);
         const titleWrap = createEl(doc, "div", "signal-title-wrap");
-        titleWrap.appendChild(createSafeLinkOrSpan(doc, titleInfo.primary, ent.url, "signal-title"));
-        if (titleInfo.orig) {
-          titleWrap.appendChild(createEl(doc, "div", "signal-orig-title", titleInfo.orig));
+        const titleEl = createSafeLinkOrSpan(doc, titleInfo.primary, ent.url, "signal-title");
+        if (titleEl.tagName === "a") {
+          titleEl.addEventListener("click", () => {
+            if (currentState.onMarkRead && ent.entity_id) currentState.onMarkRead(ent.entity_id);
+          });
         }
+        titleWrap.appendChild(titleEl);
         top.appendChild(titleWrap);
 
-        const rightMetrics = createEl(doc, "div", "signal-metrics-right");
-        if (Array.isArray(ent.metric_history) && ent.metric_history.length >= 2) {
-          const spSvg = createSparklineSvg(doc, ent.metric_history);
-          if (spSvg) rightMetrics.appendChild(spSvg);
-        }
-        if (Array.isArray(ent.metric_history) && ent.metric_history.length >= 3) {
-          rightMetrics.appendChild(
-            createEl(doc, "span", "metric-chip signal-streak-pill", `连榜 ${ent.metric_history.length} 天`)
+        const rightCol = createEl(doc, "div", "signal-right");
+        const keyMetric = formatPrimaryRowMetric(ent, bkey, entry);
+        if (keyMetric.text) {
+          rightCol.appendChild(
+            createEl(doc, "span", `signal-key-metric${keyMetric.isVelocity ? " is-velocity" : ""}`, keyMetric.text)
           );
         }
-        if (entry.basis_badge) {
-          const isGrowth = bkey === "rising" || entry.basis_badge.includes("/天");
-          rightMetrics.appendChild(
-            createEl(doc, "span", `metric-chip ${isGrowth ? "metric-chip-growth" : "metric-chip-muted"}`, entry.basis_badge)
-          );
-        }
-        if (entry.metric_summary && !entry.metric_summary.startsWith("频道匹配")) {
-          rightMetrics.appendChild(createEl(doc, "span", "metric-chip metric-chip-muted", entry.metric_summary));
-        }
-        if ((ent.variant_count || 0) > 0 && !(entry.metric_summary || "").includes("衍生")) {
-          rightMetrics.appendChild(
-            createEl(doc, "span", "metric-chip signal-variant-badge", `聚合量化×${ent.variant_count}`)
-          );
-        }
+
+        const expandBtn = createEl(doc, "button", "btn-row-expand", isExpanded ? "收起 ▴" : "展开 ▾");
+        expandBtn.type = "button";
+        expandBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+        const toggleRowExpand = (ev) => {
+          if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+          const nowOpen = !li.classList.contains("is-expanded");
+          if (nowOpen) li.classList.add("is-expanded");
+          else li.classList.remove("is-expanded");
+          expandBtn.textContent = nowOpen ? "收起 ▴" : "展开 ▾";
+          expandBtn.setAttribute("aria-expanded", nowOpen ? "true" : "false");
+          if (expandedSet) {
+            if (nowOpen) expandedSet.add(rowKey);
+            else expandedSet.delete(rowKey);
+          }
+        };
+        expandBtn.addEventListener("click", toggleRowExpand);
+        rightCol.appendChild(expandBtn);
+
         if (bookmarksSet) {
           const isSaved = bookmarksSet.has(ent.entity_id);
-          const bmBtn = createEl(doc, "button", `signal-bookmark-btn${isSaved ? " is-saved" : ""}`, isSaved ? "★" : "☆");
+          const bmBtn = createEl(doc, "button", `bookmark-btn${isSaved ? " is-bookmarked" : ""}`, isSaved ? "★" : "☆");
           bmBtn.type = "button";
-          bmBtn.setAttribute("aria-label", isSaved ? "取消收藏" : "收藏信号");
-          bmBtn.setAttribute("title", isSaved ? "取消收藏" : "收藏信号");
+          bmBtn.setAttribute("aria-label", isSaved ? "取消收藏" : "收藏");
+          bmBtn.setAttribute("title", isSaved ? "取消收藏" : "收藏");
           bmBtn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             if (currentState.onToggleBookmark) currentState.onToggleBookmark(ent.entity_id);
           });
-          rightMetrics.appendChild(bmBtn);
+          rightCol.appendChild(bmBtn);
         }
-        top.appendChild(rightMetrics);
+        top.appendChild(rightCol);
         bodyCol.appendChild(top);
 
         const summary = pickStructuredSummary(ent);
-        bodyCol.appendChild(createEl(doc, "p", "signal-overview", summary.overview));
+        const normTitle = String(titleInfo.primary || "").trim().toLowerCase();
+        const normOv = String(summary.overview || "").trim().toLowerCase();
+        if (summary.overview && normOv !== normTitle) {
+          bodyCol.appendChild(createEl(doc, "p", "signal-overview", summary.overview));
+        }
 
+        // Quiet single-line metadata footer (no badge soup)
+        const metaLine = createEl(doc, "div", "signal-meta-line");
+        const m = ent.metrics || {};
+        const metaItems = [];
+        const primaryPlat = (ent.platforms || [])[0];
+        if (primaryPlat) metaItems.push({ text: PLATFORM_NAMES[primaryPlat] || primaryPlat });
+        if (ent.language) metaItems.push({ text: ent.language });
+        if (bkey === "rising" && m.stars_total) {
+          metaItems.push({ text: `★ ${formatCompactNumber(m.stars_total)}` });
+        }
+        if (Array.isArray(ent.metric_history) && ent.metric_history.length >= 3) {
+          metaItems.push({ text: `连续 ${ent.metric_history.length} 天` });
+        }
+        const firstDom = (ent.matched_domains || [])[0];
+        if (firstDom) {
+          const dm = domainMetaMap.get(firstDom);
+          metaItems.push({ text: shortDomainLabel(firstDom, dm ? dm.display_name : firstDom) });
+        }
+        if ((ent.resonance_count || 1) >= 2) {
+          metaItems.push({ text: `跨 ${ent.resonance_count} 平台`, cls: "meta-emph" });
+        } else if (ent.signal_tier === "deep_eval") {
+          metaItems.push({ text: "重点评估", cls: "meta-emph" });
+        }
+        if ((ent.variant_count || 0) > 0) {
+          metaItems.push({ text: `含 ${ent.variant_count} 量化版` });
+        }
+        if (isRead) {
+          metaItems.push({ text: "已读", cls: "meta-read" });
+        }
+        metaItems.forEach((mi, idx) => {
+          if (idx > 0) metaLine.appendChild(createEl(doc, "span", "meta-sep", "·"));
+          metaLine.appendChild(createEl(doc, "span", mi.cls || "", mi.text));
+        });
+        bodyCol.appendChild(metaLine);
+
+        // Inline expandable body (progressive disclosure: clean details + sparkline + actions)
+        const expandBody = createEl(doc, "div", "signal-expand-body");
+        if (titleInfo.orig) {
+          expandBody.appendChild(createEl(doc, "div", "signal-orig-title", `原题：${titleInfo.orig}`));
+        }
         if (summary.features.length > 0) {
           const featUl = createEl(doc, "ul", "signal-features");
           summary.features.slice(0, 3).forEach((ft) => {
             featUl.appendChild(createEl(doc, "li", "", ft));
           });
-          bodyCol.appendChild(featUl);
+          expandBody.appendChild(featUl);
         }
-
         if (summary.takeaway) {
-          bodyCol.appendChild(createEl(doc, "p", "signal-takeaway", summary.takeaway));
+          expandBody.appendChild(createEl(doc, "div", "signal-fact-note", `注：${summary.takeaway}`));
         }
 
-        const metaLine = createEl(doc, "div", "signal-meta-line");
-        const metaLeft = createEl(doc, "div", "signal-meta-left");
-        const platLabel = (ent.platforms || []).map((p) => PLATFORM_NAMES[p] || p).join(" + ");
-        const metaBits = [];
-        if (platLabel) metaBits.push(platLabel);
-        if (ent.language) metaBits.push(ent.language);
-        metaBits.push(TIER_LABELS[ent.signal_tier] || ent.signal_tier);
-        metaLeft.appendChild(createEl(doc, "span", "", metaBits.join(" · ")));
-        if (isRead) {
-          metaLeft.appendChild(createEl(doc, "span", "signal-read-pill", "已阅"));
+        const expandFoot = createEl(doc, "div", "signal-expand-foot");
+        const tagsWrap = createEl(doc, "div", "signal-expand-tags");
+        if (Array.isArray(ent.metric_history) && ent.metric_history.length >= 2) {
+          const spSvg = createSparklineSvg(doc, ent.metric_history);
+          if (spSvg) tagsWrap.appendChild(spSvg);
         }
-
-        (ent.matched_domains || []).slice(0, 2).forEach((dkey) => {
+        if (ent.license_name && ent.license_name.toUpperCase() !== "NOASSERTION") {
+          tagsWrap.appendChild(createEl(doc, "span", "pill pill-subtle", ent.license_name));
+        }
+        (ent.matched_domains || []).slice(0, 3).forEach((dkey) => {
           const dm = domainMetaMap.get(dkey);
-          const tagBtn = createEl(doc, "button", "meta-tag-btn", dm ? dm.display_name : dkey);
+          const tagBtn = createEl(doc, "button", "pill", shortDomainLabel(dkey, dm ? dm.display_name : dkey));
           tagBtn.type = "button";
           tagBtn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             if (currentState.onSelectChannel) currentState.onSelectChannel(dkey);
           });
-          metaLeft.appendChild(tagBtn);
+          tagsWrap.appendChild(tagBtn);
         });
-        if ((ent.manufacturing_score || 0) >= 30) {
-          metaLeft.appendChild(createEl(doc, "span", "meta-mfg-badge", `· 制造相关 ${ent.manufacturing_score}`));
-        }
+        expandFoot.appendChild(tagsWrap);
 
-        metaLine.appendChild(metaLeft);
-        metaLine.appendChild(createEl(doc, "span", "signal-detail-cue", "详情 →"));
-        bodyCol.appendChild(metaLine);
+        const actionsWrap = createEl(doc, "div", "signal-expand-actions");
+        const safeExt = safeExternalUrl(ent.target_url) || safeExternalUrl(ent.url);
+        if (safeExt) {
+          const extA = createEl(doc, "a", "inline-action-link", "打开原文 ↗");
+          extA.setAttribute("href", safeExt);
+          extA.setAttribute("target", "_blank");
+          extA.setAttribute("rel", "noopener noreferrer");
+          extA.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (currentState.onMarkRead && ent.entity_id) currentState.onMarkRead(ent.entity_id);
+          });
+          actionsWrap.appendChild(extA);
+        }
+        const detailBtn = createEl(doc, "button", "inline-action-link", "完整详情与关联");
+        detailBtn.type = "button";
+        detailBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          openDrawer(ent, rankDiff);
+        });
+        actionsWrap.appendChild(detailBtn);
+
+        const copyBtn = createEl(doc, "button", "inline-action-link inline-action-muted", "复制摘要");
+        copyBtn.type = "button";
+        copyBtn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          try {
+            if (global.navigator && global.navigator.clipboard && typeof global.navigator.clipboard.writeText === "function") {
+              await global.navigator.clipboard.writeText(buildCopyMarkdown(ent, summary));
+            }
+            copyBtn.textContent = "已复制";
+            setTimeout(() => { copyBtn.textContent = "复制摘要"; }, 1400);
+          } catch (_e) {
+            copyBtn.textContent = "复制失败";
+          }
+        });
+        actionsWrap.appendChild(copyBtn);
+
+        const readBtn = createEl(doc, "button", "inline-action-link inline-action-muted", isRead ? "标为未读" : "标为已读");
+        readBtn.type = "button";
+        readBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (currentState.onToggleRead && ent.entity_id) currentState.onToggleRead(ent.entity_id);
+        });
+        actionsWrap.appendChild(readBtn);
+
+        expandFoot.appendChild(actionsWrap);
+        expandBody.appendChild(expandFoot);
+        expandBody.addEventListener("click", (ev) => ev.stopPropagation());
+        bodyCol.appendChild(expandBody);
 
         li.appendChild(bodyCol);
         li.setAttribute("tabindex", "0");
-        li.setAttribute("role", "button");
-        li.addEventListener("click", () => openDrawer(ent, rankDiff));
+        li.addEventListener("click", toggleRowExpand);
         li.addEventListener("keydown", (ev) => {
           if (ev.key === "Enter" || ev.key === " ") {
             if (typeof ev.preventDefault === "function") ev.preventDefault();
-            openDrawer(ent, rankDiff);
+            toggleRowExpand(ev);
           }
         });
         listEl.appendChild(li);
@@ -1894,7 +2075,7 @@
         btn.type = "button";
         btn.setAttribute("data-channel", key);
         btn.appendChild(createEl(doc, "span", "channel-chip-label", label));
-        btn.appendChild(createEl(doc, "span", "channel-count", String(count)));
+        btn.appendChild(createEl(doc, "span", "channel-chip-count", String(count)));
         btn.addEventListener("click", () => {
           state.activeChannel = key;
           state.boardPage = 1;
@@ -1907,9 +2088,8 @@
       };
 
       const quickGroup = createEl(doc, "div", "sidebar-group");
-      quickGroup.appendChild(createEl(doc, "div", "sidebar-group-title", "全局视图"));
-      quickGroup.appendChild(mkChip("all", "全网大盘", totalCnt));
-      quickGroup.appendChild(mkChip("__bookmarks__", "★ 我的收藏", bmCount));
+      quickGroup.appendChild(mkChip("all", "全部趋势", totalCnt));
+      quickGroup.appendChild(mkChip("__bookmarks__", "★ 收藏", bmCount));
       chBar.appendChild(quickGroup);
 
       const domains = (bundle.domains || []).slice().sort((a, b) => a.sector_index - b.sector_index);
@@ -1920,30 +2100,30 @@
           const items = domains.filter((d) => d.group === gKey);
           if (items.length === 0) return;
           const grpEl = createEl(doc, "div", "sidebar-group");
-          grpEl.appendChild(createEl(doc, "div", "sidebar-group-title", items[0].group_label || defaultLabel));
+          grpEl.appendChild(createEl(doc, "div", "sidebar-group-title", defaultLabel));
           items.forEach((d) => {
             usedKeys.add(d.key);
             const cnt = (bundle.entities || []).filter((e) => matchesChannel(e, d.key)).length;
-            grpEl.appendChild(mkChip(d.key, d.display_name, cnt));
+            grpEl.appendChild(mkChip(d.key, shortDomainLabel(d.key, d.display_name), cnt));
           });
           chBar.appendChild(grpEl);
         });
         const leftovers = domains.filter((d) => !usedKeys.has(d.key));
         if (leftovers.length > 0) {
           const extraGrp = createEl(doc, "div", "sidebar-group");
-          extraGrp.appendChild(createEl(doc, "div", "sidebar-group-title", "技术支柱"));
+          extraGrp.appendChild(createEl(doc, "div", "sidebar-group-title", "其他方向"));
           leftovers.forEach((d) => {
             const cnt = (bundle.entities || []).filter((e) => matchesChannel(e, d.key)).length;
-            extraGrp.appendChild(mkChip(d.key, d.display_name, cnt));
+            extraGrp.appendChild(mkChip(d.key, shortDomainLabel(d.key, d.display_name), cnt));
           });
           chBar.appendChild(extraGrp);
         }
       } else {
         const legacyGrp = createEl(doc, "div", "sidebar-group");
-        legacyGrp.appendChild(createEl(doc, "div", "sidebar-group-title", "技术支柱"));
+        legacyGrp.appendChild(createEl(doc, "div", "sidebar-group-title", "技术方向"));
         domains.forEach((d) => {
           const cnt = (bundle.entities || []).filter((e) => matchesChannel(e, d.key)).length;
-          legacyGrp.appendChild(mkChip(d.key, d.display_name, cnt));
+          legacyGrp.appendChild(mkChip(d.key, shortDomainLabel(d.key, d.display_name), cnt));
         });
         chBar.appendChild(legacyGrp);
       }
@@ -1978,6 +2158,8 @@
       rankMode: prefs.rankMode,
       compareMode: prefs.compareMode,
       theme: prefs.theme,
+      expandAll: prefs.expandAll,
+      expandedIdsSet: new Set(),
       mutedKeywords: prefs.mutedKeywords || [],
       customWeights: prefs.customWeights,
       compareBundle: null,
@@ -1991,6 +2173,7 @@
       onSelectChannel: null,
       onToggleBookmark: null,
       onMarkRead: null,
+      onToggleRead: null,
       onBoardPageChange: null,
       onExplorerPageChange: null,
       onSelectBoardView: null
@@ -2078,6 +2261,14 @@
       rerender();
     };
 
+    state.onToggleRead = (eid) => {
+      if (!eid) return;
+      if (state.readIdsSet.has(eid)) state.readIdsSet.delete(eid);
+      else state.readIdsSet.add(eid);
+      saveReadIds(state.readIdsSet);
+      rerender();
+    };
+
     state.onBoardPageChange = (targetPage) => {
       state.boardPage = targetPage;
       rerender();
@@ -2137,7 +2328,7 @@
       htmlEl.setAttribute("data-theme", initialTheme);
       const syncThemeLabel = () => {
         const cur = htmlEl.getAttribute("data-theme") || "light";
-        themeBtn.textContent = cur === "dark" ? "浅色模式" : "深色模式";
+        themeBtn.textContent = cur === "dark" ? "浅色" : "深色";
       };
       syncThemeLabel();
       themeBtn.addEventListener("click", () => {
@@ -2146,6 +2337,41 @@
         state.theme = nextTheme;
         savePrefs(state);
         syncThemeLabel();
+      });
+    }
+
+    const toggleBriefBtn = doc.getElementById("btn-toggle-brief");
+    const briefDetailsEl = doc.getElementById("brief-details");
+    if (toggleBriefBtn && briefDetailsEl) {
+      const syncBriefBtn = () => {
+        const isOpen = Boolean(briefDetailsEl.open);
+        toggleBriefBtn.textContent = isOpen ? "收起速览 ▴" : "今日速览 ▾";
+        toggleBriefBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        if (isOpen) toggleBriefBtn.classList.add("is-active");
+        else toggleBriefBtn.classList.remove("is-active");
+      };
+      syncBriefBtn();
+      toggleBriefBtn.addEventListener("click", () => {
+        briefDetailsEl.open = !briefDetailsEl.open;
+        syncBriefBtn();
+      });
+    }
+
+    const expandAllBtn = doc.getElementById("btn-expand-all");
+    if (expandAllBtn) {
+      const syncExpandAllBtn = () => {
+        expandAllBtn.textContent = state.expandAll ? "收起全部" : "展开全部";
+        expandAllBtn.setAttribute("aria-pressed", state.expandAll ? "true" : "false");
+        if (state.expandAll) expandAllBtn.classList.add("is-active");
+        else expandAllBtn.classList.remove("is-active");
+      };
+      syncExpandAllBtn();
+      expandAllBtn.addEventListener("click", () => {
+        state.expandAll = !state.expandAll;
+        state.expandedIdsSet.clear();
+        savePrefs(state);
+        syncExpandAllBtn();
+        rerender();
       });
     }
 
@@ -2570,11 +2796,18 @@
       const manifest = await mResp.json();
       manifestData = manifest;
 
+      const relList = manifest.releases || [];
+      const dateCounts = new Map();
+      relList.forEach((r) => {
+        const d = r && r.report_date ? String(r.report_date) : "";
+        dateCounts.set(d, (dateCounts.get(d) || 0) + 1);
+      });
+
       const sel = doc.getElementById("select-release");
       if (sel) {
         sel.replaceChildren();
-        (manifest.releases || []).forEach((r) => {
-          const opt = createEl(doc, "option", "", `${r.report_date} (${r.run_id})`);
+        relList.forEach((r) => {
+          const opt = createEl(doc, "option", "", formatReleaseOptionLabel(r, dateCounts));
           opt.setAttribute("value", r.bundle_path);
           if (r.run_id === manifest.current_run_id) opt.selected = true;
           sel.appendChild(opt);
@@ -2585,12 +2818,12 @@
       const populateCompareMenu = (currentRunId) => {
         if (!cmpSel) return;
         cmpSel.replaceChildren();
-        cmpSel.appendChild(createEl(doc, "option", "", "自动对比上周 (≈7天)")).setAttribute("value", "auto_7d");
-        cmpSel.appendChild(createEl(doc, "option", "", "对比上次发布")).setAttribute("value", "auto_prev");
-        cmpSel.appendChild(createEl(doc, "option", "", "关闭对比")).setAttribute("value", "none");
-        (manifest.releases || []).forEach((r) => {
+        cmpSel.appendChild(createEl(doc, "option", "", "对比上周 (≈7天)")).setAttribute("value", "auto_7d");
+        cmpSel.appendChild(createEl(doc, "option", "", "对比上次更新")).setAttribute("value", "auto_prev");
+        cmpSel.appendChild(createEl(doc, "option", "", "不对比")).setAttribute("value", "none");
+        relList.forEach((r) => {
           if (r.run_id === currentRunId) return;
-          const opt = createEl(doc, "option", "", `基线：${r.report_date} (${r.run_id})`);
+          const opt = createEl(doc, "option", "", `对比 ${formatReleaseOptionLabel(r, dateCounts)}`);
           opt.setAttribute("value", r.run_id);
           cmpSel.appendChild(opt);
         });
