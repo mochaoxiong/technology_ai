@@ -51,14 +51,16 @@
       <section class="canvas-header">
         <div class="brief-top-row">
           <div class="brief-title-group">
-            <span id="brief-source-tag" class="pill pill-subtle">deterministic</span>
+            <span id="brief-source-tag" class="pill pill-subtle hidden"></span>
             <h2 id="brief-headline" class="brief-headline">正在读取最新技术情报...</h2>
           </div>
           <div class="kpi-strip" id="kpi-grid"></div>
         </div>
-        <details class="brief-details" open>
-          <summary class="brief-summary-toggle">今日高管要点与频道聚焦</summary>
-          <div class="brief-bottom-row">
+        <details id="brief-details" class="brief-details" open>
+          <summary class="brief-summary-toggle">今日必看与赛道脉动（30 秒速览）</summary>
+          <div id="brief-must-read-grid" class="must-read-grid"></div>
+          <div id="brief-theme-pulse" class="theme-pulse-row"></div>
+          <div id="brief-legacy-row" class="brief-bottom-row">
             <ul id="brief-highlights" class="brief-inline-highlights"></ul>
             <div id="brief-mfg-box" class="mfg-inline-callout"></div>
           </div>
@@ -70,76 +72,103 @@
         <div class="board-toolbar">
           <div id="board-view-switcher" class="segmented-control" role="tablist" aria-label="榜单视图切换">
             <button class="seg-btn active" data-board-view="rising" type="button">增长最快</button>
-            <button class="seg-btn" data-board-view="hot" type="button">社区最火</button>
+            <button class="seg-btn" data-board-view="hot" type="button">全网最火</button>
             <button class="seg-btn" data-board-view="latest" type="button">最新发布</button>
             <button class="seg-btn" data-board-view="future" type="button">未来前沿</button>
             <button class="seg-btn" data-board-view="overview" type="button">四榜概览</button>
           </div>
           <div class="board-toolbar-right">
-            <span id="boards-channel-summary" class="board-summary-text">全网大盘</span>
-            <label class="toggle-label">
-              <input type="checkbox" id="toggle-boards-resonance" />
-              <span>仅看多源共振</span>
-            </label>
-            <label class="toggle-label">
-              <input type="checkbox" id="toggle-boards-mfg" />
-              <span>仅看制造/物理AI</span>
-            </label>
-            <label class="toggle-label">
-              <input type="checkbox" id="toggle-boards-bookmarks" />
-              <span>仅看收藏</span>
-            </label>
-            <label class="toggle-label">
-              <input type="checkbox" id="toggle-boards-movers" />
-              <span>仅看新上榜/上升</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="board-ranking-bar">
-          <div class="ranking-control-group">
-            <label class="control-inline-label" for="select-rank-mode">排名规则</label>
-            <select id="select-rank-mode" class="select-input">
-              <option value="default">榜单默认排序</option>
-              <option value="balanced">综合加权</option>
-              <option value="velocity">增速优先</option>
-              <option value="hotness">社区热度 / Star 优先</option>
-              <option value="manufacturing">制造 / 产线相关优先</option>
-              <option value="resonance">多源共振优先</option>
-              <option value="latest">最新发布优先</option>
-              <option value="custom">自定义权重…</option>
+            <select id="select-signal-tier" class="select-input" aria-label="按成熟度筛选">
+              <option value="all">全部级别</option>
+              <option value="deep_eval">重点评估 (可落地)</option>
+              <option value="track">持续跟踪</option>
+              <option value="watch">早期观察</option>
+              <option value="horizon">远期风向</option>
             </select>
-            <button id="btn-toggle-weights" class="btn-ghost" type="button">权重与偏好</button>
-          </div>
-          <div class="ranking-control-group">
-            <label class="control-inline-label" for="select-entity-type">类型</label>
             <select id="select-entity-type" class="select-input" aria-label="筛选信号类型">
               <option value="all">全部类型</option>
               <option value="repo">开源项目</option>
               <option value="model">开源模型</option>
               <option value="paper">研究论文</option>
               <option value="article">工程博客/发版</option>
-              <option value="discussion">社区讨论</option>
+              <option value="discussion">论坛与社区</option>
               <option value="space">AI Space</option>
             </select>
-            <label class="control-inline-label" for="select-compare-release">周期对比</label>
-            <select id="select-compare-release" class="select-input">
-              <option value="auto_7d">自动对比上周 (≈7天)</option>
-              <option value="auto_prev">对比上次发布</option>
-              <option value="none">关闭对比</option>
-            </select>
-            <label class="control-inline-label" for="select-board-page-size">每页</label>
-            <select id="select-board-page-size" class="select-input">
-              <option value="15">15 条/页</option>
-              <option value="20" selected>20 条/页</option>
-              <option value="50">50 条/页</option>
-              <option value="100">100 条/页</option>
-            </select>
-            <button id="btn-copy-brief" class="btn-ghost" type="button" title="复制适合发到飞书/企微/钉钉的今日精简技术早报">复制今日早报</button>
-            <button id="btn-export-md" class="btn-ghost" type="button" title="导出当前视图为 Markdown">导出 Markdown</button>
-            <button id="btn-export-csv" class="btn-ghost" type="button" title="导出当前视图为 CSV">导出 CSV</button>
-            <button id="btn-open-report" class="btn-ghost" type="button" title="在新标签页查看当前日报 Markdown 全文">查看日报全文</button>
+            <button id="btn-copy-brief" class="btn-ghost" type="button" title="复制适合发到飞书/企微/钉钉的今日精简技术早报">复制早报</button>
+            <button id="btn-toggle-weights" class="btn-ghost" type="button">权重与屏蔽</button>
+            <details id="more-tools-menu" class="more-tools-menu">
+              <summary class="btn-ghost more-tools-trigger">更多操作</summary>
+              <div class="more-tools-popover">
+                <div class="popover-row">
+                  <label class="control-inline-label" for="select-rank-mode">排名规则</label>
+                  <select id="select-rank-mode" class="select-input">
+                    <option value="default">榜单默认排序</option>
+                    <option value="balanced">综合加权</option>
+                    <option value="velocity">增速优先</option>
+                    <option value="hotness">社区热度 / Star 优先</option>
+                    <option value="manufacturing">制造 / 产线相关优先</option>
+                    <option value="resonance">多源共振优先</option>
+                    <option value="latest">最新发布优先</option>
+                    <option value="custom">自定义权重…</option>
+                  </select>
+                </div>
+                <div class="popover-row">
+                  <label class="control-inline-label" for="select-compare-release">周期对比</label>
+                  <select id="select-compare-release" class="select-input">
+                    <option value="auto_7d">自动对比上周 (≈7天)</option>
+                    <option value="auto_prev">对比上次发布</option>
+                    <option value="none">关闭对比</option>
+                  </select>
+                </div>
+                <div class="popover-row">
+                  <label class="control-inline-label" for="select-board-page-size">每页条数</label>
+                  <select id="select-board-page-size" class="select-input">
+                    <option value="15">15 条/页</option>
+                    <option value="20" selected>20 条/页</option>
+                    <option value="50">50 条/页</option>
+                    <option value="100">100 条/页</option>
+                  </select>
+                </div>
+                <div class="popover-actions">
+                  <button id="btn-export-md" class="btn-ghost" type="button">导出 Markdown</button>
+                  <button id="btn-export-csv" class="btn-ghost" type="button">导出 CSV</button>
+                  <button id="btn-open-report" class="btn-ghost" type="button">查看日报全文</button>
+                  <button id="btn-mark-all-read" class="btn-ghost" type="button">当前页标为已读</button>
+                </div>
+              </div>
+            </details>
           </div>
+        </div>
+
+        <div class="board-quick-filters">
+          <div class="quick-filter-toggles">
+            <span id="boards-channel-summary" class="board-summary-text">全网大盘</span>
+            <label class="toggle-label">
+              <input type="checkbox" id="toggle-boards-movers" />
+              <span>新上榜/上升</span>
+            </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="toggle-boards-streak" />
+              <span>连榜趋势(≥3天)</span>
+            </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="toggle-boards-unread" />
+              <span>仅看未读</span>
+            </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="toggle-boards-resonance" />
+              <span>多源共振</span>
+            </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="toggle-boards-mfg" />
+              <span>制造/物理AI</span>
+            </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="toggle-boards-bookmarks" />
+              <span>收藏</span>
+            </label>
+          </div>
+          <div id="compare-summary-bar" class="compare-inline-bar hidden" aria-live="polite"></div>
         </div>
 
         <div id="custom-weights-panel" class="weights-panel hidden" aria-label="自定义排名权重设置">
@@ -185,8 +214,6 @@
             <button id="btn-clear-mutes" class="btn-ghost" type="button">清空屏蔽</button>
           </div>
         </div>
-
-        <div id="compare-summary-bar" class="compare-summary-bar hidden"></div>
 
         <div id="boards-grid" class="boards-grid mode-single">
           <article class="card board-col active-board" data-board="rising">
