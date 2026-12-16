@@ -705,6 +705,7 @@ def run_pipeline(
                     active_translator = ChineseTranslator(owned_trans_fetcher)
                 structured_to_translate: dict[str, tuple[str, list[str]]] = {}
                 titles_to_translate: dict[str, str] = {}
+                extra_overviews_to_translate: dict[str, str] = {}
                 for ent in candidates:
                     if ent.entity_id in llm_presentations:
                         continue
@@ -720,6 +721,30 @@ def run_pipeline(
                         EntityType.DISCUSSION,
                     } and needs_chinese_translation(ent.title):
                         titles_to_translate[ent.entity_id] = ent.title
+
+                # Also translate titles & short overviews for non-candidate entities (forums/RSS)
+                # using packed 8-per-call batching so clicking any sidebar channel stays in Chinese!
+                for ent in ident.entities:
+                    if ent.is_excluded or ent.entity_id in llm_presentations:
+                        continue
+                    if (
+                        len(titles_to_translate) < 520
+                        and ent.entity_id not in titles_to_translate
+                        and ent.entity_type
+                        in {EntityType.PAPER, EntityType.ARTICLE, EntityType.DISCUSSION}
+                        and needs_chinese_translation(ent.title)
+                    ):
+                        titles_to_translate[ent.entity_id] = ent.title
+                    if (
+                        len(extra_overviews_to_translate) < 420
+                        and ent.entity_id not in structured_to_translate
+                    ):
+                        raw_ov = overview_by_id.get(ent.entity_id) or trim_sentence(
+                            clean_rss_boilerplate(ent.description or ""), 160
+                        )
+                        if raw_ov and needs_chinese_translation(raw_ov):
+                            extra_overviews_to_translate[ent.entity_id] = raw_ov
+
                 try:
                     if structured_to_translate:
                         zh_struct = active_translator.translate_structured_batch(
@@ -742,9 +767,22 @@ def run_pipeline(
                                 titles=titles_to_translate,
                                 store=store,
                                 now_utc=now_utc,
-                                deadline_seconds=25.0,
+                                deadline_seconds=35.0,
                             )
                         )
+                    if extra_overviews_to_translate and hasattr(
+                        active_translator, "translate_titles_batch"
+                    ):
+                        extra_zh_ovs = active_translator.translate_titles_batch(
+                            titles=extra_overviews_to_translate,
+                            store=store,
+                            now_utc=now_utc,
+                            deadline_seconds=28.0,
+                        )
+                        for eid, zh_ov in extra_zh_ovs.items():
+                            if eid not in zh_overview_by_id and zh_ov:
+                                zh_overview_by_id[eid] = zh_ov
+                                zh_excerpt_by_id[eid] = trim_sentence(zh_ov, 420)
                 finally:
                     if owned_trans_fetcher is not None:
                         owned_trans_fetcher.close()

@@ -192,7 +192,9 @@ def compute_hotness_and_frontier(
             base = _log_norm(likes, ha.hf_likes, 76.0)
         elif ent.entity_type == EntityType.DISCUSSION:
             pts = float(ent.metrics.get("points", 0.0))
-            base = _log_norm(pts, _discussion_anchor(ent.platforms, ha), 76.0)
+            is_v2ex_only = ent.platforms == [Platform.V2EX]
+            disc_cap = 46.0 if is_v2ex_only else (58.0 if ent.domain_relevance < 20 else 76.0)
+            base = _log_norm(pts, _discussion_anchor(ent.platforms, ha), disc_cap)
         elif ent.entity_type == EntityType.ARTICLE and ent.metrics.get("reactions", 0.0) > 0:
             reacts = float(ent.metrics.get("reactions", 0.0))
             devto_score = _log_norm(reacts, ha.devto_reactions, 72.0)
@@ -209,7 +211,11 @@ def compute_hotness_and_frontier(
             )
             base = min(76.0, base + best_boost)
 
-        resonance_bonus = min(24.0, max(0, ent.resonance_count - 1) * 12.0)
+        is_generic_disc = (
+            ent.entity_type == EntityType.DISCUSSION and ent.domain_relevance < 20
+        )
+        res_step = 8.0 if is_generic_disc else 12.0
+        resonance_bonus = min(24.0, max(0, ent.resonance_count - 1) * res_step)
         hotness = min(100.0, base + resonance_bonus)
         if _is_anomalous_star_burst(ent):
             hotness = min(hotness, 56.0)
@@ -258,6 +264,8 @@ def compute_hotness_and_frontier(
             ent.frontier_score = 0.0
         else:
             fscore = len(reasons) * 30.0 + min(30.0, frontier_hits * 12.0)
+            if "E1_research_paper" in reasons:
+                fscore += 18.0
             fscore += min(25.0, ent.metrics.get("upvotes", 0.0) * 0.5)
             if is_early_repo:
                 fscore += min(25.0, _log_norm(ent.metrics.get("stars_total", 0.0), 5000.0, 25.0))

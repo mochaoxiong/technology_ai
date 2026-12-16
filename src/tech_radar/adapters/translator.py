@@ -31,8 +31,8 @@ _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 _DANGLING_ELLIPSIS_RE = re.compile(r"(?:\s*[+\-/,:、，]|\s*(?:以及|和|与))\s*…$")
 _AGENT_JOIN_RE = re.compile(r"Agent([工具的与和在可])")
 _README_JOIN_RE = re.compile(r"README([跟踪使用提供包含支持])")
-_CACHE_LANG = "zh-CN-v7"
-_COMPAT_CACHE_LANGS = ("zh-CN-v7", "zh-CN-v6")
+_CACHE_LANG = "zh-CN-v8"
+_COMPAT_CACHE_LANGS = ("zh-CN-v8", "zh-CN-v7")
 _DLR_DISTRIBUTOR_PLACEHOLDER = "__TECHPULSE_DISTRIBUTOR__"
 _PRE_MT_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bembodied\s+ai\b", re.I), "具身智能"),
@@ -41,10 +41,13 @@ _PRE_MT_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bnative\s+generation\b", re.I), "原生生成"),
     (re.compile(r"\bagent\s+harness\b", re.I), "Agent 运行框架"),
     (re.compile(r"\bagent\s+skills?\b", re.I), "Agent 技能"),
+    (re.compile(r"\bresell\s+tokens?\b", re.I), "转售 Token"),
 )
 _CODEX_LIST_RE = re.compile(r"(Claude\s*Code[、,，\s]*)法典")
 _EMBODIED_CTX_RE = re.compile(r"(?:具身|机器人|工厂|车间|TARSBOT)")
-_TRAILING_ARTIFACT_RE = re.compile(r"(?:[_\*`]+|[\(（]\s*)$")
+_TRAILING_ARTIFACT_RE = re.compile(r"(?:[_\*`]+|[\(（,，:：]\s*)$")
+_CJK_ASCII_AI_RE = re.compile(r"([\u4e00-\u9fff])(Agent|AI)(?=[\u4e00-\u9fff\s，。；：！？]|$)")
+_AI_CJK_RE = re.compile(r"(?<![A-Za-z0-9])(Agent|AI)([\u4e00-\u9fff])")
 
 
 def _pre_normalize_for_mt(text: str) -> str:
@@ -174,6 +177,13 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("您的 Agent IDE 内的机器人", "Agent IDE 内置自动化 Bot"),
     ("马尾辫5", "Ponytail 5"),
     ("俳句编码冲刺", "Haiku 编码冲刺"),
+    ("打字稿", "TypeScript"),
+    ("转售代币", "转售 Token"),
+    ("沙箱-精灵", "Sandbox Sprites"),
+    ("船舶代理", "交付 Agent"),
+    ("帐户", "账户"),
+    ("：。", "。"),
+    ("（ 使用说明 ）", ""),
     ("长视野", "长程(Long-Horizon)"),
     ("实体视觉", "具身视觉"),
     ("实体人工智能", "具身智能"),
@@ -213,9 +223,12 @@ def polish_technical_chinese(text: str) -> str:
     out = _AGENT_JOIN_RE.sub(r"Agent \1", out)
     out = _README_JOIN_RE.sub(r"README \1", out)
     out = _CODEX_LIST_RE.sub(r"\1Codex", out)
+    out = out.replace("`", "")
     if "嵌入式人工智能" in out and _EMBODIED_CTX_RE.search(out):
         out = out.replace("嵌入式人工智能", "具身智能")
-    out = out.replace("。。", "。").replace(".。", "。")
+    out = _CJK_ASCII_AI_RE.sub(r"\1 \2", out)
+    out = _AI_CJK_RE.sub(r"\1 \2", out)
+    out = out.replace("。。", "。").replace(".。", "。").replace("：。", "。")
     out = _DANGLING_ELLIPSIS_RE.sub("…", out)
     out = _TRAILING_ARTIFACT_RE.sub("", out)
     return _WS_RE.sub(" ", out).strip()

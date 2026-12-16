@@ -142,6 +142,21 @@ class DomainClassifier:
             ):
                 scores["ai_agent"] = max(scores["ai_agent"], 30)
 
+            # Prevent GUI/browser computer-use agents (e.g. Dexter-1) from leaking into factory AI
+            if (
+                exclude_hits == 0
+                and scores.get("ai_agent", 0) >= 60
+                and "manufacturing_physical_ai" in scores
+                and re.search(r"\b(?:computer use|browser use|gui agents?)\b", text, re.I)
+                and not re.search(
+                    r"\b(?:factory|industrial|ros2|plc|modbus|opc[- ]ua"
+                    r"|defect|assembly line|shop floor)\b",
+                    text,
+                    re.I,
+                )
+            ):
+                scores["manufacturing_physical_ai"] = min(scores["manufacturing_physical_ai"], 15)
+
             max_score = max(scores.values()) if scores else 0
             matched = sorted(
                 [
@@ -152,6 +167,13 @@ class DomainClassifier:
                 key=lambda d: (-scores[d], priority_index.get(d, 999), d),
             )
             primary = matched[0] if matched else "general_tech"
+            # General text/reasoning LLMs shouldn't flood multimodal_vision on weak mentions
+            if (
+                primary == "llm_foundation"
+                and "multimodal_vision" in matched
+                and scores.get("multimodal_vision", 0) < 30
+            ):
+                matched = [d for d in matched if d != "multimodal_vision"]
 
             mfg_strong = [
                 is_poly for is_poly, pat in self._mfg_patterns["strong"] if pat.search(text)

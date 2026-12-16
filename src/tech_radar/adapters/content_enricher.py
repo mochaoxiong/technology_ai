@@ -16,7 +16,7 @@ from tech_radar.adapters.http_fetch import PublicFetchClient
 from tech_radar.models import CanonicalEntity, CommunityEvidence, EntityType, Platform
 from tech_radar.storage.sqlite_store import SqliteStore
 
-EXTRACTOR_VERSION = "v9"
+EXTRACTOR_VERSION = "v10"
 
 _WS_RE = re.compile(r"\s+")
 _YAML_FM_RE = re.compile(r"^---\s*\n.*?\n---\s*(?:\n|$)", re.S)
@@ -464,9 +464,9 @@ def clean_rss_boilerplate(text: str) -> str:
     if cleaned.count('"') == 1:
         cleaned = cleaned.replace('"', "")
     cleaned = re.sub(r"\s+([,.;:!?。，；：！？])", r"\1", cleaned)
+    cleaned = cleaned.replace("`", "").replace("：。", "。").replace("（ 使用说明 ）", "")
     cleaned = re.sub(r"[_\*`]+\s*$", "", cleaned)
-    if cleaned.count("`") % 2 == 1:
-        cleaned = cleaned.replace("`", "")
+    cleaned = re.sub(r"[\(（]\s*[^\)）]{0,24}$", "", cleaned)
     # Strip duplicate English tagline after a Chinese lead (e.g. "中文简介 · English tagline").
     if " · " in cleaned:
         left, right = cleaned.split(" · ", 1)
@@ -505,7 +505,11 @@ def _is_noise_sentence(sent: str) -> bool:
         return True
     if _CHANGELOG_DATE_RE.match(s) or _PR_NUM_RE.search(s) or _PROMPT_QUOTE_RE.match(s):
         return True
-    if len(re.findall(r"#\d{2,5}\b", s)) >= 2:
+    if len(re.findall(r"#\d{2,5}\b", s)) >= 2 or re.search(r"·\s*#\d{2,5}\b", s):
+        return True
+    if s.endswith((":", "：")):
+        return True
+    if "|" in s and len(s) < 52 and s.count("|") >= 1 and "." not in s and "。" not in s:
         return True
     if re.match(r"^(?:website|homepage|demo)\s*[:：]\s*\S+$", s, re.I):
         return True
@@ -681,7 +685,8 @@ def extract_readme_structured(markdown: str) -> StructuredContext:
             continue
         is_bullet = bool(re.match(r"^(?:[-*+•]+|\d+\.)\s+", line))
         cleaned_line = re.sub(r"^(?:[-*+•>]+|\d+\.)\s*", "", line)
-        cleaned_line = cleaned_line.replace("**", "").replace("__", "")
+        cleaned_line = cleaned_line.replace("**", "").replace("__", "").replace("`", "")
+        cleaned_line = cleaned_line.replace("：。", "。").replace("（ 使用说明 ）", "")
         cleaned_line = _strip_inline_nav_bars(_clean_latex_and_emoji(cleaned_line))
         if _is_informative_line(cleaned_line):
             entries.append((cur_heading, is_bullet, cleaned_line))
@@ -1109,13 +1114,13 @@ def _humanize_hf_structured(ent: CanonicalEntity, fallback_clean: str) -> Struct
         feats.append(f"Hub 热度与采纳：{' · '.join(stat_bits)}")
 
     if is_space:
-        ov = f"Hugging Face 热门交互式 AI 应用（Space），聚焦{task_zh or '多模态与智能体体验'}。"
+        ov = f"Hugging Face 在线交互演示（Space）{f'，用于{task_zh}' if task_zh else ''}。"
     elif ent.base_model_relation == "quantized" and ent.base_model:
-        ov = f"基于 {ent.base_model} 的社区量化/边缘部署衍生模型，适配本地与端侧低显存推理。"
+        ov = f"基于 {ent.base_model} 的社区量化版本，适合本地低显存推理。"
     elif task_zh:
-        ov = f"Hugging Face 热门开源权重模型，主打{task_zh}能力。"
+        ov = f"开源权重模型，用于{task_zh}。"
     else:
-        ov = "Hugging Face 热门开源权重模型，支持本地推理部署与二次微调。"
+        ov = "Hugging Face 开源权重模型，支持本地推理部署与微调。"
 
     return StructuredContext(
         deep_text=fallback_clean[:1200] or ov,
@@ -1237,8 +1242,8 @@ class DeepContentEnricher:
                 if found is not None:
                     src_url, readme_ctx = found
 
-            # Prefer native Chinese GitHub description when rich; only fall back to README if weak
-            is_short_slogan = len(lead_overview) < 26 or (
+            # Prefer native Chinese GitHub description when rich; replace short marketing slogans
+            is_short_slogan = len(lead_overview) < 38 or (
                 len(fallback_clean) < 42 and lead_cjk < 14
             )
             if lead_cjk >= 14:

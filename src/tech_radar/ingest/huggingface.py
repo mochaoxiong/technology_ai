@@ -19,6 +19,12 @@ from tech_radar.ingest.base import (
 from tech_radar.models import EntityType, Platform, RawRecord, SourceResult, SourceStatus
 
 _ARXIV_VER_RE = re.compile(r"^([0-9]+\.[0-9]+|[a-z\-]+/[0-9]+)(?:v(\d+))?$", re.I)
+_HF_NSFW_TAGS = frozenset({"not-for-all-audiences", "nsfw"})
+_HF_NSFW_TEXT_RE = re.compile(
+    r"(?:doggystyle|cum4|cumshot|blowjob|porn|hentai|erotic|onlyfans|"
+    r"\b(?:nsfw|nude|boobs|milf|slut|xxx|fap|fuck)\b)",
+    re.IGNORECASE,
+)
 
 
 def split_arxiv_id(raw_id: str | None) -> tuple[str | None, int | None]:
@@ -234,6 +240,12 @@ class _BaseHuggingFaceArtifactCollector(SourceCollector):
                 continue
             created_at = parse_iso_utc(item.get("createdAt"))
             raw_tags = [str(t) for t in (item.get("tags") or []) if isinstance(t, str)]
+            low_raw_tags = {t.strip().lower() for t in raw_tags}
+            if (low_raw_tags & _HF_NSFW_TAGS) or _HF_NSFW_TEXT_RE.search(artifact_id):
+                continue
+            if self.entity_type == EntityType.SPACE:
+                # Gradio 5 auto-injects 'mcp-server' on every Space regardless of topic
+                raw_tags = [t for t in raw_tags if t.strip().lower() != "mcp-server"]
             # Prioritize lineage / paper tags so base_model:* and arxiv:* are never truncated
             priority_tags = [
                 t for t in raw_tags if t.startswith(("base_model:", "arxiv:"))
