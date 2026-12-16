@@ -71,14 +71,66 @@
     return String(Math.round(n));
   }
 
+  const SOURCE_DISPLAY_NAMES = {
+    github_trending: "GitHub 趋势榜",
+    github_rising: "GitHub 增长榜",
+    huggingface_models: "Hugging Face 模型",
+    huggingface_papers: "Hugging Face 论文",
+    huggingface_spaces: "Hugging Face Space",
+    hackernews: "Hacker News",
+    discourse_forums: "官方技术论坛 (Discourse)",
+    v2ex_hot: "V2EX 技术节点",
+    lobsters: "Lobsters 社区",
+    devto: "DEV.to 社区",
+    arxiv: "arXiv 论文",
+    rss_feeds: "35 路工程博客与发版",
+    reddit: "Reddit 社区",
+    external_hotlist: "扩展热榜接口",
+    x: "X / Twitter"
+  };
+
+  const STATUS_DISPLAY_NAMES = {
+    ok: "正常",
+    partial: "部分成功",
+    disabled: "未启用",
+    error: "异常",
+    rate_limited: "限流",
+    ok_empty: "无更新"
+  };
+
+  function formatDurationSec(ms) {
+    const n = Number(ms);
+    if (!Number.isFinite(n) || n <= 0) return "--";
+    if (n < 1000) return `${Math.round(n)}ms`;
+    return `${(n / 1000).toFixed(1)}s`;
+  }
+
+  function cleanSourceMessage(sr) {
+    const msg = String((sr && sr.message) || "");
+    if (sr && sr.status === "disabled") return "可选扩展源（当前未启用）";
+    if (/REDDIT_CLIENT_ID|X_BEARER_TOKEN|external_hotlist\.endpoints/i.test(msg)) {
+      return "可选扩展源（当前未启用）";
+    }
+    return msg || "--";
+  }
+
   function formatPrimaryRowMetric(ent, bkey, entry) {
     const m = (ent && ent.metrics) || {};
     const badge = (entry && entry.basis_badge) || "";
     if (bkey === "rising" || badge.includes("/天")) {
       const rate = ent && ent.velocity && ent.velocity.net_rate_per_day;
+      const metricName = (ent && ent.velocity && ent.velocity.metric_name) || "";
+      let unit = "★/天";
+      if (metricName === "likes" || ent.entity_type === "model" || ent.entity_type === "space") {
+        unit = "♥/天";
+      } else if (metricName === "upvotes" || ent.entity_type === "paper") {
+        unit = "▲/天";
+      } else if (metricName === "points" || ent.entity_type === "discussion") {
+        unit = "热度/天";
+      }
       if (Number.isFinite(rate) && rate > 0) {
         const rounded = rate >= 100 ? Math.round(rate).toLocaleString() : rate.toFixed(1);
-        return { text: `+${rounded}/天`, isVelocity: true };
+        return { text: `+${rounded} ${unit}`, isVelocity: true };
       }
       const cleanBadge = badge.replace(/\s*\([^)]*\)\s*/g, "").trim();
       return { text: cleanBadge || badge, isVelocity: true };
@@ -99,7 +151,14 @@
     if (m.points !== undefined && m.points > 0) {
       return { text: `${Math.round(m.points)} 热度`, isVelocity: false };
     }
-    return { text: badge.replace(/\s*\([^)]*\)\s*/g, "").trim(), isVelocity: false };
+    const cleanFallback = badge
+      .replace(/\s*\([^)]*\)\s*/g, "")
+      .replace(/E1_research_paper/g, "前沿论文")
+      .replace(/E2_early_breakout/g, "早期新星")
+      .replace(/E3_lab_frontier/g, "实验室前沿")
+      .replace(/,\s*/g, " · ")
+      .trim();
+    return { text: cleanFallback, isVelocity: false };
   }
 
   function formatReleaseOptionLabel(r, dateCounts) {
@@ -889,37 +948,95 @@
       return true;
     });
 
-    const latestEnts = pool
-      .filter((e) => {
-        if (!e.event_at_utc) return false;
-        const ts = new Date(e.event_at_utc).getTime();
-        return ts >= latestLowMs && ts <= latestHighMs;
-      })
-      .sort((a, b) => {
-        const td = new Date(b.event_at_utc).getTime() - new Date(a.event_at_utc).getTime();
-        return td !== 0 ? td : (b.hotness_score || 0) - (a.hotness_score || 0);
-      });
+    const hfCloneFamilyKey = (e) => {
+      if (!e) return null;
+      if (e.entity_type === "model") {
+        if (e.base_model && e.base_model_relation === "quantized") {
+          return `hf:${String(e.base_model).trim().toLowerCase()}`;
+        }
+        const rawSlug = String(e.title || "").trim().toLowerCase();
+        const namePart = rawSlug.includes("/") ? rawSlug.split("/").slice(1).join("/") : rawSlug;
+        const stripped = namePart
+          .replace(/[-_](?:gguf|fp8|fp4|nvfp4|awq|gptq|exl[23]|mlx|bnb|int4|int8|q[2-8]_[a-z0-9_]+|uncensored|abliterated|obliterated|heretic[-a-z0-9]*|gsq[-a-z0-9]*|rco[-a-z0-9]*|cloudroom|lookatmyquant[-0-9.a-z]*|strata|basalt|unbound|comfy|distilled)\b.*$/i, "")
+          .replace(/[-_]+$/, "");
+        if (stripped && stripped !== namePart) return `hf-base:${stripped}`;
+        return `hf-base:${namePart}`;
+      }
+      return null;
+    };
 
-    const risingEnts = pool
-      .filter((e) => e.velocity && (e.velocity.status === "measured_positive" || e.velocity.status === "source_period_positive") && e.velocity.velocity_score !== null)
-      .sort((a, b) => {
-        const vd = (b.velocity.velocity_score || 0) - (a.velocity.velocity_score || 0);
-        return vd !== 0 ? vd : ((b.velocity.net_rate_per_day || 0) - (a.velocity.net_rate_per_day || 0));
-      });
+    const dedupEntitiesForChannel = (list) => {
+      const seenHfFam = new Set();
+      const seenMirrorSlug = new Set();
+      const kept = [];
+      // Prefer canonical (non-quantized / parent with variant_count) before clones
+      const ordered = list.slice();
+      for (const e of ordered) {
+        const fam = hfCloneFamilyKey(e);
+        if (fam) {
+          if (seenHfFam.has(fam)) continue;
+          seenHfFam.add(fam);
+        }
+        const normTitle = String(e.title || "").trim().toLowerCase();
+        if ((e.entity_type === "repo" || e.entity_type === "model") && normTitle.includes("/")) {
+          if (seenMirrorSlug.has(normTitle)) continue;
+          seenMirrorSlug.add(normTitle);
+        }
+        kept.push(e);
+      }
+      return kept;
+    };
 
-    const hotEnts = pool
-      .filter((e) => new Date(e.activity_at_utc).getTime() >= hotLowMs && (e.hotness_score || 0) > 0)
-      .sort((a, b) => {
-        const hd = (b.hotness_score || 0) - (a.hotness_score || 0);
-        return hd !== 0 ? hd : (b.resonance_count || 1) - (a.resonance_count || 1);
-      });
+    const isDomainChannel = activeChannel && activeChannel !== "all" && activeChannel !== "__bookmarks__";
+    const domainBoost = (e) => (isDomainChannel && e.primary_domain === activeChannel ? 1 : 0);
 
-    const futureEnts = pool
-      .filter((e) => Array.isArray(e.frontier_reasons) && e.frontier_reasons.length > 0)
-      .sort((a, b) => {
-        const fd = (b.frontier_score || 0) - (a.frontier_score || 0);
-        return fd !== 0 ? fd : (b.hotness_score || 0) - (a.hotness_score || 0);
-      });
+    const latestEnts = dedupEntitiesForChannel(
+      pool
+        .filter((e) => {
+          if (!e.event_at_utc) return false;
+          const ts = new Date(e.event_at_utc).getTime();
+          return ts >= latestLowMs && ts <= latestHighMs;
+        })
+        .sort((a, b) => {
+          const td = new Date(b.event_at_utc).getTime() - new Date(a.event_at_utc).getTime();
+          return td !== 0 ? td : (b.hotness_score || 0) - (a.hotness_score || 0);
+        })
+    );
+
+    const risingEnts = dedupEntitiesForChannel(
+      pool
+        .filter((e) => e.velocity && (e.velocity.status === "measured_positive" || e.velocity.status === "source_period_positive") && e.velocity.velocity_score !== null)
+        .sort((a, b) => {
+          const pb = domainBoost(b) - domainBoost(a);
+          if (pb !== 0) return pb;
+          const vd = (b.velocity.velocity_score || 0) - (a.velocity.velocity_score || 0);
+          return vd !== 0 ? vd : ((b.velocity.net_rate_per_day || 0) - (a.velocity.net_rate_per_day || 0));
+        })
+    );
+
+    const hotEnts = dedupEntitiesForChannel(
+      pool
+        .filter((e) => new Date(e.activity_at_utc).getTime() >= hotLowMs && (e.hotness_score || 0) > 0)
+        .sort((a, b) => {
+          const pb = domainBoost(b) - domainBoost(a);
+          if (pb !== 0) return pb;
+          const canonDiff = ((b.base_model_relation === "quantized" ? 0 : 1) - (a.base_model_relation === "quantized" ? 0 : 1));
+          if (canonDiff !== 0 && Math.abs((b.hotness_score || 0) - (a.hotness_score || 0)) < 10) return canonDiff;
+          const hd = (b.hotness_score || 0) - (a.hotness_score || 0);
+          return hd !== 0 ? hd : (b.resonance_count || 1) - (a.resonance_count || 1);
+        })
+    );
+
+    const futureEnts = dedupEntitiesForChannel(
+      pool
+        .filter((e) => Array.isArray(e.frontier_reasons) && e.frontier_reasons.length > 0)
+        .sort((a, b) => {
+          const pb = domainBoost(b) - domainBoost(a);
+          if (pb !== 0) return pb;
+          const fd = (b.frontier_score || 0) - (a.frontier_score || 0);
+          return fd !== 0 ? fd : (b.hotness_score || 0) - (a.hotness_score || 0);
+        })
+    );
 
     const rawBoards = {
       latest: latestEnts.map((e, i) => ({
@@ -984,7 +1101,7 @@
     }
     matched.forEach((dkey) => {
       const dm = domainMetaMap.get(dkey);
-      container.appendChild(createEl(doc, "span", "pill pill-accent", dm ? dm.display_name : dkey));
+      container.appendChild(createEl(doc, "span", "pill pill-subtle", shortDomainLabel(dkey, dm ? dm.display_name : dkey)));
     });
   }
 
@@ -1136,11 +1253,18 @@
       }
     }
     const grid = createEl(doc, "div", "drawer-meta-grid");
+    const cleanVelLbl = (ent.velocity && ent.velocity.display_label && !/unknown/i.test(ent.velocity.display_label))
+      ? ent.velocity.display_label
+      : "暂无跨日增速";
+    const langLicBits = [
+      ent.language || "",
+      (ent.license_name && ent.license_name.toUpperCase() !== "NOASSERTION") ? ent.license_name : ""
+    ].filter(Boolean);
     const statItems = [
-      ["热度 / 优先级", `${ent.hotness_score} / ${TIER_LABELS[ent.signal_tier] || ent.signal_tier}`],
-      ["增速实测", ent.velocity ? ent.velocity.display_label : "unknown"],
-      ["主力语言 / 协议", `${ent.language || "--"} · ${ent.license_name || "--"}`],
-      ["首次发布 (UTC)", ent.published_at_utc ? formatUtcShort(ent.published_at_utc) : "未提供（非最新发布）"]
+      ["热度 / 级别", `${ent.hotness_score} · ${TIER_LABELS[ent.signal_tier] || ent.signal_tier}`],
+      ["近期增速", cleanVelLbl],
+      ["语言 / 协议", langLicBits.length ? langLicBits.join(" · ") : "--"],
+      ["首次发布", ent.published_at_utc ? formatUtcShort(ent.published_at_utc) : "未标注"]
     ];
     if (opts.rankDiff) {
       const rd = opts.rankDiff;
@@ -1156,7 +1280,7 @@
         diffText += `持平（原 #${rd.prevRank}）`;
       }
       if (typeof rd.starsDelta === "number" && rd.starsDelta !== 0) {
-        diffText += ` · ★ ${rd.starsDelta > 0 ? "+" : ""}${rd.starsDelta}`;
+        diffText += ` · ★ ${rd.starsDelta > 0 ? "+" : ""}${Math.round(rd.starsDelta).toLocaleString()}`;
       }
       statItems.push(["周期排名变化", diffText]);
     }
@@ -1559,12 +1683,18 @@
       }
     }
 
+    const boardsHeadSec = doc.getElementById("boards-page-head");
+    if (boardsHeadSec) {
+      if (activeTab === "boards") boardsHeadSec.classList.remove("hidden");
+      else boardsHeadSec.classList.add("hidden");
+    }
+
     const cmpBarEl = doc.getElementById("compare-summary-bar");
     if (cmpBarEl) {
       cmpBarEl.replaceChildren();
       const targetBoardKey = boardView === "overview" ? "rising" : boardView;
       const activeDiffMap = diffByBoard[targetBoardKey];
-      if (!compareBundle || !activeDiffMap) {
+      if (!compareBundle || !activeDiffMap || activeChannel === "__bookmarks__") {
         cmpBarEl.classList.add("hidden");
       } else {
         cmpBarEl.classList.remove("hidden");
@@ -1582,6 +1712,30 @@
         cmpBarEl.appendChild(createEl(doc, "span", "cmp-num-new", `新 ${newCnt}`));
         cmpBarEl.appendChild(createEl(doc, "span", "cmp-num-up", `升 ${upCnt}`));
         cmpBarEl.appendChild(createEl(doc, "span", "cmp-num-down", `降 ${downCnt}`));
+      }
+    }
+
+    const chHintEl = doc.getElementById("channel-board-hint");
+    if (chHintEl) {
+      chHintEl.replaceChildren();
+      const boardNameMap = { rising: "增长最快", hot: "最热门", latest: "最新发布", future: "前沿论文与新星" };
+      const curList = boardView !== "overview" ? (channelBoards[boardView] || []) : [];
+      const otherBoards = ["hot", "latest", "future", "rising"]
+        .filter((k) => k !== boardView && (channelBoards[k] || []).length > curList.length);
+      if (activeChannel !== "all" && activeChannel !== "__bookmarks__" && boardView !== "overview" && curList.length <= 3 && otherBoards.length > 0) {
+        const chLabel = shortDomainLabel(activeChannel, activeDom ? activeDom.display_name : activeChannel);
+        chHintEl.appendChild(createEl(doc, "span", "", `「${chLabel}」在「${boardNameMap[boardView] || boardView}」有 ${curList.length} 条，切换到其他榜单查看更多：`));
+        otherBoards.forEach((k) => {
+          const btn = createEl(doc, "button", "btn-subtle", `${boardNameMap[k]} (${channelBoards[k].length})`);
+          btn.type = "button";
+          btn.addEventListener("click", () => {
+            if (currentState.onSelectBoardView) currentState.onSelectBoardView(k);
+          });
+          chHintEl.appendChild(btn);
+        });
+        chHintEl.classList.remove("hidden");
+      } else {
+        chHintEl.classList.add("hidden");
       }
     }
 
@@ -1666,7 +1820,7 @@
         const rankDiff = bDiffMap ? bDiffMap.get(ent.entity_id) || null : null;
         const isRead = Boolean(readIdsSet && readIdsSet.has(ent.entity_id));
         const rowKey = `${bkey}:${ent.entity_id}`;
-        const isExpanded = expandAllFlag || Boolean(expandedSet && expandedSet.has(rowKey));
+        const isExpanded = boardView !== "overview" && (expandAllFlag || Boolean(expandedSet && expandedSet.has(rowKey)));
         const li = createEl(
           doc,
           "li",
@@ -1918,29 +2072,30 @@
       healthBody.replaceChildren();
       (bundle.source_runs || []).forEach((sr) => {
         const tr = createEl(doc, "tr");
-        tr.appendChild(createEl(doc, "td", "", sr.source_name));
-        tr.appendChild(createEl(doc, "td", "", sr.platform));
+        tr.appendChild(createEl(doc, "td", "", SOURCE_DISPLAY_NAMES[sr.source_name] || sr.source_name));
+        tr.appendChild(createEl(doc, "td", "", PLATFORM_NAMES[sr.platform] || sr.platform));
         const stTd = createEl(doc, "td");
         const stCls = sr.status === "ok" ? "pill-ok" : (sr.status === "disabled" ? "pill-neutral" : (sr.status === "partial" ? "pill-warn" : "pill-danger"));
-        stTd.appendChild(createEl(doc, "span", `pill ${stCls}`, sr.status));
+        stTd.appendChild(createEl(doc, "span", `pill ${stCls}`, STATUS_DISPLAY_NAMES[sr.status] || sr.status));
         tr.appendChild(stTd);
-        tr.appendChild(createEl(doc, "td", "", String(sr.fetched_count)));
-        tr.appendChild(createEl(doc, "td", "", String(sr.duration_ms)));
-        tr.appendChild(createEl(doc, "td", "", sr.message || "--"));
+        tr.appendChild(createEl(doc, "td", "nowrap-cell", sr.status === "disabled" ? "--" : String(sr.fetched_count)));
+        tr.appendChild(createEl(doc, "td", "nowrap-cell", formatDurationSec(sr.duration_ms)));
+        tr.appendChild(createEl(doc, "td", "", cleanSourceMessage(sr)));
         healthBody.appendChild(tr);
       });
       if (bundle.llm_telemetry) {
         const lt = bundle.llm_telemetry;
         const tr = createEl(doc, "tr");
-        tr.appendChild(createEl(doc, "td", "", "content_and_llm"));
-        tr.appendChild(createEl(doc, "td", "", lt.provider || "builtin"));
+        tr.appendChild(createEl(doc, "td", "", "正文提取与中文翻译"));
+        tr.appendChild(createEl(doc, "td", "", "本地内置"));
         const stTd = createEl(doc, "td");
-        const stCls = lt.status === "ok" ? "pill-ok" : (lt.status === "disabled" ? "pill-neutral" : (lt.status === "partial" ? "pill-warn" : "pill-danger"));
-        stTd.appendChild(createEl(doc, "span", `pill ${stCls}`, lt.status));
+        const isOk = lt.status === "ok" || (lt.translated_count || 0) > 0;
+        const stCls = isOk ? "pill-ok" : (lt.status === "disabled" ? "pill-neutral" : "pill-warn");
+        stTd.appendChild(createEl(doc, "span", `pill ${stCls}`, isOk ? "正常" : (STATUS_DISPLAY_NAMES[lt.status] || lt.status)));
         tr.appendChild(stTd);
-        tr.appendChild(createEl(doc, "td", "", `${lt.enriched_count || 0} / 译${lt.translated_count || 0}`));
-        tr.appendChild(createEl(doc, "td", "", `正文${lt.deep_context_fetched || 0}`));
-        tr.appendChild(createEl(doc, "td", "", lt.message || "--"));
+        tr.appendChild(createEl(doc, "td", "nowrap-cell", `正文 ${lt.deep_context_fetched || 0} / 译 ${lt.translated_count || 0}`));
+        tr.appendChild(createEl(doc, "td", "nowrap-cell", "--"));
+        tr.appendChild(createEl(doc, "td", "", lt.provider && lt.provider !== "disabled" ? `已启用 ${lt.provider} 摘要增强` : "零费用免费直译 + 本地缓存（无需配置 AI Key）"));
         healthBody.appendChild(tr);
       }
     }
@@ -1997,15 +2152,15 @@
         titleTd.appendChild(createEl(doc, "div", "signal-orig-title", rowTitle.orig));
       }
       const subDesc = trimSentence(pickStructuredSummary(ent).overview, 110);
-      if (subDesc) {
+      if (subDesc && subDesc.trim().toLowerCase() !== String(rowTitle.primary || "").trim().toLowerCase()) {
         titleTd.appendChild(createEl(doc, "div", "explorer-sub-desc", subDesc));
       }
       tr.appendChild(titleTd);
 
       const chTd = createEl(doc, "td");
       const wrap = createEl(doc, "div", "signal-meta-left");
-      appendChannelTagPills(doc, wrap, ent, domainMetaMap, 3);
-      if ((ent.manufacturing_score || 0) >= 30) {
+      appendChannelTagPills(doc, wrap, ent, domainMetaMap, 2);
+      if ((ent.manufacturing_score || 0) >= 30 && !(ent.matched_domains || []).includes("manufacturing_physical_ai")) {
         wrap.appendChild(createEl(doc, "span", "pill pill-ok", `制造 ${ent.manufacturing_score}`));
       }
       chTd.appendChild(wrap);
@@ -2014,9 +2169,13 @@
       const tierCell = createEl(doc, "td", "nowrap-cell", TIER_LABELS[ent.signal_tier] || ent.signal_tier);
       tr.appendChild(tierCell);
       tr.appendChild(createEl(doc, "td", "nowrap-cell", String(ent.hotness_score)));
-      tr.appendChild(createEl(doc, "td", "", ent.velocity ? ent.velocity.display_label : "unknown"));
-      const platLabels = (ent.platforms || []).map((p) => PLATFORM_NAMES[p] || p).join(", ");
-      tr.appendChild(createEl(doc, "td", "", `${platLabels} (×${ent.resonance_count})`));
+      const rawVel = ent.velocity ? ent.velocity.display_label : "";
+      const cleanVel = rawVel && !/unknown|待积累/i.test(rawVel)
+        ? rawVel.replace(/\s*\([^)]*\)\s*/g, "")
+        : "--";
+      tr.appendChild(createEl(doc, "td", "nowrap-cell", cleanVel));
+      const platLabels = (ent.platforms || []).map((p) => PLATFORM_NAMES[p] || p).join(" / ");
+      tr.appendChild(createEl(doc, "td", "", (ent.resonance_count || 1) >= 2 ? `${platLabels} ×${ent.resonance_count}` : platLabels));
       tr.addEventListener("click", () => openDrawer && openDrawer(ent));
       tbody.appendChild(tr);
     });

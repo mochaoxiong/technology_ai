@@ -45,7 +45,7 @@
       <div id="degraded-banner" class="alert-banner hidden" role="alert"></div>
       <div id="error-banner" class="alert-banner alert-danger hidden" role="alert"></div>
 
-      <section class="page-head">
+      <section id="boards-page-head" class="page-head">
         <div class="page-head-row">
           <div class="page-title-group">
             <h2 id="brief-headline" class="page-title">全部趋势</h2>
@@ -53,7 +53,7 @@
             <span id="boards-channel-summary" class="page-meta-text">加载中…</span>
             <span id="compare-summary-bar" class="compare-inline-bar hidden" aria-live="polite"></span>
           </div>
-          <div class="page-head-actions">
+          <div id="boards-head-actions" class="page-head-actions">
             <button id="btn-toggle-brief" class="btn-subtle" type="button" aria-expanded="false" aria-controls="brief-details">今日速览 ▾</button>
             <button id="btn-expand-all" class="btn-subtle" type="button" aria-pressed="false" title="切换当前列表全部展开或收起">展开全部</button>
             <details id="more-tools-menu" class="more-tools-menu">
@@ -136,7 +136,7 @@
             <button class="seg-btn" data-board-view="hot" type="button">最热门</button>
             <button class="seg-btn" data-board-view="latest" type="button">最新发布</button>
             <button class="seg-btn" data-board-view="future" type="button">前沿论文与新星</button>
-            <button class="seg-btn seg-btn-muted" data-board-view="overview" type="button">四榜并排</button>
+            <button class="seg-btn seg-btn-muted" data-board-view="overview" type="button">四榜总览</button>
           </div>
 
           <div class="board-filters">
@@ -219,6 +219,7 @@
           </div>
         </div>
 
+        <div id="channel-board-hint" class="channel-board-hint hidden"></div>
         <div id="boards-grid" class="boards-grid mode-single">
           <article class="board-col active-board" data-board="rising">
             <div class="board-head">
@@ -277,7 +278,7 @@
         <div class="surface-block explorer-card">
           <div class="explorer-controls">
             <input id="search-input" class="text-input" type="search" placeholder="搜索标题、简介或标签…" />
-            <select id="filter-domain" class="select-input">
+            <select id="filter-domain" class="select-input hidden" aria-hidden="true">
               <option value="all">全部领域</option>
             </select>
             <select id="filter-tier" class="select-input">
@@ -318,15 +319,15 @@
             </select>
           </div>
           <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table explorer-table">
               <thead>
                 <tr>
-                  <th>项目 / 简介</th>
-                  <th>领域</th>
-                  <th>级别</th>
-                  <th>热度</th>
-                  <th>增速</th>
-                  <th>来源</th>
+                  <th class="col-exp-title">项目 / 简介</th>
+                  <th class="col-exp-domain">领域</th>
+                  <th class="col-exp-tier">级别</th>
+                  <th class="col-exp-hot">热度</th>
+                  <th class="col-exp-vel">增速</th>
+                  <th class="col-exp-src">来源</th>
                 </tr>
               </thead>
               <tbody id="explorer-tbody"></tbody>
@@ -347,7 +348,7 @@
                   <th>平台</th>
                   <th>状态</th>
                   <th>采集数</th>
-                  <th>耗时 (ms)</th>
+                  <th>耗时</th>
                   <th>说明</th>
                 </tr>
               </thead>

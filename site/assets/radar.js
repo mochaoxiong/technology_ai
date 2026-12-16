@@ -3,18 +3,31 @@
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const QUADRANTS = [
-    { key: "rising", label: "增长最快 Rising", shortLabel: "增长最快 Rising", color: "#059669" },
-    { key: "future", label: "未来前沿 Future", shortLabel: "未来前沿 Future", color: "#7c3aed" },
-    { key: "latest", label: "最新发布 Latest", shortLabel: "最新发布 Latest", color: "#2563eb" },
-    { key: "hot", label: "当前最火 Hot", shortLabel: "当前最火 Hot", color: "#d97706" }
+    { key: "rising", label: "增长最快", shortLabel: "增长最快", color: "#059669" },
+    { key: "future", label: "前沿与新星", shortLabel: "前沿与新星", color: "#7c3aed" },
+    { key: "latest", label: "最新发布", shortLabel: "最新发布", color: "#2563eb" },
+    { key: "hot", label: "最热门", shortLabel: "最热门", color: "#d97706" }
   ];
   const RING_ORDER = ["deep_eval", "track", "watch", "horizon"];
   const RING_LABELS = {
-    deep_eval: "重点评估 Deep-Eval",
-    track: "持续跟踪 Track",
-    watch: "早期观察 Watch",
-    horizon: "远期风向 Horizon"
+    deep_eval: "重点评估",
+    track: "持续跟踪",
+    watch: "早期观察",
+    horizon: "远期风向"
   };
+
+  function getDisplayTitle(ent) {
+    if (!ent) return "";
+    if (ent.llm && ent.llm.zh_title && ent.llm.zh_title.trim()) return ent.llm.zh_title.trim();
+    if (
+      ["paper", "article", "discussion"].includes(ent.entity_type)
+      && ent.zh_title
+      && ent.zh_title.trim()
+    ) {
+      return ent.zh_title.trim();
+    }
+    return ent.title || "";
+  }
 
   function svgEl(doc, tag, attrs) {
     const el = doc.createElementNS(SVG_NS, tag);
@@ -75,10 +88,10 @@
         "stroke-dasharray": i === 3 ? "4 4" : "none"
       }));
       const lbl = svgEl(doc, "text", {
-        x: cx + 6,
-        y: cy - r + 15,
+        x: cx + 8,
+        y: cy - r + 18,
         fill: "var(--muted)",
-        "font-size": 11,
+        "font-size": 13,
         "font-weight": 600
       });
       lbl.textContent = RING_LABELS[RING_ORDER[i]];
@@ -104,7 +117,7 @@
         x: lx.toFixed(1),
         y: ly.toFixed(1),
         fill: q.color,
-        "font-size": 13.5,
+        "font-size": 15,
         "font-weight": 700,
         "text-anchor": "middle"
       });
@@ -177,7 +190,7 @@
         }
         placed.push({ x: px, y: py, ent });
 
-        const labelTitle = (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title;
+        const labelTitle = getDisplayTitle(ent);
         const g = svgEl(doc, "g", {
           style: "cursor:pointer",
           tabindex: "0",
@@ -290,18 +303,21 @@
         const h4 = doc.createElement("h4");
         h4.style.color = q.color;
         const items = buckets[q.key] || [];
-        h4.textContent = `${q.label} (${items.length})`;
+        const shown = items.slice(0, 8);
+        h4.textContent = items.length > shown.length
+          ? `${q.label}（前 ${shown.length} / 共 ${items.length}）`
+          : `${q.label}（${items.length}）`;
         box.appendChild(h4);
 
         const ul = doc.createElement("div");
         ul.style.display = "flex";
         ul.style.flexDirection = "column";
-        ul.style.gap = "3px";
-        items.slice(0, 6).forEach(({ ent }) => {
+        ul.style.gap = "4px";
+        shown.forEach(({ ent }) => {
           const btn = doc.createElement("button");
           btn.type = "button";
           btn.className = "radar-side-btn";
-          btn.textContent = `${(ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title}`;
+          btn.textContent = getDisplayTitle(ent);
           btn.addEventListener("mouseenter", () => setHighlight(ent.entity_id, true));
           btn.addEventListener("mouseleave", () => setHighlight(ent.entity_id, false));
           btn.addEventListener("click", () => onSelectEntity && onSelectEntity(ent));
