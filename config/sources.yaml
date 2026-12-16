@@ -3,13 +3,15 @@ github_trending:
   since:
     - daily
     - weekly
+    - monthly
   languages:
     - ""
     - python
     - rust
     - cpp
     - typescript
-  deadline_seconds: 45
+    - go
+  deadline_seconds: 50
   max_items_per_query: 25
 
 github_rising:
@@ -18,7 +20,7 @@ github_rising:
   min_stars: 30
   per_page: 25
   min_interval_seconds: 1.5
-  deadline_seconds: 55
+  deadline_seconds: 65
   queries:
     - name: agent_ecosystem
       q: '("ai agent" OR "multi-agent" OR mcp OR "coding agent" OR "pydantic-ai" OR a2a)'
@@ -34,6 +36,16 @@ github_rising:
       q: '("industrial vision" OR "defect detection" OR "physical ai" OR modbus OR "opc-ua" OR ros2)'
     - name: desktop_systems_devtools
       q: '(fastapi OR playwright OR "ui automation" OR opentelemetry OR rust OR webview2)'
+    - name: mainstream_ai_agents_llm
+      q: '(llm OR "ai agent" OR mcp OR "coding agent" OR vllm OR sglang)'
+      mode: pushed
+      lookback_days: 7
+      min_stars: 2000
+    - name: mainstream_edge_vision_robotics
+      q: '("llama.cpp" OR ollama OR onnxruntime OR yolo OR ros2 OR anomalib)'
+      mode: pushed
+      lookback_days: 7
+      min_stars: 1500
 
 huggingface_papers:
   enabled: true
@@ -117,10 +129,15 @@ reddit:
   max_items: 40
   deadline_seconds: 30
 
-# Chinese tech community discussion stream (technical nodes allowlist + CJK entity grounding)
+# Chinese tech community discussion stream (hot.json + curated technical nodes)
 v2ex_hot:
   enabled: true
   url: "https://www.v2ex.com/api/topics/hot.json"
+  extra_nodes:
+    - openai
+    - programmer
+    - python
+    - linux
   min_replies: 8
   allowed_nodes:
     - programmer
@@ -144,7 +161,42 @@ v2ex_hot:
     - cpp
     - iot
   max_items: 25
-  deadline_seconds: 15
+  deadline_seconds: 20
+
+# Global official developer forums via zero-key Discourse JSON API (/top.json?period=weekly)
+discourse_forums:
+  enabled: true
+  deadline_seconds: 25
+  max_workers: 4
+  forums:
+    - name: NVIDIA Developer Forums
+      base_url: "https://forums.developer.nvidia.com"
+      period: weekly
+      domain_hint: edge_inference
+      min_likes: 3
+      min_posts: 4
+      max_items: 12
+    - name: ROS Discourse
+      base_url: "https://discourse.ros.org"
+      period: weekly
+      domain_hint: manufacturing_physical_ai
+      min_likes: 3
+      min_posts: 4
+      max_items: 12
+    - name: Hugging Face Discuss
+      base_url: "https://discuss.huggingface.co"
+      period: weekly
+      domain_hint: llm_foundation
+      min_likes: 3
+      min_posts: 4
+      max_items: 12
+    - name: PyTorch Discuss
+      base_url: "https://discuss.pytorch.org"
+      period: weekly
+      domain_hint: ml_dl_core
+      min_likes: 3
+      min_posts: 4
+      max_items: 10
 
 # Optional external aggregators (DailyHotApi / newsnow JSON endpoints, e.g. self-hosted instance)
 external_hotlist:
@@ -187,8 +239,8 @@ rss_feeds:
       url: "https://opencv.org/feed/"
       domain_hint: multimodal_vision
       is_frontier_source: false
-    - name: The Robot Report
-      url: "https://www.therobotreport.com/feed/"
+    - name: IEEE Spectrum Robotics
+      url: "https://spectrum.ieee.org/feeds/topic/robotics.rss"
       domain_hint: manufacturing_physical_ai
       is_frontier_source: true
     - name: IEEE Spectrum AI
@@ -282,6 +334,44 @@ rss_feeds:
     - name: Ruanyifeng Tech Blog
       url: "https://www.ruanyifeng.com/blog/atom.xml"
       domain_hint: null
+      is_frontier_source: false
+    - name: Qwen Official Blog
+      url: "https://qwenlm.github.io/blog/index.xml"
+      domain_hint: llm_foundation
+      is_frontier_source: true
+    - name: Meta Engineering
+      url: "https://engineering.fb.com/feed/"
+      domain_hint: null
+      is_frontier_source: false
+    - name: LWN Systems
+      url: "https://lwn.net/headlines/rss"
+      domain_hint: systems_devtools
+      is_frontier_source: false
+    - name: InfoQ 中文
+      url: "https://www.infoq.cn/feed"
+      domain_hint: null
+      is_frontier_source: false
+      max_entries_override: 10
+    - name: OSChina 开源资讯
+      url: "https://www.oschina.net/news/rss"
+      domain_hint: null
+      is_frontier_source: false
+      max_entries_override: 8
+    - name: Ollama Releases
+      url: "https://github.com/ollama/ollama/releases.atom"
+      domain_hint: edge_inference
+      is_frontier_source: false
+    - name: SGLang Releases
+      url: "https://github.com/sgl-project/sglang/releases.atom"
+      domain_hint: edge_inference
+      is_frontier_source: false
+    - name: Ultralytics YOLO Releases
+      url: "https://github.com/ultralytics/ultralytics/releases.atom"
+      domain_hint: multimodal_vision
+      is_frontier_source: false
+    - name: HF Transformers Releases
+      url: "https://github.com/huggingface/transformers/releases.atom"
+      domain_hint: llm_foundation
       is_frontier_source: false
 
 x:

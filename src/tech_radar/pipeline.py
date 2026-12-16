@@ -44,6 +44,7 @@ from tech_radar.ingest.community import (
     V2exHotCollector,
 )
 from tech_radar.ingest.devto import DevToCollector
+from tech_radar.ingest.discourse import DiscourseForumsCollector
 from tech_radar.ingest.github_rising import GitHubRisingCollector
 from tech_radar.ingest.github_trending import GitHubTrendingCollector
 from tech_radar.ingest.hackernews import HackerNewsCollector
@@ -60,6 +61,7 @@ from tech_radar.models import (
     BoardEntry,
     CanonicalEntity,
     CheckpointEntityMeta,
+    EntityType,
     ExecutiveBrief,
     LlmPresentation,
     LlmTelemetry,
@@ -201,6 +203,7 @@ def build_default_collectors(cfg: AppConfig, fetcher: PublicFetchClient) -> list
             client_secret=cfg.secrets.reddit_client_secret,
         ),
         V2exHotCollector(fetcher, cfg.sources.v2ex_hot),
+        DiscourseForumsCollector(fetcher, cfg.sources.discourse_forums),
         ExternalHotlistCollector(fetcher, cfg.sources.external_hotlist),
         ArxivCollector(fetcher, cfg.sources.arxiv),
         RssFeedsCollector(fetcher, cfg.sources.rss_feeds),
@@ -686,6 +689,7 @@ def run_pipeline(
                 )
 
             zh_excerpt_by_id: dict[str, str] = {}
+            zh_title_by_id: dict[str, str] = {}
             zh_overview_by_id: dict[str, str] = {}
             zh_features_by_id: dict[str, list[str]] = {}
             if do_translate:
@@ -700,6 +704,7 @@ def run_pipeline(
                     )
                     active_translator = ChineseTranslator(owned_trans_fetcher)
                 structured_to_translate: dict[str, tuple[str, list[str]]] = {}
+                titles_to_translate: dict[str, str] = {}
                 for ent in candidates:
                     if ent.entity_id in llm_presentations:
                         continue
@@ -709,6 +714,12 @@ def run_pipeline(
                     feats = features_by_id.get(ent.entity_id) or []
                     if ov or feats:
                         structured_to_translate[ent.entity_id] = (ov, feats)
+                    if ent.entity_type in {
+                        EntityType.PAPER,
+                        EntityType.ARTICLE,
+                        EntityType.DISCUSSION,
+                    } and needs_chinese_translation(ent.title):
+                        titles_to_translate[ent.entity_id] = ent.title
                 try:
                     if structured_to_translate:
                         zh_struct = active_translator.translate_structured_batch(
@@ -725,12 +736,34 @@ def run_pipeline(
                             )
                             if combined:
                                 zh_excerpt_by_id[eid] = trim_sentence(combined, 420)
+                    if titles_to_translate and hasattr(active_translator, "translate_titles_batch"):
+                        zh_title_by_id.update(
+                            active_translator.translate_titles_batch(
+                                titles=titles_to_translate,
+                                store=store,
+                                now_utc=now_utc,
+                                deadline_seconds=25.0,
+                            )
+                        )
                 finally:
                     if owned_trans_fetcher is not None:
                         owned_trans_fetcher.close()
 
             # Zero-network SQLite translation cache & native Chinese pass for remaining entities
             for ent in ident.entities:
+                if (
+                    ent.entity_id not in zh_title_by_id
+                    and ent.entity_type
+                    in {EntityType.PAPER, EntityType.ARTICLE, EntityType.DISCUSSION}
+                    and needs_chinese_translation(ent.title)
+                ):
+                    cached_t = store.get_translation_cache_any(
+                        text_hash_key(ent.title.strip()), _COMPAT_CACHE_LANGS
+                    )
+                    if cached_t:
+                        zh_title_by_id[ent.entity_id] = trim_sentence(
+                            polish_technical_chinese(cached_t), 120
+                        )
                 if ent.entity_id in llm_presentations or ent.entity_id in zh_overview_by_id:
                     continue
                 ov = overview_by_id.get(ent.entity_id, "")
@@ -784,6 +817,7 @@ def run_pipeline(
                 zh_excerpt_by_id=zh_excerpt_by_id,
                 overview_by_id=overview_by_id,
                 features_by_id=features_by_id,
+                zh_title_by_id=zh_title_by_id,
                 zh_overview_by_id=zh_overview_by_id,
                 zh_features_by_id=zh_features_by_id,
                 llm_telemetry=llm_telemetry,

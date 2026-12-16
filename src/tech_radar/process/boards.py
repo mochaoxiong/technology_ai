@@ -299,6 +299,8 @@ def _eligible_global(ent: CanonicalEntity, min_rel: int) -> bool:
             return m.get("points", 0.0) >= 20.0
         if Platform.REDDIT in ent.platforms:
             return m.get("points", 0.0) >= 50.0
+        if Platform.COMMUNITY in ent.platforms:
+            return m.get("points", 0.0) >= 8.0
         return m.get("points", 0.0) >= 60.0
     if (
         ent.entity_type == EntityType.ARTICLE
@@ -352,8 +354,10 @@ def _select_board_candidates(
     *,
     limit: int,
     hf_families: dict[str, str],
+    max_per_rss_author_top: int | None = None,
+    max_per_rss_author_total: int | None = None,
 ) -> list[CanonicalEntity]:
-    """Fold bound discussions, deduplicate near-duplicate articles, and cap HF packaging clones."""
+    """Fold bound discussions, deduplicate articles, cap HF clones & single-blog floods."""
     cand_ids = {e.entity_id for e in sorted_cands}
     # If canonical HF parent model is present in candidate pool, track it so clones don't win first
     canonical_present_fams: set[str] = {
@@ -365,6 +369,7 @@ def _select_board_candidates(
     selected_ids: set[str] = set()
     used_hf_fams: set[str] = set()
     used_adapter_bases: set[str] = set()
+    rss_author_counts: dict[str, int] = {}
 
     for e in sorted_cands:
         if e.entity_type == EntityType.DISCUSSION and any(
@@ -376,6 +381,22 @@ def _select_board_candidates(
             and any(dup_id in selected_ids for dup_id in e.near_duplicate_ids)
         ):
             continue
+        if (
+            e.entity_type == EntityType.ARTICLE
+            and Platform.RSS in e.platforms
+            and e.authors
+            and (max_per_rss_author_top is not None or max_per_rss_author_total is not None)
+        ):
+            src_key = e.authors[0].strip().lower()
+            cur_cnt = rss_author_counts.get(src_key, 0)
+            if (
+                max_per_rss_author_top is not None
+                and len(selected) < 25
+                and cur_cnt >= max_per_rss_author_top
+            ):
+                continue
+            if max_per_rss_author_total is not None and cur_cnt >= max_per_rss_author_total:
+                continue
         if e.base_model_relation == "adapter" and e.base_model:
             ab_key = e.base_model.strip().lower()
             if ab_key in used_adapter_bases:
@@ -391,6 +412,9 @@ def _select_board_candidates(
             used_hf_fams.add(fam_key)
         selected.append(e)
         selected_ids.add(e.entity_id)
+        if e.entity_type == EntityType.ARTICLE and Platform.RSS in e.platforms and e.authors:
+            src_key = e.authors[0].strip().lower()
+            rss_author_counts[src_key] = rss_author_counts.get(src_key, 0) + 1
         if len(selected) >= limit:
             break
     return selected
@@ -428,7 +452,11 @@ def build_boards_and_tiers(
         )
     )
     latest_picked = _select_board_candidates(
-        latest_cands, limit=b.board_size, hf_families=hf_families
+        latest_cands,
+        limit=b.board_size,
+        hf_families=hf_families,
+        max_per_rss_author_top=2,
+        max_per_rss_author_total=5,
     )
     latest_board = [
         BoardEntry(
@@ -544,13 +572,20 @@ def build_boards_and_tiers(
         if ent.is_excluded:
             ent.signal_tier = SignalTier.WATCH
             continue
+        is_high_momentum_core = (
+            ent.domain_relevance >= 30
+            and ent.entity_type in {EntityType.REPO, EntityType.MODEL, EntityType.PAPER}
+            and ((vscore >= 76.0 and ent.hotness_score >= 55.0) or ent.hotness_score >= 76.0)
+        )
         if (
             (
-                ent.domain_relevance >= 40
-                and (ent.manufacturing_score >= 45 or ent.resonance_count >= 2)
+                ent.domain_relevance >= 35
+                and (ent.manufacturing_score >= 50 or ent.resonance_count >= 2)
+                and (ent.hotness_score >= 45.0 or vscore >= 45.0)
             )
-            or (ent.resonance_count >= 2 and (ent.hotness_score >= 45.0 or vscore >= 45.0))
-        ) and (ent.hotness_score >= 45.0 or vscore >= 45.0):
+            or (ent.resonance_count >= 2 and (ent.hotness_score >= 52.0 or vscore >= 52.0))
+            or is_high_momentum_core
+        ):
             ent.signal_tier = SignalTier.DEEP_EVAL
         elif (
             ent.entity_id in future_ids

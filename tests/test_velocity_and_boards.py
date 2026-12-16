@@ -794,3 +794,105 @@ def test_hf_packaging_collapse_discussion_folding_and_spam_filter() -> None:
     # Side hustle excluded
     assert side_hustle.is_excluded is True
     assert "repo:ghid:9950" not in hot_ids
+
+
+def test_v3_taxonomy_boundaries_nsfw_block_latest_cap_and_non_parrot_brief() -> None:
+    from tech_radar.models import SignalTier
+    from tech_radar.process.presenter import (
+        build_deterministic_brief,
+        build_deterministic_engineering_takeaway,
+    )
+
+    cfg = load_app_config(Path("config"))
+    classifier = DomainClassifier(cfg.domains)
+
+    # 1. DeepSeek-V4.1-Flash with incidental image-text-to-text tag stays llm_foundation
+    deepseek_model = CanonicalEntity(
+        entity_id="model:hf:deepseek-ai/deepseek-v4.1-flash",
+        entity_type=EntityType.MODEL,
+        canonical_url="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
+        title="deepseek-ai/DeepSeek-V4.1-Flash",
+        description="Task: image-text-to-text | Library: transformers | Open-weight reasoning LLM",
+        tags=["image-text-to-text", "text-generation", "deepseek", "open-weight"],
+        created_at_utc=AS_OF - timedelta(hours=10),
+        published_at_utc=AS_OF - timedelta(hours=10),
+        event_at_utc=AS_OF - timedelta(hours=10),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HUGGINGFACE],
+        metrics={"likes": 1200.0},
+    )
+    # 2. NousResearch/hermes-agent grounds into ai_agent cleanly
+    hermes_repo = _repo(
+        "repo:ghid:8810",
+        "NousResearch/hermes-agent",
+        "Autonomous personal coding assistant with persistent memory",
+        stars=45_000.0,
+        created_at=AS_OF - timedelta(days=30),
+        stars_24h=950.0,
+    )
+    # 3. Adult/NSFW spam repo is strictly excluded even with huge velocity
+    nsfw_repo = _repo(
+        "repo:ghid:8811",
+        "spam/adult-hub",
+        "成人内容 porn aggregator and NSFW collection",
+        stars=8_000.0,
+        created_at=AS_OF - timedelta(hours=5),
+        stars_24h=800.0,
+    )
+    # 4. 5 fresh articles from same RSS author -> Latest top 25 caps at <= 2
+    aws_articles = [
+        CanonicalEntity(
+            entity_id=f"article:url:aws-{i}",
+            entity_type=EntityType.ARTICLE,
+            canonical_url=f"https://aws.amazon.com/blogs/ml/post-{i}",
+            title=f"Scaling LLM Inference with Bedrock Pattern {i}",
+            zh_title=f"使用 Bedrock 扩展大模型推理模式 {i}",
+            description="High-throughput inference serving benchmark on GPUs",
+            authors=["AWS ML Blog"],
+            published_at_utc=AS_OF - timedelta(hours=i + 1),
+            event_at_utc=AS_OF - timedelta(hours=i + 1),
+            activity_at_utc=AS_OF,
+            last_seen_utc=AS_OF,
+            platforms=[Platform.RSS],
+        )
+        for i in range(5)
+    ]
+    # 5. Generic systems repo with no special cues -> empty takeaway (no parrot slogan!)
+    plain_repo = _repo(
+        "repo:ghid:8812",
+        "acme/tiny-cli",
+        "Small developer command-line utility in Go",
+        stars=120.0,
+        created_at=AS_OF - timedelta(days=20),
+    )
+
+    ents = [deepseek_model, hermes_repo, nsfw_repo, plain_repo, *aws_articles]
+    compute_velocities(ents, [], [], AS_OF, cfg.scoring)
+    classifier.classify(ents)
+    compute_hotness_and_frontier(ents, classifier, AS_OF, cfg.scoring)
+    boards = build_boards_and_tiers(ents, AS_OF, cfg.scoring)
+
+    assert deepseek_model.primary_domain == "llm_foundation"
+    assert hermes_repo.primary_domain == "ai_agent"
+    assert nsfw_repo.is_excluded is True
+    assert "repo:ghid:8811" not in {b.entity_id for lst in boards.values() for b in lst}
+
+    aws_in_latest = [b for b in boards["latest"] if b.entity_id.startswith("article:url:aws-")]
+    assert len(aws_in_latest) <= 2
+
+    # High-momentum core item reaches DEEP_EVAL even without HN
+    assert hermes_repo.signal_tier == SignalTier.DEEP_EVAL
+
+    # Non-parrot engineering takeaway: specific cue for hermes, empty for plain generic repo
+    tk_hermes = build_deterministic_engineering_takeaway(hermes_repo, cfg.domains)
+    tk_plain = build_deterministic_engineering_takeaway(plain_repo, cfg.domains)
+    assert "聚焦" in tk_hermes or "增速" in tk_hermes or "榜单" in tk_hermes
+    assert tk_plain == ""
+
+    # Executive brief populates clickable must_read and theme_pulse
+    brief = build_deterministic_brief(ents, boards, "2026-11-24", domains_cfg=cfg.domains)
+    assert len(brief.must_read) >= 2
+    assert len({m.entity_id for m in brief.must_read}) == len(brief.must_read)
+    assert len(brief.theme_pulse) >= 1
+    assert any("大模型推理模式" in m.title for m in brief.must_read if m.tag == "最新动态")

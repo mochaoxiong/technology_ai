@@ -16,7 +16,7 @@ from tech_radar.adapters.http_fetch import PublicFetchClient
 from tech_radar.models import CanonicalEntity, CommunityEvidence, EntityType, Platform
 from tech_radar.storage.sqlite_store import SqliteStore
 
-EXTRACTOR_VERSION = "v6"
+EXTRACTOR_VERSION = "v8"
 
 _WS_RE = re.compile(r"\s+")
 _YAML_FM_RE = re.compile(r"^---\s*\n.*?\n---\s*(?:\n|$)", re.S)
@@ -150,6 +150,17 @@ _RSS_BOILERPLATE_PATTERNS = (
     re.compile(r"The post .+? appeared first on .+?(?:\.|$)", re.I),
     re.compile(r"^Live Stream Date/Time:\s*[^.]*\.\s*", re.I),
     re.compile(r"^This article is brought to you by [^.]*\.\s*", re.I),
+    re.compile(
+        r"(?:Watch|Listen|Stream)\s+(?:on|at)\s+(?:Patreon|YouTube|Apple\s+Podcasts|Spotify|"
+        r"Substack|LinkedIn|Zoom|Twitch|X)\b\s*[:：\-—]?\s*(?:https?://\S+\s*)?\.?\s*",
+        re.I,
+    ),
+    re.compile(
+        r"(?:^|(?<=[.!?。\n]\s)|(?<=\s))(?:This\s+(?:post|article|blog)\s+(?:was\s+)?)?"
+        r"(?:Co-?authored\s+by|Authored\s+by|Written\s+by|Authors?\s*:|"
+        r"By\s+Google\s+DeepMind)\b[^.。\n]*[.。]?\s*",
+        re.I,
+    ),
     re.compile(r"\s*Continue reading.*$", re.I),
     re.compile(r"\s*\[(?:\.{3}|…)\]\s*$"),
     re.compile(r"\(\s*https?://[^)\s]+\s*\)", re.I),
@@ -297,6 +308,20 @@ _SENTENCE_NOISE_MARKERS = (
     "立减",
     "折扣",
     "中文文档入口",
+    "check out the configuration reference",
+    "see the configuration reference",
+    "model weights are hosted in a separate",
+    "contains the model weights and configuration files",
+    "this repository contains the model weights and configuration files",
+    "model weights and configuration files in hugging face transformers format",
+    "not a release",
+    "hi everyone, i'm",
+    "hi everyone, i am",
+    "hello everyone, i'm",
+    "watch on patreon",
+    "watch on youtube",
+    "static quants of",
+    "co-authored by",
 )
 
 _DOT_PROTECT_RE = re.compile(

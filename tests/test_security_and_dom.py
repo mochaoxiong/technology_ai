@@ -358,6 +358,7 @@ class FakeDocument {
     const ids = [
       "badge-report-date", "badge-freshness", "badge-publish-status",
       "degraded-banner", "error-banner", "brief-source-tag", "brief-headline",
+      "brief-must-read-grid", "brief-theme-pulse", "brief-legacy-row",
       "brief-highlights", "brief-mfg-box", "kpi-grid", "channel-bar", "active-channel-desc",
       "boards-channel-summary", "boards-grid", "board-view-switcher", "list-latest",
       "list-rising", "list-hot", "list-future", "tech-radar-svg", "radar-heading", "radar-legend",
@@ -365,7 +366,8 @@ class FakeDocument {
       "explorer-tbody", "health-tbody", "search-input", "global-search-input",
       "filter-domain", "filter-tier", "filter-platform", "filter-mfg-only",
       "toggle-boards-mfg", "toggle-boards-resonance", "toggle-boards-bookmarks",
-      "toggle-boards-movers", "select-rank-mode", "btn-toggle-weights",
+      "toggle-boards-movers", "toggle-boards-streak", "toggle-boards-unread",
+      "select-rank-mode", "btn-toggle-weights", "select-signal-tier", "btn-mark-all-read",
       "select-compare-release", "select-board-page-size", "select-entity-type",
       "custom-weights-panel", "btn-export-md", "btn-export-csv", "btn-open-report",
       "compare-summary-bar", "board-pagination", "select-explorer-sort",
@@ -537,6 +539,28 @@ assert(
   ),
   "Muted keyword should filter matching entity from boards"
 );
+
+// Verify v3 bilingual titles, hidden deterministic tag, must-read cards, streak & unread filters
+const briefTagNode = doc.getElementById("brief-source-tag");
+assert(briefTagNode.classList.contains("hidden"), "deterministic tag must stay hidden");
+const mrGrid = doc.getElementById("brief-must-read-grid");
+assert(mrGrid.children.length > 0, "must-read digest cards should render");
+const tInfoPaper = appMod.getPrimaryTitleInfo({
+  entity_type: "paper", title: "Edge VLA", zh_title: "端侧具身视觉语言动作模型"
+});
+assert.strictEqual(tInfoPaper.primary, "端侧具身视觉语言动作模型");
+assert.strictEqual(tInfoPaper.orig, "Edge VLA");
+const tInfoRepo = appMod.getPrimaryTitleInfo({
+  entity_type: "repo", title: "acme/vla", zh_title: "不应覆盖仓库名"
+});
+assert.strictEqual(tInfoRepo.primary, "acme/vla");
+const readSet = new Set([xssEnt.entity_id]);
+const unreadHot = appMod.buildChannelBoards(bundle, "all", {
+  onlyUnread: true, readIdsSet: readSet
+}).hot;
+assert(unreadHot.every((x) => x.entity_id !== xssEnt.entity_id), "onlyUnread must hide read item");
+const streakHot = appMod.buildChannelBoards(bundle, "all", { onlyStreak: true }).hot;
+assert(streakHot.some((x) => x.entity_id === xssEnt.entity_id), "onlyStreak must keep >=3d item");
 
 // Inspect every DOM node created by radar.js & app.js
 for (const n of doc.allNodes) {

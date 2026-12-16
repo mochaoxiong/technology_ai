@@ -186,83 +186,89 @@ class V2exHotCollector(SourceCollector):
             )
 
         deadline = start_mono + self._config.deadline_seconds
-        try:
-            resp = self._fetcher.get(self._config.url, deadline_monotonic=deadline)
-        except Exception as exc:
-            return error_result_from_exc(
-                source_name=self.name,
-                platform=self.platform,
-                started_at_utc=as_of_utc,
-                start_mono=start_mono,
-                exc=exc,
-            )
-
-        if resp.status_code != 200:
-            return SourceResult(
-                source_name=self.name,
-                platform=self.platform,
-                status=classify_http_error(resp.status_code, resp.text),
-                duration_ms=elapsed_ms(start_mono),
-                message=f"HTTP {resp.status_code}",
-                started_at_utc=as_of_utc,
-            )
-
-        try:
-            payload = json.loads(resp.text)
-        except Exception as exc:
-            return SourceResult(
-                source_name=self.name,
-                platform=self.platform,
-                status=SourceStatus.SCHEMA_CHANGED,
-                duration_ms=elapsed_ms(start_mono),
-                message=f"Invalid JSON: {exc}",
-                started_at_utc=as_of_utc,
-            )
-
-        if not isinstance(payload, list):
-            return SourceResult(
-                source_name=self.name,
-                platform=self.platform,
-                status=SourceStatus.SCHEMA_CHANGED,
-                duration_ms=elapsed_ms(start_mono),
-                message="Expected JSON list from V2EX hot topics",
-                started_at_utc=as_of_utc,
-            )
+        endpoints: list[tuple[str, str]] = [("hot", self._config.url)]
+        for node_slug in self._config.extra_nodes:
+            clean_node = node_slug.strip().lower()
+            if clean_node:
+                endpoints.append(
+                    (clean_node, self._config.node_url_template.format(node=clean_node))
+                )
 
         allowed = {n.strip().lower() for n in self._config.allowed_nodes if n.strip()}
-        records: list[RawRecord] = []
-        for item in payload:
-            if not isinstance(item, dict) or int(item.get("deleted") or 0) != 0:
-                continue
-            tid = str(item.get("id") or "").strip()
-            title = str(item.get("title") or "").strip()
-            url = str(item.get("url") or f"https://www.v2ex.com/t/{tid}").strip()
-            replies = int(item.get("replies") or 0)
-            node = item.get("node") if isinstance(item.get("node"), dict) else {}
-            node_name = str(node.get("name") or "").strip().lower()
-            if not tid or not title or replies < self._config.min_replies:
-                continue
-            if allowed and node_name not in allowed:
+        by_tid: dict[str, RawRecord] = {}
+        ok_eps = 0
+        first_err_status: SourceStatus | None = None
+        errors: list[str] = []
+
+        for label, ep_url in endpoints:
+            if time.monotonic() >= deadline:
+                errors.append(f"{label}: deadline exceeded")
+                break
+            try:
+                resp = self._fetcher.get(
+                    ep_url, deadline_monotonic=min(deadline, time.monotonic() + 7.0)
+                )
+            except Exception as exc:
+                errors.append(f"{label}: {sanitize_error_text(exc)}")
                 continue
 
-            content = str(item.get("content") or "").strip()
-            if contains_link_shortener(title) or contains_link_shortener(content[:1000]):
+            if resp.status_code != 200:
+                st = classify_http_error(resp.status_code, resp.text)
+                if first_err_status is None:
+                    first_err_status = st
+                errors.append(f"{label}: HTTP {resp.status_code}")
                 continue
-            target_url, linked_gh = extract_grounded_target_url(
-                title=title,
-                body_text=content[:3000],
-                self_hosts=frozenset({"v2ex.com"}),
-            )
 
-            created_epoch = item.get("created")
-            pub_at: datetime | None = None
-            if isinstance(created_epoch, (int, float)) and 946684800 < created_epoch < 4102444800:
-                pub_at = datetime.fromtimestamp(float(created_epoch), tz=UTC)
-            member = item.get("member") if isinstance(item.get("member"), dict) else {}
-            author = str(member.get("username") or "").strip()
+            try:
+                payload = json.loads(resp.text)
+            except Exception as exc:
+                if first_err_status is None:
+                    first_err_status = SourceStatus.SCHEMA_CHANGED
+                errors.append(f"{label}: invalid JSON ({exc})")
+                continue
 
-            records.append(
-                RawRecord(
+            if not isinstance(payload, list):
+                if first_err_status is None:
+                    first_err_status = SourceStatus.SCHEMA_CHANGED
+                errors.append(f"{label}: expected JSON list")
+                continue
+
+            ok_eps += 1
+            for item in payload:
+                if not isinstance(item, dict) or int(item.get("deleted") or 0) != 0:
+                    continue
+                tid = str(item.get("id") or "").strip()
+                title = str(item.get("title") or "").strip()
+                url = str(item.get("url") or f"https://www.v2ex.com/t/{tid}").strip()
+                replies = int(item.get("replies") or 0)
+                node = item.get("node") if isinstance(item.get("node"), dict) else {}
+                raw_node = node.get("name") or ("" if label == "hot" else label)
+                node_name = str(raw_node).strip().lower()
+                if not tid or not title or replies < self._config.min_replies:
+                    continue
+                if label == "hot" and allowed and node_name not in allowed:
+                    continue
+
+                content = str(item.get("content") or "").strip()
+                if contains_link_shortener(title) or contains_link_shortener(content[:1000]):
+                    continue
+                target_url, linked_gh = extract_grounded_target_url(
+                    title=title,
+                    body_text=content[:3000],
+                    self_hosts=frozenset({"v2ex.com"}),
+                )
+
+                created_epoch = item.get("created")
+                pub_at: datetime | None = None
+                if (
+                    isinstance(created_epoch, (int, float))
+                    and 946684800 < created_epoch < 4102444800
+                ):
+                    pub_at = datetime.fromtimestamp(float(created_epoch), tz=UTC)
+                member = item.get("member") if isinstance(item.get("member"), dict) else {}
+                author = str(member.get("username") or "").strip()
+
+                rec = RawRecord(
                     source_name=self.name,
                     platform=self.platform,
                     entity_type=EntityType.DISCUSSION,
@@ -279,17 +285,38 @@ class V2exHotCollector(SourceCollector):
                     fetched_at_utc=as_of_utc,
                     metrics={"points": float(replies), "num_comments": float(replies)},
                 )
-            )
-            if len(records) >= self._config.max_items:
-                break
+                prev = by_tid.get(tid)
+                if prev is None or replies > prev.metrics.get("points", 0.0):
+                    by_tid[tid] = rec
 
+        if ok_eps == 0:
+            return SourceResult(
+                source_name=self.name,
+                platform=self.platform,
+                status=first_err_status or SourceStatus.ERROR,
+                duration_ms=elapsed_ms(start_mono),
+                message="; ".join(errors[:3]) or "V2EX fetch failed",
+                started_at_utc=as_of_utc,
+            )
+
+        records = sorted(
+            by_tid.values(),
+            key=lambda r: (-r.metrics.get("points", 0.0), r.source_record_id),
+        )[: self._config.max_items]
+        status = (
+            SourceStatus.PARTIAL
+            if errors and ok_eps < len(endpoints)
+            else (SourceStatus.OK if records else SourceStatus.OK_EMPTY)
+        )
         return SourceResult(
             source_name=self.name,
             platform=self.platform,
-            status=SourceStatus.OK if records else SourceStatus.OK_EMPTY,
+            status=status,
             records=records,
             duration_ms=elapsed_ms(start_mono),
-            message=f"{len(records)} V2EX tech topics",
+            message=f"{len(records)} V2EX tech topics"
+            if not errors
+            else f"{len(records)} V2EX topics ({errors[0]})",
             started_at_utc=as_of_utc,
         )
 

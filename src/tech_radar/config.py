@@ -23,6 +23,9 @@ class GitHubTrendingConfig(BaseModel):
 class GitHubQueryConfig(BaseModel):
     name: str
     q: str
+    mode: str = "created"  # "created" (new repos) | "pushed" (active mainstream repos)
+    min_stars: int | None = None
+    lookback_days: int | None = None
 
 
 class GitHubRisingConfig(BaseModel):
@@ -71,6 +74,7 @@ class RssFeedItemConfig(BaseModel):
     url: str
     domain_hint: str | None = None
     is_frontier_source: bool = False
+    max_entries_override: int | None = None
 
 
 class RssFeedsConfig(BaseModel):
@@ -163,6 +167,8 @@ class RedditConfig(BaseModel):
 class V2exHotConfig(BaseModel):
     enabled: bool = False
     url: str = "https://www.v2ex.com/api/topics/hot.json"
+    node_url_template: str = "https://www.v2ex.com/api/topics/show.json?node_name={node}"
+    extra_nodes: list[str] = Field(default_factory=list)
     min_replies: int = 10
     allowed_nodes: list[str] = Field(
         default_factory=lambda: [
@@ -180,6 +186,23 @@ class V2exHotConfig(BaseModel):
     )
     max_items: int = 20
     deadline_seconds: float = 15.0
+
+
+class DiscourseForumItemConfig(BaseModel):
+    name: str
+    base_url: str
+    period: str = "weekly"
+    domain_hint: str | None = None
+    min_likes: int = 3
+    min_posts: int = 4
+    max_items: int = 12
+
+
+class DiscourseForumsConfig(BaseModel):
+    enabled: bool = True
+    deadline_seconds: float = 25.0
+    max_workers: int = 4
+    forums: list[DiscourseForumItemConfig] = Field(default_factory=list)
 
 
 class ExternalHotlistEndpointConfig(BaseModel):
@@ -218,6 +241,7 @@ class SourcesConfig(BaseModel):
     devto: DevToConfig = Field(default_factory=DevToConfig)
     reddit: RedditConfig = Field(default_factory=RedditConfig)
     v2ex_hot: V2exHotConfig = Field(default_factory=V2exHotConfig)
+    discourse_forums: DiscourseForumsConfig = Field(default_factory=DiscourseForumsConfig)
     external_hotlist: ExternalHotlistConfig = Field(default_factory=ExternalHotlistConfig)
     arxiv: ArxivConfig = Field(default_factory=ArxivConfig)
     rss_feeds: RssFeedsConfig = Field(default_factory=RssFeedsConfig)

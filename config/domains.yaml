@@ -1,11 +1,11 @@
 tie_break_priority:
   - manufacturing_physical_ai
   - ai_agent
-  - multimodal_vision
+  - llm_foundation
   - edge_inference
+  - multimodal_vision
   - data_knowledge
   - ml_dl_core
-  - llm_foundation
   - systems_devtools
 
 domains:
@@ -39,6 +39,13 @@ domains:
       - diffusion language model
       - synthetic data
       - qwen4
+      - qwen3.5
+      - qwen3
+      - deepseek
+      - nanbeige
+      - open-weight
+      - text-generation
+      - base model
       - rlvr
     medium_keywords:
       - transformer
@@ -127,6 +134,10 @@ domains:
       - agent skill
       - openclaw
       - voice agent
+      - hermes-agent
+      - personal agent
+      - coding assistant
+      - agent skills
     medium_keywords:
       - agent
       - agents
@@ -151,11 +162,11 @@ domains:
       - automation
 
   multimodal_vision:
-    display_name: "工业视觉、多模态与语音"
+    display_name: "视觉、多模态与语音"
     group: "ai_models"
     group_label: "AI 模型与智能体"
     icon: "👁️"
-    description: "计算机视觉（检测/分割/深度/3D）、AOI 光学/热成像/工业相机质检、VLM 多模态理解及图像/视频/语音生成。"
+    description: "计算机视觉（检测/分割/深度/3D）、VLM 多模态理解及图像/视频/语音生成；工业产线质检另见物理 AI 支柱。"
     sector_index: 2
     match_threshold: 25
     strong_keywords:
@@ -796,3 +807,22 @@ exclude_keywords:
   - 博彩
   - 炒股
   - 币圈
+  - 成人内容
+  - adult content
+  - nsfw
+  - porn
+  - hentai
+  - erotic
+  - onlyfans
+  - black hat
+  - blackhat
+  - border control
+  - schedule is live
+  - call for papers
+  - game developers
+  - directx shader
+  - minecraft
+  - spotifast
+  - psp emulator
+  - security operations center
+  - aisoc

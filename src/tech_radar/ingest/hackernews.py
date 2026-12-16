@@ -54,6 +54,8 @@ class HackerNewsCollector(SourceCollector):
             )
 
         deadline = start_mono + self._config.deadline_seconds
+        # Reserve 12s for official Firebase fallback so Algolia timeouts can never starve HN!
+        algolia_deadline = start_mono + max(8.0, self._config.deadline_seconds - 12.0)
         cutoff_epoch = int((as_of_utc - timedelta(hours=self._config.lookback_hours)).timestamp())
         recent_params = urllib.parse.urlencode(
             {
@@ -75,10 +77,10 @@ class HackerNewsCollector(SourceCollector):
 
         for label, url in urls:
             now_m = time.monotonic()
-            if now_m >= deadline:
-                errors.append(f"{label}: deadline exceeded")
+            if now_m >= algolia_deadline:
+                errors.append(f"{label}: algolia budget exceeded")
                 break
-            query_deadline = min(deadline, now_m + 14.0)
+            query_deadline = min(algolia_deadline, now_m + 9.0)
             try:
                 resp = self._fetcher.get(url, deadline_monotonic=query_deadline)
             except Exception as exc:

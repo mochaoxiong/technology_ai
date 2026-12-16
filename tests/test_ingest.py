@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
@@ -876,3 +876,252 @@ def test_v2ex_grounding_shortener_filter_and_cjk_digest() -> None:
     assert len(res.records) == 1
     assert res.records[0].target_url == "https://github.com/vllm-project/vllm"
     assert res.records[0].linked_github_url == "https://github.com/vllm-project/vllm"
+
+
+def test_v3_discourse_v2ex_nodes_gh_monthly_pushed_and_rss_prerelease_filter() -> None:
+    from tech_radar.config import (
+        DiscourseForumItemConfig,
+        DiscourseForumsConfig,
+        GitHubQueryConfig,
+        GitHubRisingConfig,
+        GitHubTrendingConfig,
+        HackerNewsConfig,
+        V2exHotConfig,
+    )
+    from tech_radar.ingest.community import V2exHotCollector
+    from tech_radar.ingest.discourse import DiscourseForumsCollector
+    from tech_radar.ingest.github_rising import GitHubRisingCollector
+    from tech_radar.ingest.github_trending import GitHubTrendingCollector
+    from tech_radar.ingest.hackernews import HackerNewsCollector
+
+    # 1. DiscourseForumsCollector parses weekly top JSON, filters pinned/low-signal, grounds repo
+    disc_payload = {
+        "topic_list": {
+            "topics": [
+                {
+                    "id": 10,
+                    "title": "Pinned Welcome Thread",
+                    "slug": "welcome",
+                    "pinned": True,
+                    "views": 9000,
+                    "like_count": 80,
+                    "posts_count": 20,
+                },
+                {
+                    "id": 11,
+                    "title": "TensorRT-LLM FP8 deployment on Jetson Orin",
+                    "slug": "trt-llm-fp8-jetson",
+                    "pinned": False,
+                    "archived": False,
+                    "views": 1800,
+                    "like_count": 14,
+                    "posts_count": 9,
+                    "created_at": "2026-11-23T12:00:00Z",
+                    "last_posted_at": "2026-11-24T01:00:00Z",
+                    "excerpt": "Benchmarks using https://github.com/NVIDIA/TensorRT-LLM on Orin.",
+                    "tags": ["tensorrt", "jetson"],
+                },
+                {
+                    "id": 12,
+                    "title": "Tiny unanswered question",
+                    "slug": "tiny",
+                    "pinned": False,
+                    "views": 20,
+                    "like_count": 0,
+                    "posts_count": 1,
+                },
+            ]
+        }
+    }
+    disc_res = DiscourseForumsCollector(
+        _make_client(lambda _r: httpx.Response(200, json=disc_payload)),
+        DiscourseForumsConfig(
+            enabled=True,
+            forums=[
+                DiscourseForumItemConfig(
+                    name="NVIDIA Developer",
+                    base_url="https://forums.developer.nvidia.com",
+                    domain_hint="edge_inference",
+                    min_views=300,
+                )
+            ],
+        ),
+    ).collect(AS_OF)
+    assert disc_res.status == SourceStatus.OK
+    assert len(disc_res.records) == 1
+    assert disc_res.records[0].platform == Platform.COMMUNITY
+    assert disc_res.records[0].target_url == "https://github.com/NVIDIA/TensorRT-LLM"
+    assert disc_res.records[0].domain_hint == "edge_inference"
+
+    # 2. V2EX merges hot.json + extra_nodes and deduplicates by topic id
+    def v2_handler(req: httpx.Request) -> httpx.Response:
+        if "node_name=openai" in str(req.url):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": 5002,
+                        "title": "Codex Agent 工作流体验",
+                        "url": "https://www.v2ex.com/t/5002",
+                        "replies": 12,
+                        "deleted": 0,
+                        "created": 1795480000,
+                        "node": {"name": "openai"},
+                    }
+                ],
+            )
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": 5001,
+                    "title": "Rust 异步推理框架",
+                    "url": "https://www.v2ex.com/t/5001",
+                    "replies": 20,
+                    "deleted": 0,
+                    "created": 1795480000,
+                    "node": {"name": "programmer"},
+                }
+            ],
+        )
+
+    v2_res = V2exHotCollector(
+        _make_client(v2_handler),
+        V2exHotConfig(enabled=True, min_replies=8, extra_nodes=["openai"]),
+    ).collect(AS_OF)
+    assert v2_res.status == SourceStatus.OK
+    assert {r.source_record_id for r in v2_res.records} == {"5001", "5002"}
+
+    # 3. RSS skips nightly/bleeding/b13358/not-a-release GitHub release spam and keeps stable tag
+    noisy_atom = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>tag:github.com,2008:Repository/1/b13358</id>
+        <updated>2026-11-24T01:00:00Z</updated>
+        <link rel="alternate" type="text/html" href="https://github.com/ggml-org/llama.cpp/releases/tag/b13358"/>
+        <title>b13358</title>
+        <content type="html">Automated build</content>
+      </entry>
+      <entry>
+        <id>tag:github.com,2008:Repository/1/bleeding</id>
+        <updated>2026-11-24T00:30:00Z</updated>
+        <link rel="alternate" type="text/html" href="https://github.com/ggml-org/llama.cpp/releases/tag/bleeding"/>
+        <title>bleeding edge</title>
+        <content type="html">This is NOT a release</content>
+      </entry>
+      <entry>
+        <id>tag:github.com,2008:Repository/1/v2.1.0</id>
+        <updated>2026-11-23T20:00:00Z</updated>
+        <link rel="alternate" type="text/html" href="https://github.com/ggml-org/llama.cpp/releases/tag/v2.1.0"/>
+        <title>v2.1.0</title>
+        <content type="html">Stable quantization update</content>
+      </entry>
+    </feed>"""
+    rss_res = RssFeedsCollector(
+        _make_client(lambda _r: httpx.Response(200, content=noisy_atom.encode("utf-8"))),
+        RssFeedsConfig(
+            max_age_days=30,
+            feeds=[
+                RssFeedItemConfig(
+                    name="llama.cpp Releases",
+                    url="https://github.com/ggml-org/llama.cpp/releases.atom",
+                )
+            ],
+        ),
+    ).collect(AS_OF)
+    assert rss_res.status == SourceStatus.OK
+    assert len(rss_res.records) == 1
+    assert "v2.1.0" in rss_res.records[0].title
+
+    # 4. GitHubRising mode="pushed" generates pushed:>=... stars:>=... query
+    seen_q: list[str] = []
+
+    def rising_handler(req: httpx.Request) -> httpx.Response:
+        seen_q.append(str(req.url))
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": 7788,
+                        "full_name": "acme/breakout-agent",
+                        "html_url": "https://github.com/acme/breakout-agent",
+                        "description": "Mainstream agent runtime",
+                        "stargazers_count": 3200,
+                        "forks_count": 210,
+                        "created_at": "2025-05-01T00:00:00Z",
+                        "pushed_at": "2026-11-24T01:00:00Z",
+                        "topics": ["ai-agent"],
+                    }
+                ]
+            },
+        )
+
+    rising_res = GitHubRisingCollector(
+        _make_client(rising_handler),
+        GitHubRisingConfig(
+            queries=[
+                GitHubQueryConfig(
+                    name="mainstream",
+                    mode="pushed",
+                    q="agent OR mcp",
+                    min_stars=2000,
+                    lookback_days=7,
+                    per_page=10,
+                )
+            ]
+        ),
+    ).collect(AS_OF)
+    assert rising_res.status == SourceStatus.OK
+    assert any("pushed%3A%3E%3D2026-11-17" in u and "stars%3A%3E%3D2000" in u for u in seen_q)
+
+    # 5. GitHubTrending monthly period records stars_30d on all-languages only
+    trend_html = """
+    <article class="Box-row">
+      <h2><a href="/org/monthly-star">org / monthly-star</a></h2>
+      <p>Monthly rising runtime</p>
+      <a href="/org/monthly-star/stargazers">4,200</a>
+      <span class="d-inline-block float-sm-right">1,500 stars this month</span>
+    </article>"""
+    seen_trend_urls: list[str] = []
+
+    def trend_handler(req: httpx.Request) -> httpx.Response:
+        seen_trend_urls.append(str(req.url))
+        return httpx.Response(200, text=trend_html)
+
+    tr_res = GitHubTrendingCollector(
+        _make_client(trend_handler),
+        GitHubTrendingConfig(languages=["", "python"], since=["monthly"]),
+    ).collect(AS_OF)
+    assert tr_res.status == SourceStatus.OK
+    assert len(seen_trend_urls) == 1  # skipped python for monthly!
+    assert tr_res.records[0].metrics["stars_30d"] == 1500.0
+
+    # 6. HackerNews falls back cleanly to Firebase when Algolia raises timeout
+    def hn_fb_handler(req: httpx.Request) -> httpx.Response:
+        host = req.headers.get("host", "")
+        if "algolia" in host:
+            raise httpx.ReadTimeout("algolia slow")
+        if "topstories" in req.url.path:
+            return httpx.Response(200, json=[99001])
+        return httpx.Response(
+            200,
+            json={
+                "id": 99001,
+                "type": "story",
+                "title": "Rust Compiler New Backend",
+                "url": "https://example.org/rust-backend",
+                "score": 140,
+                "descendants": 32,
+                "time": int((AS_OF - timedelta(hours=2)).timestamp()),
+                "by": "rustdev",
+            },
+        )
+
+    hn_res = HackerNewsCollector(
+        _make_client(hn_fb_handler),
+        HackerNewsConfig(min_points=20, max_items=10),
+    ).collect(AS_OF)
+    assert hn_res.status in {SourceStatus.OK, SourceStatus.PARTIAL}
+    assert len(hn_res.records) == 1
+    assert hn_res.records[0].hn_story_id == "99001"

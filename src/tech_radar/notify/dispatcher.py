@@ -48,6 +48,13 @@ def build_notification_digest(bundle: RadarBundle, dashboard_url: str | None = N
         "",
     ]
 
+    def _label(ent: PublishedEntity) -> str:
+        if ent.llm and ent.llm.zh_title:
+            return ent.llm.zh_title
+        if ent.entity_type.value in {"paper", "article", "discussion"} and ent.zh_title:
+            return ent.zh_title
+        return ent.title
+
     def _append_board_top(header: str, entries: list[BoardEntry], top_n: int) -> None:
         picked = [be for be in entries[:top_n] if be.entity_id in ent_map]
         if not picked:
@@ -55,9 +62,10 @@ def build_notification_digest(bundle: RadarBundle, dashboard_url: str | None = N
         lines.append(header)
         for be in picked:
             ent = ent_map[be.entity_id]
+            name = _short_text(_label(ent), 46)
             ov = _short_text(ent.zh_overview or ent.overview or ent.description, 52)
             metric = _short_text(be.basis_badge or be.metric_summary, 30)
-            link_part = f"[{ent.title}]({ent.url})" if ent.url else f"**{ent.title}**"
+            link_part = f"[{name}]({ent.url})" if ent.url else f"**{name}**"
             suffix = f"：{ov}" if ov else ""
             lines.append(f"- #{be.rank} {link_part}（{metric}）{suffix}")
         lines.append("")
@@ -77,8 +85,9 @@ def build_notification_digest(bundle: RadarBundle, dashboard_url: str | None = N
     if mfg_cands:
         lines.append("🏭 **工业制造 / 端侧物理 AI 重点**")
         for ent in mfg_cands[:3]:
-            note = _short_text(ent.engineering_takeaway or ent.zh_overview or ent.description, 60)
-            link_part = f"[{ent.title}]({ent.url})" if ent.url else f"**{ent.title}**"
+            name = _short_text(_label(ent), 46)
+            note = _short_text(ent.zh_overview or ent.engineering_takeaway or ent.description, 60)
+            link_part = f"[{name}]({ent.url})" if ent.url else f"**{name}**"
             lines.append(f"- {link_part}（制造 {ent.manufacturing_score}）：{note}")
         lines.append("")
 

@@ -19,7 +19,7 @@ from tech_radar.ingest.base import (
 from tech_radar.models import EntityType, Platform, RawRecord, SourceResult, SourceStatus
 
 _INT_RE = re.compile(r"[\d,]+")
-_PERIOD_STARS_RE = re.compile(r"([\d,]+)\s+stars?\s+(today|this week)", re.IGNORECASE)
+_PERIOD_STARS_RE = re.compile(r"([\d,]+)\s+stars?\s+(today|this week|this month)", re.IGNORECASE)
 
 
 def _parse_int(text: str) -> float | None:
@@ -60,7 +60,9 @@ class GitHubTrendingCollector(SourceCollector):
         errors: list[str] = []
 
         for since in self._config.since:
-            for lang in self._config.languages:
+            # For monthly trending, scan all-languages ("") only to capture mainstream giants fast
+            langs_for_since = [""] if since == "monthly" else self._config.languages
+            for lang in langs_for_since:
                 if time.monotonic() >= deadline:
                     errors.append("deadline reached")
                     break
@@ -175,6 +177,8 @@ class GitHubTrendingCollector(SourceCollector):
                     metrics["stars_24h"] = val
                 elif period_word == "this week" or since == "weekly":
                     metrics["stars_7d"] = val
+                elif period_word == "this month" or since == "monthly":
+                    metrics["stars_30d"] = val
 
         return RawRecord(
             source_name=self.name,

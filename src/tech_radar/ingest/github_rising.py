@@ -48,7 +48,6 @@ class GitHubRisingCollector(SourceCollector):
             )
 
         deadline = start_mono + self._config.deadline_seconds
-        cutoff = (as_of_utc - timedelta(days=self._config.lookback_days)).strftime("%Y-%m-%d")
         by_ghid: dict[int, RawRecord] = {}
         queries_ok = 0
         incomplete_seen = False
@@ -71,7 +70,16 @@ class GitHubRisingCollector(SourceCollector):
                         errors.append("deadline reached during rate-limit pacing")
                         break
                     self._sleep(wait_s)
-            full_q = f"{qcfg.q} created:>={cutoff} stars:>={self._config.min_stars}"
+            q_mode = (qcfg.mode or "created").strip().lower()
+            q_days = qcfg.lookback_days or (7 if q_mode == "pushed" else self._config.lookback_days)
+            q_cutoff = (as_of_utc - timedelta(days=q_days)).strftime("%Y-%m-%d")
+            q_min_stars = (
+                qcfg.min_stars
+                if qcfg.min_stars is not None
+                else (1500 if q_mode == "pushed" else self._config.min_stars)
+            )
+            date_qual = f"pushed:>={q_cutoff}" if q_mode == "pushed" else f"created:>={q_cutoff}"
+            full_q = f"{qcfg.q} {date_qual} stars:>={q_min_stars}"
             params = urllib.parse.urlencode(
                 {
                     "q": full_q,

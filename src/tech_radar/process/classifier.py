@@ -5,20 +5,42 @@ from __future__ import annotations
 import re
 
 from tech_radar.config import DomainsConfig
-from tech_radar.models import CanonicalEntity
+from tech_radar.models import CanonicalEntity, EntityType
 from tech_radar.process.grounding import (
     POLYSEMOUS_DOMAIN_KEYWORDS,
     has_unambiguous_tech_grounding,
     requires_polysemy_grounding,
 )
 
+_LLM_TITLE_FAMILY_RE = re.compile(
+    r"(?:^|/)(?:deepseek|qwen|llama|gemma|mistral|nanbeige|minimax|kimi|glm[-_]?\d|gpt[-_]?\d)",
+    re.I,
+)
+_VISION_ONLY_MODEL_TAGS = frozenset(
+    {
+        "text-to-image",
+        "image-to-image",
+        "image-to-video",
+        "text-to-video",
+        "text-to-speech",
+        "text-to-audio",
+        "automatic-speech-recognition",
+        "object-detection",
+        "image-segmentation",
+        "depth-estimation",
+        "3d",
+    }
+)
+_AGENT_TITLE_RE = re.compile(r"(?:[-_/]agent\b|\bagent[-_/])", re.I)
+
 
 def _compile_kw_pattern(keyword: str) -> re.Pattern[str]:
     kw = keyword.strip().lower()
     escaped = re.escape(kw)
-    # Word boundaries on alphanumeric edges prevent substring hits (e.g. 'mes' in 'times')
-    prefix = r"\b" if kw and kw[0].isalnum() else ""
-    suffix = r"\b" if kw and kw[-1].isalnum() else ""
+    # Word boundaries on ASCII alphanumeric edges prevent substring hits (e.g. 'mes' in 'times')
+    # without breaking continuous CJK substrings (e.g. '成人内容' inside Chinese prose).
+    prefix = r"\b" if kw and kw[0].isascii() and kw[0].isalnum() else ""
+    suffix = r"\b" if kw and kw[-1].isascii() and kw[-1].isalnum() else ""
     return re.compile(f"{prefix}{escaped}{suffix}", re.IGNORECASE)
 
 
@@ -95,6 +117,30 @@ class DomainClassifier:
                     if dkey in ent.domain_hints:
                         raw_score += 15
                 scores[dkey] = max(0, min(100, raw_score - penalty))
+
+            # Guard flagship LLM weights so incidental multimodal tags never hijack primary_domain
+            if (
+                exclude_hits == 0
+                and ent.entity_type == EntityType.MODEL
+                and "llm_foundation" in scores
+            ):
+                low_tags = {t.strip().lower() for t in ent.tags}
+                is_vision_only = bool(low_tags & _VISION_ONLY_MODEL_TAGS)
+                if not is_vision_only and (
+                    "text-generation" in low_tags or _LLM_TITLE_FAMILY_RE.search(ent.title)
+                ):
+                    mv_score = scores.get("multimodal_vision", 0)
+                    boost = mv_score + 5 if mv_score >= 25 else 0
+                    scores["llm_foundation"] = min(100, max(scores["llm_foundation"], 30, boost))
+
+            # Ground repos whose slug explicitly names an agent (e.g. NousResearch/hermes-agent)
+            if (
+                exclude_hits == 0
+                and ent.entity_type == EntityType.REPO
+                and "ai_agent" in scores
+                and _AGENT_TITLE_RE.search(ent.title)
+            ):
+                scores["ai_agent"] = max(scores["ai_agent"], 30)
 
             max_score = max(scores.values()) if scores else 0
             matched = sorted(

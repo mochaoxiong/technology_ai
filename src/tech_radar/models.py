@@ -205,6 +205,30 @@ class LlmPresentation(BaseModel):
     model: str = ""
 
 
+class BriefMustRead(BaseModel):
+    """Actionable single-card highlight in Today's Digest (clickable into Detail Drawer)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entity_id: str
+    tag: str
+    title: str
+    summary: str
+    reason: str = ""
+
+
+class BriefThemePulse(BaseModel):
+    """Per-domain daily momentum pulse displayed in Today's Digest."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    domain_key: str
+    display_name: str
+    count: int
+    rising_count: int = 0
+    summary: str = ""
+
+
 class ExecutiveBrief(BaseModel):
     """Top-level daily briefing generated deterministically or via LLM."""
 
@@ -213,6 +237,8 @@ class ExecutiveBrief(BaseModel):
     headline: str
     highlights: list[str] = Field(default_factory=list)
     manufacturing_focus: str = ""
+    must_read: list[BriefMustRead] = Field(default_factory=list)
+    theme_pulse: list[BriefThemePulse] = Field(default_factory=list)
     generated_by: str = "deterministic"
 
 
@@ -266,6 +292,7 @@ class CanonicalEntity(BaseModel):
     zh_excerpt: str = ""
     overview: str = ""
     features: list[str] = Field(default_factory=list)
+    zh_title: str = ""
     zh_overview: str = ""
     zh_features: list[str] = Field(default_factory=list)
     engineering_takeaway: str = ""
@@ -334,6 +361,7 @@ class PublishedEntity(BaseModel):
     zh_excerpt: str = ""
     overview: str = ""
     features: list[str] = Field(default_factory=list)
+    zh_title: str = ""
     zh_overview: str = ""
     zh_features: list[str] = Field(default_factory=list)
     engineering_takeaway: str = ""

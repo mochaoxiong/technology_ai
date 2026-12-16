@@ -674,3 +674,100 @@ High-throughput MCP server and web crawling engine for enterprise AI agents.
     assert "视觉-语言多模态理解(VLM)" in hf_ctx.overview
     assert "Trending Hugging Face" not in hf_ctx.overview
     assert any("Qwen/Qwen4-7B" in f for f in hf_ctx.features)
+
+
+def test_v7_boilerplate_stripping_v6_translator_fixes_and_title_batch(tmp_path: Path) -> None:
+    from tech_radar.adapters.content_enricher import extract_readme_structured
+
+    # 1. Strip podcast watch links & co-author bylines & HF model-weights boilerplate
+    raw_rss = (
+        "New open robotics stack for warehouse automation. "
+        "Watch on Patreon: https://patreon.com/demo Watch on YouTube: https://youtu.be/abc "
+        "Co-authored by Alice, Bob, Carol."
+    )
+    cleaned = clean_rss_boilerplate(raw_rss)
+    assert "Patreon" not in cleaned
+    assert "YouTube" not in cleaned
+    assert "Co-authored by" not in cleaned
+    assert "open robotics stack" in cleaned
+
+    hf_noisy = """
+# MyModel
+The model weights are hosted in a separate repository on Hugging Face.
+See the configuration reference for advanced options.
+
+## Capabilities
+- Native 128K context window with FP8 KV-cache quantization for edge GPUs.
+"""
+    hf_ctx = extract_readme_structured(hf_noisy)
+    assert "separate repository" not in hf_ctx.overview.lower()
+    assert "configuration reference" not in " ".join(hf_ctx.features).lower()
+    assert any("128K context window" in t for t in [hf_ctx.overview, *hf_ctx.features])
+
+    # 2. v6 technical terminology fixes
+    bad_zh = (
+        "爱马仕代理与爱马仕桌面支持光标插件，可在搅拌机中运行一组机器人，"
+        "紧凑代理模型具备爆炸半径感知并取消代理限制数量。"
+    )
+    fixed = polish_technical_chinese(bad_zh)
+    assert "Hermes Agent" in fixed
+    assert "Hermes Desktop" in fixed
+    assert "Cursor 插件" in fixed
+    assert "Blender" in fixed
+    assert "编排运行多个编程 Agent" in fixed
+    assert "紧凑型 Agent 模型" in fixed
+    assert "变更影响面感知" in fixed
+    assert "Agent 额度上限" in fixed
+
+    # 3. Batched title translation caches to SQLite cleanly
+    calls: list[str] = []
+
+    def gtx_handler(req: httpx.Request) -> httpx.Response:
+        calls.append(str(req.url))
+        return httpx.Response(
+            200,
+            text=json.dumps(
+                [
+                    [
+                        [
+                            "面向端侧推理的高速视觉模型\n面向具身机器人的世界模型",
+                            "src",
+                            None,
+                            None,
+                            3,
+                        ]
+                    ]
+                ]
+            ),
+        )
+
+    fetcher = PublicFetchClient(
+        resolver=_pub_resolver,
+        transport=httpx.MockTransport(gtx_handler),
+        max_retries=0,
+    )
+    translator = ChineseTranslator(fetcher)
+    with SqliteStore(tmp_path / "radar.db") as store:
+        t_out = translator.translate_titles_batch(
+            titles={
+                "p1": "Fast Vision Model for Edge Inference",
+                "p2": "World Models for Embodied Robotics",
+            },
+            store=store,
+            now_utc=AS_OF,
+        )
+        assert t_out["p1"] == "面向端侧推理的高速视觉模型"
+        assert t_out["p2"] == "面向具身机器人的世界模型"
+        assert len(calls) == 1
+
+        calls.clear()
+        t_cached = translator.translate_titles_batch(
+            titles={
+                "p1": "Fast Vision Model for Edge Inference",
+                "p2": "World Models for Embodied Robotics",
+            },
+            store=store,
+            now_utc=AS_OF,
+        )
+        assert t_cached == t_out
+        assert calls == []

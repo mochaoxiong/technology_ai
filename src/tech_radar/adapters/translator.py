@@ -31,13 +31,23 @@ _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 _DANGLING_ELLIPSIS_RE = re.compile(r"(?:\s*[+\-/,:、，]|\s*(?:以及|和|与))\s*…$")
 _AGENT_JOIN_RE = re.compile(r"Agent([工具的与和在可])")
 _README_JOIN_RE = re.compile(r"README([跟踪使用提供包含支持])")
-_CACHE_LANG = "zh-CN-v5"
-_COMPAT_CACHE_LANGS = ("zh-CN-v5", "zh-CN-v4")
+_CACHE_LANG = "zh-CN-v6"
+_COMPAT_CACHE_LANGS = ("zh-CN-v6", "zh-CN-v5", "zh-CN-v4")
 _DLR_DISTRIBUTOR_PLACEHOLDER = "__TECHPULSE_DISTRIBUTOR__"
 
 _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("法学硕士", "大语言模型(LLM)"),
     ("变形金刚", "Transformers"),
+    ("爱马仕代理", "Hermes Agent"),
+    ("爱马仕桌面", "Hermes Desktop"),
+    ("光标插件", "Cursor 插件"),
+    ("运行一组机器人", "编排运行多个编程 Agent"),
+    ("代理限制数量", "Agent 额度上限"),
+    ("代理限制", "Agent 额度限制"),
+    ("紧凑代理模型", "紧凑型 Agent 模型"),
+    ("爆炸半径感知", "变更影响面感知"),
+    ("标记为搅拌机", "关联 Blender"),
+    ("搅拌机", "Blender"),
     ("环路变压器", "循环 Transformer"),
     ("循环变压器", "循环 Transformer"),
     ("解码器专用转换器", "Decoder-only Transformer"),
@@ -126,6 +136,9 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("NASM 程序集", "NASM 汇编语言"),
     ("麻省理工学院许可", "MIT 开源协议"),
     ("模型重量", "模型权重"),
+    ("开放重量", "开源权重"),
+    ("开放权重", "开源权重"),
+    ("数据集代理", "Datasette Agent"),
     ("长视野", "长程(Long-Horizon)"),
     ("实体视觉", "具身视觉"),
     ("实体人工智能", "具身智能"),
@@ -497,3 +510,66 @@ class ChineseTranslator:
             structured_results[key] = (zh_ov, zh_feats)
 
         return structured_results
+
+    def translate_titles_batch(
+        self,
+        *,
+        titles: dict[str, str],
+        store: SqliteStore,
+        now_utc: datetime,
+        deadline_seconds: float = 20.0,
+    ) -> dict[str, str]:
+        """Batch-translate English Paper/Article/Discussion titles with SQLite cache."""
+        results: dict[str, str] = {}
+        pending: list[tuple[str, str]] = []
+        for eid, raw_title in titles.items():
+            cleaned = _WS_RE.sub(" ", (raw_title or "")).strip()
+            if not cleaned:
+                continue
+            if not needs_chinese_translation(cleaned):
+                results[eid] = polish_technical_chinese(cleaned)
+                continue
+            cached = store.get_translation_cache_any(text_hash_key(cleaned), _COMPAT_CACHE_LANGS)
+            if cached is not None and _CJK_RE.search(cached):
+                results[eid] = trim_sentence(polish_technical_chinese(cached), 120)
+            else:
+                pending.append((eid, cleaned))
+
+        if not pending:
+            return results
+
+        deadline = time.monotonic() + deadline_seconds
+        chunks: list[list[tuple[str, str]]] = [
+            pending[i : i + 8] for i in range(0, len(pending), 8)
+        ]
+        to_cache: list[tuple[str, str, str]] = []
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            fut_map = {
+                pool.submit(
+                    self._translate_packed_item, [t for _, t in chunk], deadline
+                ): chunk
+                for chunk in chunks
+            }
+            for fut in as_completed(fut_map):
+                chunk = fut_map[fut]
+                try:
+                    out = fut.result()
+                except Exception:
+                    out = None
+                if out is None:
+                    continue
+                translated_segs, writes = out
+                for (eid, _), zh_seg in zip(chunk, translated_segs, strict=True):
+                    if _CJK_RE.search(zh_seg):
+                        results[eid] = trim_sentence(polish_technical_chinese(zh_seg), 120)
+                to_cache.extend(writes)
+
+        for thash, zh_text, provider in to_cache:
+            store.put_translation_cache(
+                text_hash=thash,
+                target_lang=_CACHE_LANG,
+                translated_text=zh_text,
+                provider=provider,
+                created_at_utc=now_utc,
+            )
+        return results

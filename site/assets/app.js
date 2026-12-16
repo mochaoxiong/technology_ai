@@ -37,7 +37,7 @@
     arxiv: "arXiv",
     rss: "工程博客/RSS",
     v2ex: "V2EX",
-    community: "社区热榜",
+    community: "技术论坛",
     x: "X"
   };
 
@@ -49,7 +49,47 @@
 
   const BOOKMARKS_KEY = "techpulse_bookmarks_v1";
   const BOOKMARK_SNAPSHOTS_KEY = "techpulse_bookmark_snapshots_v1";
+  const READ_IDS_KEY = "techpulse_read_ids_v1";
   const PREFS_KEY = "techpulse_prefs_v1";
+
+  function loadReadIds() {
+    try {
+      if (!global.localStorage) return new Set();
+      const raw = global.localStorage.getItem(READ_IDS_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    } catch (_e) {
+      return new Set();
+    }
+  }
+
+  function saveReadIds(readSet) {
+    try {
+      if (!global.localStorage || !readSet) return;
+      const arr = Array.from(readSet);
+      global.localStorage.setItem(READ_IDS_KEY, JSON.stringify(arr.slice(-1000)));
+    } catch (_e) {
+      /* ignore quota errors */
+    }
+  }
+
+  function getPrimaryTitleInfo(ent) {
+    if (!ent) return { primary: "", orig: "" };
+    if (ent.llm && ent.llm.zh_title && ent.llm.zh_title.trim()) {
+      const zh = ent.llm.zh_title.trim();
+      return { primary: zh, orig: zh !== ent.title ? ent.title : "" };
+    }
+    if (
+      ["paper", "article", "discussion"].includes(ent.entity_type)
+      && ent.zh_title
+      && ent.zh_title.trim()
+      && ent.zh_title.trim() !== ent.title
+    ) {
+      return { primary: ent.zh_title.trim(), orig: ent.title };
+    }
+    return { primary: ent.title || "", orig: "" };
+  }
   const DEFAULT_CUSTOM_WEIGHTS = {
     hotness: 35,
     velocity: 30,
@@ -91,6 +131,7 @@
     if (!ent || !Array.isArray(mutedKeywords) || mutedKeywords.length === 0) return false;
     const blob = [
       ent.title || "",
+      ent.zh_title || "",
       ent.zh_overview || "",
       ent.overview || "",
       ent.description || "",
@@ -120,7 +161,8 @@
       picked.forEach(({ be, ent }) => {
         const ov = trimSentence(pickStructuredSummary(ent).overview, 52);
         const badge = trimSentence(be.basis_badge || be.metric_summary || "", 28);
-        lines.push(`- #${be.rank} ${ent.title}${badge ? `（${badge}）` : ""}${ov ? `：${ov}` : ""}${ent.url ? ` ${ent.url}` : ""}`);
+        const disp = getPrimaryTitleInfo(ent).primary;
+        lines.push(`- #${be.rank} ${disp}${badge ? `（${badge}）` : ""}${ov ? `：${ov}` : ""}${ent.url ? ` ${ent.url}` : ""}`);
       });
       lines.push("");
     };
@@ -134,7 +176,7 @@
       lines.push("🏭 工业制造 / 端侧物理 AI 重点");
       mfg.forEach((ent) => {
         const note = trimSentence(ent.engineering_takeaway || pickStructuredSummary(ent).overview, 60);
-        lines.push(`- ${ent.title}（制造 ${ent.manufacturing_score || 0}）：${note}${ent.url ? ` ${ent.url}` : ""}`);
+        lines.push(`- ${getPrimaryTitleInfo(ent).primary}（制造 ${ent.manufacturing_score || 0}）：${note}${ent.url ? ` ${ent.url}` : ""}`);
       });
       lines.push("");
     }
@@ -323,6 +365,7 @@
     if (!needle) return true;
     const hay = [
       ent.title,
+      ent.zh_title,
       ent.description,
       ent.overview,
       ent.zh_overview,
@@ -354,13 +397,17 @@
         parts.push(`Reddit ${pts} pts`);
       } else if (plats.includes("v2ex") && !plats.includes("hackernews")) {
         parts.push(`V2EX ${pts} 回复`);
+      } else if (plats.includes("community") && !plats.includes("hackernews")) {
+        parts.push(`论坛 ${pts} 互动`);
       } else {
         parts.push(`HN ${pts} pts`);
       }
     }
     if (Array.isArray(ent.community_evidence) && ent.community_evidence.length > 0) {
       const best = ent.community_evidence.reduce((a, b) => (b.points > a.points ? b : a));
-      const lbl = best.platform === "lobsters" ? "Lobsters" : (best.platform === "reddit" ? "Reddit" : "HN");
+      const lbl = best.platform === "lobsters"
+        ? "Lobsters"
+        : (best.platform === "reddit" ? "Reddit" : (best.platform === "community" ? "论坛" : "HN"));
       parts.push(`${lbl} +${best.points}`);
     }
     if ((ent.resonance_count || 1) > 1) {
@@ -678,8 +725,12 @@
     const mfgOnly = Boolean(opts.mfgOnly);
     const onlyResonance = Boolean(opts.onlyResonance);
     const onlyBookmarks = Boolean(opts.onlyBookmarks);
+    const onlyStreak = Boolean(opts.onlyStreak);
+    const onlyUnread = Boolean(opts.onlyUnread);
     const entityTypeFilter = opts.entityTypeFilter || "all";
+    const signalTierFilter = opts.signalTierFilter || "all";
     const bookmarksSet = opts.bookmarksSet || null;
+    const readIdsSet = opts.readIdsSet || null;
     const bookmarkSnapshots = opts.bookmarkSnapshots || null;
     const query = (opts.query || "").trim();
     const mutedKeywords = Array.isArray(opts.mutedKeywords) ? opts.mutedKeywords : [];
@@ -705,7 +756,10 @@
       && !mfgOnly
       && !onlyResonance
       && !onlyBookmarks
+      && !onlyStreak
+      && !onlyUnread
       && entityTypeFilter === "all"
+      && signalTierFilter === "all"
       && !query
       && mutedKeywords.length === 0
       && rankMode === "default"
@@ -739,6 +793,9 @@
       if (isMutedByUser(e, mutedKeywords)) return false;
       if (!matchesChannel(e, activeChannel, bookmarksSet)) return false;
       if (entityTypeFilter !== "all" && e.entity_type !== entityTypeFilter) return false;
+      if (signalTierFilter !== "all" && e.signal_tier !== signalTierFilter) return false;
+      if (onlyStreak && (!Array.isArray(e.metric_history) || e.metric_history.length < 3)) return false;
+      if (onlyUnread && readIdsSet && readIdsSet.has(e.entity_id)) return false;
       if (activeChannel === "all") {
         const m = e.metrics || {};
         const eligibleAll = boardEntityIds.has(e.entity_id)
@@ -856,7 +913,7 @@
   }
 
   function buildCopyMarkdown(ent, summary) {
-    const title = (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title;
+    const title = getPrimaryTitleInfo(ent).primary;
     const lines = [`### ${title}`];
     if (summary.overview) lines.push(`> 概述：${summary.overview}`);
     if (summary.features && summary.features.length > 0) {
@@ -879,8 +936,12 @@
     const bodyEl = doc.getElementById("drawer-body");
     if (!drawer || !bodyEl || !titleEl) return;
 
-    titleEl.textContent = (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title;
+    const titleInfo = getPrimaryTitleInfo(ent);
+    titleEl.textContent = titleInfo.primary;
     bodyEl.replaceChildren();
+    if (titleInfo.orig) {
+      bodyEl.appendChild(createEl(doc, "div", "signal-orig-title", titleInfo.orig));
+    }
 
     const summary = pickStructuredSummary(ent);
     const actionsRow = createEl(doc, "div", "drawer-actions");
@@ -1214,8 +1275,12 @@
     const onlyResonance = Boolean(currentState.onlyResonance);
     const onlyBookmarks = Boolean(currentState.onlyBookmarks);
     const onlyMovers = Boolean(currentState.onlyMovers);
+    const onlyStreak = Boolean(currentState.onlyStreak);
+    const onlyUnread = Boolean(currentState.onlyUnread);
     const entityTypeFilter = currentState.entityTypeFilter || "all";
+    const signalTierFilter = currentState.signalTierFilter || "all";
     const bookmarksSet = currentState.bookmarksSet || null;
+    const readIdsSet = currentState.readIdsSet || null;
     const bookmarkSnapshots = currentState.bookmarkSnapshots || null;
     const quickSearch = (currentState.quickSearch || "").trim();
     const mutedKeywords = Array.isArray(currentState.mutedKeywords) ? currentState.mutedKeywords : [];
@@ -1231,6 +1296,9 @@
     const isTestEnv = Boolean(global.__TECH_RADAR_TEST__);
 
     const openDrawer = (ent, rankDiff) => {
+      if (currentState.onMarkRead && ent && ent.entity_id) {
+        currentState.onMarkRead(ent.entity_id);
+      }
       if (currentState.onSelectEntity) {
         currentState.onSelectEntity(ent, rankDiff);
         return;
@@ -1275,9 +1343,56 @@
     const briefHeadline = doc.getElementById("brief-headline");
     const briefList = doc.getElementById("brief-highlights");
     const briefMfg = doc.getElementById("brief-mfg-box");
+    const briefMustReadEl = doc.getElementById("brief-must-read-grid");
+    const briefPulseEl = doc.getElementById("brief-theme-pulse");
+    const briefLegacyRow = doc.getElementById("brief-legacy-row");
+    const entLookup = new Map((bundle.entities || []).map((e) => [e.entity_id, e]));
     if (bundle.executive_brief) {
-      if (briefTag) briefTag.textContent = bundle.executive_brief.generated_by;
+      const genBy = String(bundle.executive_brief.generated_by || "");
+      if (briefTag) {
+        const isLlmBrief = Boolean(genBy && genBy !== "deterministic");
+        briefTag.textContent = isLlmBrief ? "AI 总编" : "";
+        if (isLlmBrief) briefTag.classList.remove("hidden");
+        else briefTag.classList.add("hidden");
+      }
       if (briefHeadline) briefHeadline.textContent = bundle.executive_brief.headline;
+      const mustReads = (Array.isArray(bundle.executive_brief.must_read) ? bundle.executive_brief.must_read : []).slice(0, 4);
+      if (briefMustReadEl) {
+        briefMustReadEl.replaceChildren();
+        mustReads.forEach((mr) => {
+          const targetEnt = entLookup.get(mr.entity_id);
+          const cardBtn = createEl(doc, "button", "must-read-card");
+          cardBtn.type = "button";
+          const topRow = createEl(doc, "div", "must-read-top");
+          topRow.appendChild(createEl(doc, "span", "must-read-tag", mr.tag || "焦点"));
+          if (mr.reason) topRow.appendChild(createEl(doc, "span", "must-read-reason", mr.reason));
+          cardBtn.appendChild(topRow);
+          cardBtn.appendChild(createEl(doc, "div", "must-read-title", mr.title || ""));
+          cardBtn.appendChild(createEl(doc, "div", "must-read-summary", mr.summary || ""));
+          if (targetEnt) {
+            cardBtn.addEventListener("click", () => openDrawer(targetEnt, null));
+          }
+          briefMustReadEl.appendChild(cardBtn);
+        });
+        if (mustReads.length === 0) briefMustReadEl.classList.add("hidden");
+        else briefMustReadEl.classList.remove("hidden");
+      }
+      const pulses = (Array.isArray(bundle.executive_brief.theme_pulse) ? bundle.executive_brief.theme_pulse : []).slice(0, 4);
+      if (briefPulseEl) {
+        briefPulseEl.replaceChildren();
+        pulses.forEach((tp) => {
+          const pBtn = createEl(doc, "button", "theme-pulse-chip");
+          pBtn.type = "button";
+          pBtn.appendChild(createEl(doc, "strong", "", tp.display_name || tp.domain_key));
+          pBtn.appendChild(createEl(doc, "span", "", `${tp.count}条${tp.rising_count > 0 ? ` · 增长${tp.rising_count}` : ""}`));
+          pBtn.addEventListener("click", () => {
+            if (currentState.onSelectChannel && tp.domain_key) currentState.onSelectChannel(tp.domain_key);
+          });
+          briefPulseEl.appendChild(pBtn);
+        });
+        if (pulses.length === 0) briefPulseEl.classList.add("hidden");
+        else briefPulseEl.classList.remove("hidden");
+      }
       if (briefList) {
         briefList.replaceChildren();
         (bundle.executive_brief.highlights || []).forEach((h) => {
@@ -1285,6 +1400,10 @@
         });
       }
       if (briefMfg) briefMfg.textContent = bundle.executive_brief.manufacturing_focus;
+      if (briefLegacyRow) {
+        if (mustReads.length > 0) briefLegacyRow.classList.add("hidden");
+        else briefLegacyRow.classList.remove("hidden");
+      }
     }
 
     const muteBadge = doc.getElementById("mute-count-badge");
@@ -1293,15 +1412,20 @@
         ? (bundle.entities || []).filter((e) => !e.is_excluded && isMutedByUser(e, mutedKeywords)).length
         : 0;
       muteBadge.textContent = `已屏蔽 ${mutedCnt} 条`;
-      muteBadge.classList.toggle("hidden", mutedKeywords.length === 0);
+      if (mutedKeywords.length === 0) muteBadge.classList.add("hidden");
+      else muteBadge.classList.remove("hidden");
     }
 
     const channelBoards = buildChannelBoards(bundle, activeChannel, {
       mfgOnly: boardsMfgOnly,
       onlyResonance,
       onlyBookmarks,
+      onlyStreak,
+      onlyUnread,
       entityTypeFilter,
+      signalTierFilter,
       bookmarksSet,
+      readIdsSet,
       bookmarkSnapshots,
       query: quickSearch,
       mutedKeywords,
@@ -1315,6 +1439,7 @@
           onlyResonance,
           onlyBookmarks,
           entityTypeFilter,
+          signalTierFilter,
           bookmarksSet,
           bookmarkSnapshots,
           query: quickSearch,
@@ -1354,11 +1479,9 @@
       } else {
         cmpBarEl.classList.remove("hidden");
         const baseEntry = compareMeta && compareMeta.entry;
-        const baseDate = baseEntry ? `${baseEntry.report_date} (${baseEntry.run_id})` : compareBundle.report_date;
+        const baseDate = baseEntry ? `${baseEntry.report_date}` : compareBundle.report_date;
         const daysLabel = compareMeta && typeof compareMeta.daysDiff === "number"
-          ? (compareMeta.daysDiff < 1
-              ? `同日早些批次`
-              : `${compareMeta.daysDiff} 天前${compareMeta.isFallback ? " · 距7天最近归档" : ""}`)
+          ? (compareMeta.daysDiff < 1 ? "同日早批" : `${compareMeta.daysDiff}天前`)
           : "";
         let newCnt = 0;
         let upCnt = 0;
@@ -1370,12 +1493,12 @@
           else if (d.status === "down") downCnt += 1;
           else sameCnt += 1;
         });
-        cmpBarEl.appendChild(createEl(doc, "span", "compare-base-text", `周期排名对比基线：${baseDate}${daysLabel ? `（${daysLabel}）` : ""}`));
+        cmpBarEl.appendChild(createEl(doc, "span", "compare-base-text", `对比 ${baseDate}${daysLabel ? `(${daysLabel})` : ""}`));
         const statsWrap = createEl(doc, "div", "compare-stat-pills");
-        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-new", `新上榜 ${newCnt}`));
-        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-up", `上升 ${upCnt}`));
-        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-down", `下降 ${downCnt}`));
-        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-same", `持平 ${sameCnt}`));
+        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-new", `新 ${newCnt}`));
+        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-up", `升 ${upCnt}`));
+        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-down", `降 ${downCnt}`));
+        statsWrap.appendChild(createEl(doc, "span", "rank-delta-badge rank-delta-same", `平 ${sameCnt}`));
         cmpBarEl.appendChild(statsWrap);
       }
     }
@@ -1454,7 +1577,8 @@
         const ent = entry.entity;
         if (!ent) return;
         const rankDiff = bDiffMap ? bDiffMap.get(ent.entity_id) || null : null;
-        const li = createEl(doc, "li", `signal-item${entry.rank <= 3 ? " is-top3" : ""}`);
+        const isRead = Boolean(readIdsSet && readIdsSet.has(ent.entity_id));
+        const li = createEl(doc, "li", `signal-item${entry.rank <= 3 ? " is-top3" : ""}${isRead ? " is-read" : ""}`);
         const rankCol = createEl(doc, "div", "signal-rank-col");
         rankCol.appendChild(createEl(doc, "span", "signal-rank-num", String(entry.rank).padStart(2, "0")));
         const deltaBadge = createRankDeltaBadge(doc, rankDiff, compareMeta);
@@ -1463,13 +1587,23 @@
 
         const bodyCol = createEl(doc, "div", "signal-content-col");
         const top = createEl(doc, "div", "signal-top");
-        const titleText = (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title;
-        top.appendChild(createSafeLinkOrSpan(doc, titleText, ent.url, "signal-title"));
+        const titleInfo = getPrimaryTitleInfo(ent);
+        const titleWrap = createEl(doc, "div", "signal-title-wrap");
+        titleWrap.appendChild(createSafeLinkOrSpan(doc, titleInfo.primary, ent.url, "signal-title"));
+        if (titleInfo.orig) {
+          titleWrap.appendChild(createEl(doc, "div", "signal-orig-title", titleInfo.orig));
+        }
+        top.appendChild(titleWrap);
 
         const rightMetrics = createEl(doc, "div", "signal-metrics-right");
         if (Array.isArray(ent.metric_history) && ent.metric_history.length >= 2) {
           const spSvg = createSparklineSvg(doc, ent.metric_history);
           if (spSvg) rightMetrics.appendChild(spSvg);
+        }
+        if (Array.isArray(ent.metric_history) && ent.metric_history.length >= 3) {
+          rightMetrics.appendChild(
+            createEl(doc, "span", "metric-chip signal-streak-pill", `连榜 ${ent.metric_history.length} 天`)
+          );
         }
         if (entry.basis_badge) {
           const isGrowth = bkey === "rising" || entry.basis_badge.includes("/天");
@@ -1512,7 +1646,7 @@
         }
 
         if (summary.takeaway) {
-          bodyCol.appendChild(createEl(doc, "p", "signal-takeaway", `工程评估：${summary.takeaway}`));
+          bodyCol.appendChild(createEl(doc, "p", "signal-takeaway", summary.takeaway));
         }
 
         const metaLine = createEl(doc, "div", "signal-meta-line");
@@ -1523,6 +1657,9 @@
         if (ent.language) metaBits.push(ent.language);
         metaBits.push(TIER_LABELS[ent.signal_tier] || ent.signal_tier);
         metaLeft.appendChild(createEl(doc, "span", "", metaBits.join(" · ")));
+        if (isRead) {
+          metaLeft.appendChild(createEl(doc, "span", "signal-read-pill", "已阅"));
+        }
 
         (ent.matched_domains || []).slice(0, 2).forEach((dkey) => {
           const dm = domainMetaMap.get(dkey);
@@ -1673,7 +1810,11 @@
     pageInfo.slice.forEach((ent) => {
       const tr = createEl(doc, "tr");
       const titleTd = createEl(doc, "td");
-      titleTd.appendChild(createSafeLinkOrSpan(doc, (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title, ent.url, "signal-title"));
+      const rowTitle = getPrimaryTitleInfo(ent);
+      titleTd.appendChild(createSafeLinkOrSpan(doc, rowTitle.primary, ent.url, "signal-title"));
+      if (rowTitle.orig) {
+        titleTd.appendChild(createEl(doc, "div", "signal-orig-title", rowTitle.orig));
+      }
       const subDesc = trimSentence(pickStructuredSummary(ent).overview, 110);
       if (subDesc) {
         titleTd.appendChild(createEl(doc, "div", "explorer-sub-desc", subDesc));
@@ -1824,7 +1965,10 @@
       onlyResonance: false,
       onlyBookmarks: false,
       onlyMovers: false,
+      onlyStreak: false,
+      onlyUnread: false,
       entityTypeFilter: "all",
+      signalTierFilter: "all",
       boardView: "rising",
       boardPage: 1,
       boardPageSize: prefs.boardPageSize,
@@ -1842,9 +1986,11 @@
       lastFocusedEl: null,
       quickSearch: "",
       bookmarksSet: loadBookmarks(),
+      readIdsSet: loadReadIds(),
       bookmarkSnapshots: loadBookmarkSnapshots(),
       onSelectChannel: null,
       onToggleBookmark: null,
+      onMarkRead: null,
       onBoardPageChange: null,
       onExplorerPageChange: null,
       onSelectBoardView: null
@@ -1923,6 +2069,13 @@
         populateFilterMenus(doc, activeBundle, state, rerender);
         renderBundle(doc, activeBundle, state);
       }
+    };
+
+    state.onMarkRead = (eid) => {
+      if (!eid || state.readIdsSet.has(eid)) return;
+      state.readIdsSet.add(eid);
+      saveReadIds(state.readIdsSet);
+      rerender();
     };
 
     state.onBoardPageChange = (targetPage) => {
@@ -2055,6 +2208,46 @@
         rerender();
       });
     }
+    const signalTierSel = doc.getElementById("select-signal-tier");
+    if (signalTierSel) {
+      signalTierSel.addEventListener("change", () => {
+        state.signalTierFilter = signalTierSel.value || "all";
+        state.boardPage = 1;
+        rerender();
+      });
+    }
+    const streakToggle = doc.getElementById("toggle-boards-streak");
+    if (streakToggle) {
+      streakToggle.addEventListener("change", () => {
+        state.onlyStreak = Boolean(streakToggle.checked);
+        state.boardPage = 1;
+        rerender();
+      });
+    }
+    const unreadToggle = doc.getElementById("toggle-boards-unread");
+    if (unreadToggle) {
+      unreadToggle.addEventListener("change", () => {
+        state.onlyUnread = Boolean(unreadToggle.checked);
+        state.boardPage = 1;
+        rerender();
+      });
+    }
+    const markAllReadBtn = doc.getElementById("btn-mark-all-read");
+    if (markAllReadBtn) {
+      markAllReadBtn.addEventListener("click", () => {
+        if (!activeBundle) return;
+        const boards = state.lastChannelBoards || {};
+        const bkey = state.boardView === "overview" ? "rising" : (state.boardView || "rising");
+        const pageInfo = paginateItems(boards[bkey] || [], state.boardPage, state.boardPageSize);
+        pageInfo.slice.forEach((item) => {
+          if (item && item.entity_id) state.readIdsSet.add(item.entity_id);
+        });
+        saveReadIds(state.readIdsSet);
+        const moreMenu = doc.getElementById("more-tools-menu");
+        if (moreMenu) moreMenu.open = false;
+        rerender();
+      });
+    }
 
     const exportCurrentBoard = (format) => {
       if (!activeBundle) return;
@@ -2075,7 +2268,7 @@
           rows.push([
             item.rank,
             ENTITY_TYPE_LABELS[ent.entity_type] || ent.entity_type,
-            (ent.llm && ent.llm.zh_title) ? ent.llm.zh_title : ent.title,
+            getPrimaryTitleInfo(ent).primary,
             ent.url || "",
             ent.primary_domain || "",
             TIER_LABELS[ent.signal_tier] || ent.signal_tier,
@@ -2459,6 +2652,7 @@
     buildChannelBoards,
     matchesChannel,
     pickStructuredSummary,
+    getPrimaryTitleInfo,
     populateFilterMenus,
     DEFAULT_CUSTOM_WEIGHTS,
     computeCustomScore,

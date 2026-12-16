@@ -30,6 +30,11 @@ _RSS_ACCEPT_HEADERS = {
     )
 }
 _GH_RELEASE_PATH_RE = re.compile(r"^/([^/]+)/([^/]+)/releases(?:/|$)", re.I)
+_NOISY_GH_RELEASE_RE = re.compile(
+    r"(?:\bbleeding\b|\bnightly\b|\bcanary\b|\bsnapshot\b|\bpre[- ]?release\b|"
+    r"[-.](?:alpha|beta|rc|dev)\d*\b|^b\d{4,6}\b)",
+    re.I,
+)
 
 
 def _extract_html_summary_and_links(raw_html: str) -> tuple[str, str]:
@@ -126,15 +131,21 @@ class RssFeedsCollector(SourceCollector):
                 frozenset({feed_host}) if feed_host and feed_host != "github.com" else frozenset()
             )
 
+            is_gh_rel_feed = fcfg.url.rstrip("/").lower().endswith("/releases.atom")
             entry_cap = (
                 min(2, self._config.max_entries_per_feed)
-                if fcfg.url.rstrip("/").lower().endswith("/releases.atom")
-                else self._config.max_entries_per_feed
+                if is_gh_rel_feed
+                else (fcfg.max_entries_override or self._config.max_entries_per_feed)
             )
-            for entry in entries[:entry_cap]:
+            scan_limit = max(entry_cap, 10) if is_gh_rel_feed else entry_cap
+            for entry in entries[:scan_limit]:
+                if len(feed_records) >= entry_cap:
+                    break
                 link = str(getattr(entry, "link", "") or "").strip()
                 title = re.sub(r"\s+", " ", str(getattr(entry, "title", "") or "")).strip()
                 if not link or not title:
+                    continue
+                if is_gh_rel_feed and _NOISY_GH_RELEASE_RE.search(title):
                     continue
                 pub_at = parse_struct_time_utc(
                     getattr(entry, "published_parsed", None)
@@ -158,6 +169,8 @@ class RssFeedsCollector(SourceCollector):
                     content_html if len(content_html) > len(summary_html) else summary_html
                 )
                 summary, body_with_links = _extract_html_summary_and_links(richer_html)
+                if is_gh_rel_feed and re.search(r"\bnot a release\b", summary[:120], re.I):
+                    continue
 
                 # GitHub releases.atom -> enrich title with repo slug & ground directly
                 direct_repo_url: str | None = None
