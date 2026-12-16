@@ -1,0 +1,347 @@
+{
+  "schema_version": 1,
+  "current_run_id": "20261216T000002Z",
+  "updated_at_utc": "2026-12-16T00:00:02.202316Z",
+  "releases": [
+    {
+      "run_id": "20261216T000002Z",
+      "report_date": "2026-12-16",
+      "as_of_utc": "2026-12-16T00:00:02.202316Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261216T000002Z/bundle.json",
+      "report_path": "releases/20261216T000002Z/report.md",
+      "bundle_sha256": "8796271a67aa168f8f3a1918c12c4b3bb884be22f913b5c8995d35035f0563c7",
+      "entity_count": 652
+    },
+    {
+      "run_id": "20261215T000002Z",
+      "report_date": "2026-12-15",
+      "as_of_utc": "2026-12-15T00:00:02.322211Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261215T000002Z/bundle.json",
+      "report_path": "releases/20261215T000002Z/report.md",
+      "bundle_sha256": "b5a1df2fd78e355fb56791a0eb285a4d6652129089b02a2b46c11e9f1dc93ef3",
+      "entity_count": 699
+    },
+    {
+      "run_id": "20261214T000003Z",
+      "report_date": "2026-12-14",
+      "as_of_utc": "2026-12-14T00:00:03.005453Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261214T000003Z/bundle.json",
+      "report_path": "releases/20261214T000003Z/report.md",
+      "bundle_sha256": "170625e8fca2142a7424b278762a65d360d336ff78446b88cb83bf08867936a7",
+      "entity_count": 708
+    },
+    {
+      "run_id": "20261213T000002Z",
+      "report_date": "2026-12-13",
+      "as_of_utc": "2026-12-13T00:00:02.812305Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261213T000002Z/bundle.json",
+      "report_path": "releases/20261213T000002Z/report.md",
+      "bundle_sha256": "68abc17d5f1f0b8e004682b5035e4aced83297eb821a5441a442dbe13b9a5996",
+      "entity_count": 693
+    },
+    {
+      "run_id": "20261212T151504Z",
+      "report_date": "2026-12-12",
+      "as_of_utc": "2026-12-12T15:15:04.739775Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261212T151504Z/bundle.json",
+      "report_path": "releases/20261212T151504Z/report.md",
+      "bundle_sha256": "912a519f47401767b4c7d7fc23717cd6b4cf060bf00e407e2315b72119779a58",
+      "entity_count": 709
+    },
+    {
+      "run_id": "20261212T082057Z",
+      "report_date": "2026-12-12",
+      "as_of_utc": "2026-12-12T08:20:57.990361Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261212T082057Z/bundle.json",
+      "report_path": "releases/20261212T082057Z/report.md",
+      "bundle_sha256": "092fca89551c315e59df6d97cf2768d34eaf75b00ccf0ca66f6fa1fce398a8f5",
+      "entity_count": 680
+    },
+    {
+      "run_id": "20261212T081636Z",
+      "report_date": "2026-12-12",
+      "as_of_utc": "2026-12-12T08:16:36.076244Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261212T081636Z/bundle.json",
+      "report_path": "releases/20261212T081636Z/report.md",
+      "bundle_sha256": "de0fd0aab1fba63b994d1c1aef8ff04bc053baa442c3928dc90a23fd89719aa8",
+      "entity_count": 711
+    },
+    {
+      "run_id": "20261212T000003Z",
+      "report_date": "2026-12-12",
+      "as_of_utc": "2026-12-12T00:00:03.424204Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261212T000003Z/bundle.json",
+      "report_path": "releases/20261212T000003Z/report.md",
+      "bundle_sha256": "6d86d23b67d05d94d049537b93dd6103065336e208a03bc4ecee74d504f1ff42",
+      "entity_count": 609
+    },
+    {
+      "run_id": "20261211T000003Z",
+      "report_date": "2026-12-11",
+      "as_of_utc": "2026-12-11T00:00:03.897705Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261211T000003Z/bundle.json",
+      "report_path": "releases/20261211T000003Z/report.md",
+      "bundle_sha256": "3f0c6455d885a148e08a046391c4f36f28bfb412a9c3d92a689f2aa195a25415",
+      "entity_count": 596
+    },
+    {
+      "run_id": "20261210T000003Z",
+      "report_date": "2026-12-10",
+      "as_of_utc": "2026-12-10T00:00:03.580006Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261210T000003Z/bundle.json",
+      "report_path": "releases/20261210T000003Z/report.md",
+      "bundle_sha256": "bd5df2b25e8d00fe47ea3fdfdf648726a881da3001dacda026e012067c910341",
+      "entity_count": 626
+    },
+    {
+      "run_id": "20261209T000003Z",
+      "report_date": "2026-12-09",
+      "as_of_utc": "2026-12-09T00:00:03.066290Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261209T000003Z/bundle.json",
+      "report_path": "releases/20261209T000003Z/report.md",
+      "bundle_sha256": "675f31968639cf22acf560599b580538d7c5159d1657a3a29246456e161f72ca",
+      "entity_count": 608
+    },
+    {
+      "run_id": "20261208T000002Z",
+      "report_date": "2026-12-08",
+      "as_of_utc": "2026-12-08T00:00:02.845137Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261208T000002Z/bundle.json",
+      "report_path": "releases/20261208T000002Z/report.md",
+      "bundle_sha256": "89828eedb5a763a258b875753cc88ff0e70a307a4131fb6ffa73acc0de258b03",
+      "entity_count": 629
+    },
+    {
+      "run_id": "20261207T000002Z",
+      "report_date": "2026-12-07",
+      "as_of_utc": "2026-12-07T00:00:02.760831Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261207T000002Z/bundle.json",
+      "report_path": "releases/20261207T000002Z/report.md",
+      "bundle_sha256": "b4ad9108bef85953ea01ec95d4f1eac13fcf126f57c93f40b1f3c0c235be4472",
+      "entity_count": 584
+    },
+    {
+      "run_id": "20261206T000003Z",
+      "report_date": "2026-12-06",
+      "as_of_utc": "2026-12-06T00:00:03.072638Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261206T000003Z/bundle.json",
+      "report_path": "releases/20261206T000003Z/report.md",
+      "bundle_sha256": "431a2e21f33c6ceff64b7813159cdf9eeb1337c7783a7a82f0d0b452d22a742d",
+      "entity_count": 590
+    },
+    {
+      "run_id": "20261204T000003Z",
+      "report_date": "2026-12-04",
+      "as_of_utc": "2026-12-04T00:00:03.086424Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261204T000003Z/bundle.json",
+      "report_path": "releases/20261204T000003Z/report.md",
+      "bundle_sha256": "8f56dd7d143ff7158a34fbbc68d6505b7c62151d469a91e35ea3a7abf01c60a7",
+      "entity_count": 643
+    },
+    {
+      "run_id": "20261203T000002Z",
+      "report_date": "2026-12-03",
+      "as_of_utc": "2026-12-03T00:00:02.329931Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261203T000002Z/bundle.json",
+      "report_path": "releases/20261203T000002Z/report.md",
+      "bundle_sha256": "48e91f8d658910d8a895217ee44af55fdcba335d402c8f7cb60327e66e159993",
+      "entity_count": 621
+    },
+    {
+      "run_id": "20261202T000002Z",
+      "report_date": "2026-12-02",
+      "as_of_utc": "2026-12-02T00:00:02.563057Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261202T000002Z/bundle.json",
+      "report_path": "releases/20261202T000002Z/report.md",
+      "bundle_sha256": "96b41c25ef3d107566ab39261d0b7a7302e27e8443bce26c0d911c4ef0d387f9",
+      "entity_count": 569
+    },
+    {
+      "run_id": "20261130T014455Z",
+      "report_date": "2026-11-30",
+      "as_of_utc": "2026-11-30T01:44:55.213354Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261130T014455Z/bundle.json",
+      "report_path": "releases/20261130T014455Z/report.md",
+      "bundle_sha256": "1341efbbf05fa2f9c3f2b0db9f00b6a82a96d83aa7da49e2ded1df452ae05deb",
+      "entity_count": 311
+    },
+    {
+      "run_id": "20261128T035955Z",
+      "report_date": "2026-11-28",
+      "as_of_utc": "2026-11-28T03:59:55.977818Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261128T035955Z/bundle.json",
+      "report_path": "releases/20261128T035955Z/report.md",
+      "bundle_sha256": "9c035850f50c059f7c57622537e75ce4e4b9fca9aca5304d0b8b3b53636212f0",
+      "entity_count": 680
+    },
+    {
+      "run_id": "20261127T091401Z",
+      "report_date": "2026-11-27",
+      "as_of_utc": "2026-11-27T09:14:01.079742Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261127T091401Z/bundle.json",
+      "report_path": "releases/20261127T091401Z/report.md",
+      "bundle_sha256": "d4b96e261a1bbbb406099ccf86491bb55e7d9c962994e59e89a4c351acc0e189",
+      "entity_count": 668
+    },
+    {
+      "run_id": "20261127T084200Z",
+      "report_date": "2026-11-27",
+      "as_of_utc": "2026-11-27T08:42:00.206894Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261127T084200Z/bundle.json",
+      "report_path": "releases/20261127T084200Z/report.md",
+      "bundle_sha256": "dbef2b63d30cccd2f12c8fd4406cb2a2bab30ddf20312062fb5d47e34809e619",
+      "entity_count": 475
+    },
+    {
+      "run_id": "20261127T042254Z",
+      "report_date": "2026-11-27",
+      "as_of_utc": "2026-11-27T04:22:54.801328Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261127T042254Z/bundle.json",
+      "report_path": "releases/20261127T042254Z/report.md",
+      "bundle_sha256": "118cb7fe791b40fb0ee366a22af849e0d22e9b2eb2293b3a5e06b1a51964fda0",
+      "entity_count": 667
+    },
+    {
+      "run_id": "20261127T011503Z",
+      "report_date": "2026-11-27",
+      "as_of_utc": "2026-11-27T01:15:03.026081Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261127T011503Z/bundle.json",
+      "report_path": "releases/20261127T011503Z/report.md",
+      "bundle_sha256": "b93348fc4f1038e69a7e472e0a7a61fc249429435dccef29d286fd60610ffe10",
+      "entity_count": 638
+    },
+    {
+      "run_id": "20261127T010833Z",
+      "report_date": "2026-11-27",
+      "as_of_utc": "2026-11-27T01:08:33.142489Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261127T010833Z/bundle.json",
+      "report_path": "releases/20261127T010833Z/report.md",
+      "bundle_sha256": "fbbfae76fb2e1275ca1d350ba6079d9f6166e8d10c378ecc33f4f597bd298ed1",
+      "entity_count": 214
+    },
+    {
+      "run_id": "20261126T075724Z",
+      "report_date": "2026-11-26",
+      "as_of_utc": "2026-11-26T07:57:24.997647Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261126T075724Z/bundle.json",
+      "report_path": "releases/20261126T075724Z/report.md",
+      "bundle_sha256": "b95b6d02fc7b6cafbed7eddb8190b3c8e5bf7cb7226ae346797fbe639b7a2314",
+      "entity_count": 417
+    },
+    {
+      "run_id": "20261126T075058Z",
+      "report_date": "2026-11-26",
+      "as_of_utc": "2026-11-26T07:50:58.410917Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261126T075058Z/bundle.json",
+      "report_path": "releases/20261126T075058Z/report.md",
+      "bundle_sha256": "a35adaabfb339738f00e545c65d4ed114ca6486c5b99bb4aa9225722fd96a390",
+      "entity_count": 637
+    },
+    {
+      "run_id": "20261126T074942Z",
+      "report_date": "2026-11-26",
+      "as_of_utc": "2026-11-26T07:49:42.473754Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261126T074942Z/bundle.json",
+      "report_path": "releases/20261126T074942Z/report.md",
+      "bundle_sha256": "1c96e12a3e9d2c697718a39adbb0896b7fd57bdc3c82ea569cb1f509187f9a90",
+      "entity_count": 637
+    },
+    {
+      "run_id": "20261126T074733Z",
+      "report_date": "2026-11-26",
+      "as_of_utc": "2026-11-26T07:47:33.885221Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261126T074733Z/bundle.json",
+      "report_path": "releases/20261126T074733Z/report.md",
+      "bundle_sha256": "3bd3e8ba7361c42636c7a7f2c0916bfc787045bf289544119f6aba6ba44dc753",
+      "entity_count": 637
+    },
+    {
+      "run_id": "20261126T015333Z",
+      "report_date": "2026-11-26",
+      "as_of_utc": "2026-11-26T01:53:33.094921Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261126T015333Z/bundle.json",
+      "report_path": "releases/20261126T015333Z/report.md",
+      "bundle_sha256": "aee02c6a5344148673b96de13ae118d036b28abcef323a787d6e37d7a22dc9c4",
+      "entity_count": 642
+    },
+    {
+      "run_id": "20261126T015137Z",
+      "report_date": "2026-11-26",
+      "as_of_utc": "2026-11-26T01:51:37.955251Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261126T015137Z/bundle.json",
+      "report_path": "releases/20261126T015137Z/report.md",
+      "bundle_sha256": "cd9b688914d4a60111bbc042882608f17915c8d98f8f3a4ae0d5c8602f5c6960",
+      "entity_count": 642
+    },
+    {
+      "run_id": "20261124T073938Z",
+      "report_date": "2026-11-24",
+      "as_of_utc": "2026-11-24T07:39:38.925655Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261124T073938Z/bundle.json",
+      "report_path": "releases/20261124T073938Z/report.md",
+      "bundle_sha256": "b6b7c186727c24179c39f9cca8f3b192c8c6ff1ae69b485defae7cb900312c84",
+      "entity_count": 572
+    },
+    {
+      "run_id": "20261124T073734Z",
+      "report_date": "2026-11-24",
+      "as_of_utc": "2026-11-24T07:37:34.954263Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261124T073734Z/bundle.json",
+      "report_path": "releases/20261124T073734Z/report.md",
+      "bundle_sha256": "f0bb25c1d84494f4cb2f9d47b094129b5bdef24b863d7c427a2c0745037f136f",
+      "entity_count": 572
+    },
+    {
+      "run_id": "20261124T072047Z",
+      "report_date": "2026-11-24",
+      "as_of_utc": "2026-11-24T07:20:47.887634Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261124T072047Z/bundle.json",
+      "report_path": "releases/20261124T072047Z/report.md",
+      "bundle_sha256": "e19b904ad3ad5c897342c877cdd1056354671b05c0064d1fddfc34e4f2024c5f",
+      "entity_count": 572
+    },
+    {
+      "run_id": "20261124T044249Z",
+      "report_date": "2026-11-24",
+      "as_of_utc": "2026-11-24T04:42:49.707107Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261124T044249Z/bundle.json",
+      "report_path": "releases/20261124T044249Z/report.md",
+      "bundle_sha256": "0f49c27b370a55b288f0d31caa0fe2fa0b6797de77f2902a3af64a31f36e7dbb",
+      "entity_count": 579
+    }
+  ]
+}
