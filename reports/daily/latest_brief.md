@@ -1,14 +1,14 @@
-📡 **TechPulse Radar 2026-12-17 技术情报早报**（信号 798 条 · 跨源共振 9 条）
+📡 **TechPulse Radar 2026-12-17 技术情报早报**（信号 871 条 · 跨源共振 11 条）
 
 🚀 **增长最快 Top 3**
-- #1 [stablyai/orca](https://github.com/stablyai/orca)（+2700.3/天 (实测19h)）：Orca 允许您使用自己的订阅编排运行多个编程 Agent（例如 Claude Code、Grok、A…
-- #2 [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes)（+1646.5/天 (实测19h)）：开源 AI 视频编辑器：创建、编辑、重制。
-- #3 [Ray-lea/Argus](https://github.com/Ray-lea/Argus)（+1487.5/天 (实测19h)）：快速、现代、信息丰富的 Windows 任务管理器
+- #1 [stablyai/orca](https://github.com/stablyai/orca)（+2706.3/天 (实测19h)）：Orca 允许您使用自己的订阅编排运行多个编程 Agent（例如 Claude Code、Grok、A…
+- #2 [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes)（+1646.8/天 (实测19h)）：开源 AI 视频编辑器：创建、编辑、重制。
+- #3 [Ray-lea/Argus](https://github.com/Ray-lea/Argus)（+1488.5/天 (实测19h)）：快速、现代、信息丰富的 Windows 任务管理器
 
 🔥 **社区最火 Top 3**
-- #1 [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF)（热度 95.5）：Unsloth Dynamic v3.1 GGUF 实现了卓越的本地推理精度。
-- #2 [deepseek-ai/DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)（热度 93.5）：DeepSeek-V4.1-Flash-1214 是基于 DeepSeek-V4.1-Flash 和…
-- #3 [Opensky – OpenAI Skydive 的开源替代品](https://news.ycombinator.com/item?id=50920909)（热度 87.7）：Opensky 是一款适用于 macOS、Windows 和 Linux 的免费 AI 桌面代理。
+- #1 [saadkamal/opensky](https://github.com/saadkamal/opensky)（热度 100.0）：适用于 macOS、Windows 和 Linux 的 OpenAI Skydive 的最佳开源替代方…
+- #2 [使用 Gemini Live 1 和 Gemini Live Duplex 1 推动自然对…](https://deepmind.google/blog/introducing-gemini-live-duplex-1-and-gemini-live-1)（热度 95.7）：Google 推出 Gemini Live 1 和 Gemini Live Duplex 1，支持实时…
+- #3 [deepseek-ai/DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)（热度 93.5）：DeepSeek-V4.1-Flash-1214 是基于 DeepSeek-V4.1-Flash 和…
 
 🏭 **工业制造 / 端侧物理 AI 重点**
 - [Narcissus：任何视频、任何机器人从模拟到真实的代理进化](https://arxiv.org/abs/2612.26114)（制造 98）：视觉上令人信服的真实到模拟回放并不能保证控制器能够在物理硬件上生存。
