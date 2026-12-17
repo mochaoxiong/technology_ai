@@ -968,7 +968,7 @@
           || (m.likes || 0) >= 50
           || ((onlyNewsCommunity || entityTypeFilter === "__news_community__")
             && (e.entity_type === "article" || e.entity_type === "discussion")
-            && ((e.domain_relevance || 0) >= 15 || (m.points || 0) >= 20 || (m.reactions || 0) >= 15));
+            && (e.domain_relevance || 0) >= 15);
         if (!eligibleAll) return false;
       }
       if (mfgOnly && (e.manufacturing_score || 0) < 30) return false;

@@ -38,7 +38,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install package
-        run: uv pip install --system -e .
+        run: uv sync
 
       - name: Hydrate explicit checkpoint from radar-data branch
         id: bootstrap_data
@@ -61,7 +61,7 @@ jobs:
             done
           elif [ "$RC" -eq 2 ]; then
             echo "base_data_sha=BOOTSTRAP" >> "$GITHUB_OUTPUT"
-            python - <<'PY'
+            uv run python - <<'PY'
           from datetime import UTC, datetime
           from pathlib import Path
           from tech_radar.storage.checkpoint import create_empty_checkpoint
@@ -90,7 +90,7 @@ jobs:
           TECH_RADAR_PUBLIC_URL: ${{ secrets.TECH_RADAR_PUBLIC_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
         run: |
           set +e
-          tech-radar run \
+          uv run tech-radar run \
             --checkpoint-in state/metrics_checkpoint.json \
             --checkpoint-out state/metrics_checkpoint.json \
             > run_outcome.json
@@ -108,7 +108,7 @@ jobs:
             fi
             exit "$RC"
           fi
-          python - <<'PY' >> "$GITHUB_OUTPUT"
+          uv run python - <<'PY' >> "$GITHUB_OUTPUT"
           import json
           from pathlib import Path
           outcome = json.loads(Path("run_outcome.json").read_text(encoding="utf-8"))
