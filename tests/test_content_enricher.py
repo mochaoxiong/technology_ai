@@ -788,3 +788,41 @@ def test_v7_boilerplate_stripping_v6_translator_fixes_and_title_batch(tmp_path: 
         )
         assert t_cached == t_out
         assert calls == []
+
+
+def test_v12_changelog_skip_markdown_unescape_release_word_boundary_and_mt_polish() -> None:
+    from tech_radar.adapters.content_enricher import (
+        _extract_release_notes_structured,
+        extract_readme_structured,
+    )
+
+    # 1. Update (YYYY/MM/DD) date-stamped patch note is skipped in favor of real architecture lead
+    card = (
+        "# Qwen4-35B-A3B\n\n"
+        "Update (2026/12/07): The Multi-Token Prediction (MTP) module now supports FP8.\n\n"
+        "Built on a hybrid of linear attention and sparse attention, MiniMax\\-H3 and Qwen4 "
+        "achieve fast long-context inference on consumer GPUs.\n"
+    )
+    ctx = extract_readme_structured(card)
+    assert "Update (2026/12/07)" not in ctx.overview
+    assert "Built on a hybrid of linear attention" in ctx.overview
+    assert "MiniMax-H3" in ctx.overview
+    assert "MiniMax\\-H3" not in ctx.overview
+
+    # 2. Release header regex respects word boundaries ("Changed" stays intact!)
+    rel = _extract_release_notes_structured(
+        "What's Changed Changed docstring formatting for agent tools by @dev in #1234. "
+        "Add support for local CUDA Graph execution by @dev in #1235.",
+        "pydantic-ai v2.82.0",
+    )
+    assert rel.overview.startswith("Changed docstring formatting")
+    assert not rel.overview.startswith("d ")
+
+    # 3. Technical MT polish catches newly observed literal errors
+    polished = polish_technical_chinese(
+        "面向端侧的微型变压器现已普遍可用，并内置 CUDA 图形加速，堪称编码领域的野兽。"
+    )
+    assert "微型 Transformer" in polished
+    assert "正式全面开放" in polished
+    assert "CUDA Graph" in polished
+    assert "领域的强悍表现" in polished

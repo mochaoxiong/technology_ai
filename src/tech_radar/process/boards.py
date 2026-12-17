@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import UTC, datetime, timedelta
 
 from tech_radar.config import HotnessAnchors, ScoringConfig
@@ -35,6 +36,36 @@ _EV_LABELS: dict[Platform, str] = {
     Platform.DEVTO: "DEV.to",
     Platform.V2EX: "V2EX",
 }
+
+_PROFANITY_RANT_RE = re.compile(
+    r"(?:\bfuck(?:ing)?\b|\bgoddamn\b|\bbullshit\b|该死的|他妈的)",
+    re.I,
+)
+_QUOTA_CHATTER_RE = re.compile(
+    r"(?:今早重置|重置了吗|额度大概|怎么如此困难|绑卡|拼车|封号|充值失败|买\s*plus)",
+    re.I,
+)
+
+
+def _is_low_signal_chatter(ent: CanonicalEntity) -> bool:
+    """Detect V2EX account-quota chit-chat or profanity-only rants so they never top boards."""
+    if ent.entity_type != EntityType.DISCUSSION:
+        return False
+    blob = f"{ent.title} {ent.description[:160]}"
+    if Platform.V2EX in ent.platforms and _QUOTA_CHATTER_RE.search(blob):
+        return True
+    return bool(
+        Platform.V2EX in ent.platforms
+        and not ent.target_url
+        and len(ent.description.strip()) < 22
+        and ent.metrics.get("points", 0.0) < 35.0
+    )
+
+
+def _is_profanity_rant(ent: CanonicalEntity) -> bool:
+    if ent.entity_type != EntityType.DISCUSSION:
+        return False
+    return bool(_PROFANITY_RANT_RE.search(f"{ent.title} {ent.description[:220]}"))
 
 
 def _is_anomalous_star_burst(ent: CanonicalEntity) -> bool:
@@ -285,6 +316,10 @@ def compute_hotness_and_frontier(
         hotness = max(0.0, min(100.0, base + combined_boost + recency_adj))
         if _is_anomalous_star_burst(ent):
             hotness = min(hotness, 56.0)
+        if _is_low_signal_chatter(ent):
+            hotness = min(hotness, 24.0)
+        elif _is_profanity_rant(ent):
+            hotness = min(hotness, 54.0)
         ent.hotness_score = round(hotness, 2)
 
         # 2. Explicit frontier criteria E1 / E2 / E3
@@ -351,7 +386,7 @@ def _has_positive_engagement(ent: CanonicalEntity) -> bool:
 
 def _eligible_global(ent: CanonicalEntity, min_rel: int) -> bool:
     """Allow both focus-channel matches AND general industry-agnostic tech trends; reject spam."""
-    if ent.is_excluded:
+    if ent.is_excluded or _is_low_signal_chatter(ent):
         return False
     if ent.hot_topic:
         return True
@@ -444,8 +479,9 @@ def _select_board_candidates(
     hf_families: dict[str, str],
     max_per_rss_author_top: int | None = None,
     max_per_rss_author_total: int | None = None,
+    max_per_hot_topic: int | None = None,
 ) -> list[CanonicalEntity]:
-    """Fold bound discussions, deduplicate articles, cap HF clones & single-blog floods."""
+    """Fold bound discussions, dedup articles, cap HF clones, topic floods & single-blog floods."""
     cand_ids = {e.entity_id for e in sorted_cands}
     # If canonical HF parent model is present in candidate pool, track it so clones don't win first
     canonical_present_fams: set[str] = {
@@ -458,6 +494,7 @@ def _select_board_candidates(
     used_hf_fams: set[str] = set()
     used_adapter_bases: set[str] = set()
     rss_author_counts: dict[str, int] = {}
+    topic_counts: dict[str, int] = {}
 
     for e in sorted_cands:
         if e.entity_type == EntityType.DISCUSSION and any(
@@ -470,6 +507,13 @@ def _select_board_candidates(
         ):
             continue
         if (
+            max_per_hot_topic is not None
+            and e.hot_topic
+            and len(selected) < 20
+            and topic_counts.get(e.hot_topic, 0) >= max_per_hot_topic
+        ):
+            continue
+        if (
             e.entity_type == EntityType.ARTICLE
             and Platform.RSS in e.platforms
             and e.authors
@@ -477,11 +521,9 @@ def _select_board_candidates(
         ):
             src_key = e.authors[0].strip().lower()
             cur_cnt = rss_author_counts.get(src_key, 0)
-            if (
-                max_per_rss_author_top is not None
-                and len(selected) < 25
-                and cur_cnt >= max_per_rss_author_top
-            ):
+            is_release_feed = src_key.endswith("releases")
+            top_cap = 1 if is_release_feed else max_per_rss_author_top
+            if top_cap is not None and len(selected) < 25 and cur_cnt >= top_cap:
                 continue
             if max_per_rss_author_total is not None and cur_cnt >= max_per_rss_author_total:
                 continue
@@ -500,6 +542,8 @@ def _select_board_candidates(
             used_hf_fams.add(fam_key)
         selected.append(e)
         selected_ids.add(e.entity_id)
+        if e.hot_topic:
+            topic_counts[e.hot_topic] = topic_counts.get(e.hot_topic, 0) + 1
         if e.entity_type == EntityType.ARTICLE and Platform.RSS in e.platforms and e.authors:
             src_key = e.authors[0].strip().lower()
             rss_author_counts[src_key] = rss_author_counts.get(src_key, 0) + 1
@@ -528,6 +572,7 @@ def build_boards_and_tiers(
         e
         for e in entities
         if _eligible_global(e, min_rel)
+        and not _is_profanity_rant(e)
         and e.event_at_utc is not None
         and latest_low <= e.event_at_utc.astimezone(UTC) <= latest_high
     ]
@@ -645,7 +690,7 @@ def build_boards_and_tiers(
         )
     )
     future_picked = _select_board_candidates(
-        future_cands, limit=b.board_size, hf_families=hf_families
+        future_cands, limit=b.board_size, hf_families=hf_families, max_per_hot_topic=2
     )
     future_board = [
         BoardEntry(

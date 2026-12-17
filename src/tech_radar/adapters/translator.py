@@ -31,17 +31,26 @@ _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 _DANGLING_ELLIPSIS_RE = re.compile(r"(?:\s*[+\-/,:、，]|\s*(?:以及|和|与))\s*…$")
 _AGENT_JOIN_RE = re.compile(r"Agent([工具的与和在可])")
 _README_JOIN_RE = re.compile(r"README([跟踪使用提供包含支持])")
-_CACHE_LANG = "zh-CN-v8"
-_COMPAT_CACHE_LANGS = ("zh-CN-v8", "zh-CN-v7")
+_CACHE_LANG = "zh-CN-v9"
+_COMPAT_CACHE_LANGS = ("zh-CN-v9", "zh-CN-v8", "zh-CN-v7")
 _DLR_DISTRIBUTOR_PLACEHOLDER = "__TECHPULSE_DISTRIBUTOR__"
 _PRE_MT_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bembodied\s+ai\b", re.I), "具身智能"),
+    (re.compile(r"\bembodied\s+(?:ai|intelligence)\b", re.I), "具身智能"),
     (re.compile(r"\bopen[- ]weight\b", re.I), "开源权重"),
     (re.compile(r"\bactive\s+parameters?\b", re.I), "激活参数"),
     (re.compile(r"\bnative\s+generation\b", re.I), "原生生成"),
+    (re.compile(r"\bpost[- ]training\b", re.I), "后训练"),
+    (re.compile(r"\btraining\s+pipeline\b", re.I), "训练流程"),
+    (re.compile(r"\bfor\s+any\s+model\b", re.I), "支持任意模型"),
+    (re.compile(r"\bany\s+model\b", re.I), "任意模型"),
+    (re.compile(r"\bmodel\s+page\b", re.I), "模型主页"),
+    (re.compile(r"\btoken[- ]level\b", re.I), "Token 级"),
+    (re.compile(r"\bcompact\s+tokens?\b", re.I), "紧凑 Token"),
     (re.compile(r"\bagent\s+harness\b", re.I), "Agent 运行框架"),
     (re.compile(r"\bagent\s+skills?\b", re.I), "Agent 技能"),
     (re.compile(r"\bresell\s+tokens?\b", re.I), "转售 Token"),
+    (re.compile(r"\bCUDA\s+Graphs?\b", re.I), "CUDA Graph"),
+    (re.compile(r"\bgenerally\s+available\b", re.I), "正式全面开放"),
     (re.compile(r"\bMeet\s+Skydive\b"), "OpenAI 发布 Skydive"),
 )
 _CODEX_LIST_RE = re.compile(r"(Claude\s*Code[、,，\s]*)法典")
@@ -205,6 +214,33 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("跳伞替代品", "Skydive 开源替代方案"),
     ("跳伞的开源替代", "Skydive 开源替代"),
     ("开放天空", "Opensky"),
+    ("装备智能", "具身智能"),
+    ("任何型号", "任意模型"),
+    ("型号页面", "模型主页"),
+    ("该型号的", "该模型的"),
+    ("培训管道", "训练流程"),
+    ("培训后", "后训练"),
+    ("紧凑令牌", "紧凑 Token"),
+    ("令牌级", "Token 级"),
+    ("3T级模式", "3T 级模型"),
+    ("Agent 模式，也是我们", "Agent 模型，也是我们"),
+    ("固定模型的粗糙边缘", "打磨并修复了模型的细节短板"),
+    ("前面：", "本期看点："),
+    ("克登利夫", "Kdenlive"),
+    ("怪异机器编程", "Weird Machine 编程"),
+    ("奇怪的机器编程", "Weird Machine 编程"),
+    ("屏幕代理", "屏幕 Agent"),
+    ("代理客户研究", "Agent 客户研究"),
+    ("代理世界模型", "Agent 世界模型"),
+    ("代理工程", "Agent 工程"),
+    ("对于代理来说", "对于 Agent 来说"),
+    ("LLM 规划师的操纵器", "面向 LLM 规划器的 GUI 执行模型"),
+    ("微型变压器", "微型 Transformer"),
+    ("小型变压器", "小型 Transformer"),
+    ("视觉变压器", "Vision Transformer"),
+    ("CUDA 图形", "CUDA Graph"),
+    ("普遍可用", "正式全面开放"),
+    ("领域的野兽", "领域的强悍表现"),
 )
 
 _TOKEN_TERM_RE = re.compile(

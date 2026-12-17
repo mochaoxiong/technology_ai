@@ -3,10 +3,10 @@
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const QUADRANTS = [
-    { key: "rising", label: "增长最快", shortLabel: "增长最快", color: "#059669" },
-    { key: "future", label: "前沿与新星", shortLabel: "前沿与新星", color: "#7c3aed" },
-    { key: "latest", label: "最新发布", shortLabel: "最新发布", color: "#2563eb" },
-    { key: "hot", label: "最热门", shortLabel: "最热门", color: "#d97706" }
+    { key: "rising", label: "开源飙升", shortLabel: "开源飙升", color: "#059669" },
+    { key: "future", label: "论文与新星", shortLabel: "论文与新星", color: "#7c3aed" },
+    { key: "latest", label: "新闻与讨论", shortLabel: "新闻与讨论", color: "#2563eb" },
+    { key: "hot", label: "今日焦点", shortLabel: "今日焦点", color: "#d97706" }
   ];
   const RING_ORDER = ["deep_eval", "track", "watch", "horizon"];
   const RING_LABELS = {
@@ -54,7 +54,7 @@
     const seen = new Set();
 
     const sourceBoards = channelBoards || (bundle.boards || {});
-    for (let rankIdx = 0; rankIdx < 15; rankIdx++) {
+    for (let rankIdx = 0; rankIdx < 8; rankIdx++) {
       QUADRANTS.forEach((q) => {
         const list = sourceBoards[q.key] || [];
         if (rankIdx >= list.length) return;
@@ -128,6 +128,23 @@
     const domainNameMap = new Map((bundle.domains || []).map((d) => [d.key, d.display_name]));
     const buckets = resolveQuadrantBuckets(bundle, channelBoards);
     const placed = [];
+    // Reserve bounding boxes for the 4 ring labels so blip labels never overlap them
+    const placedLabels = ringRadii.map((r) => ({
+      x1: cx + 4,
+      y1: cy - r + 2,
+      x2: cx + 72,
+      y2: cy - r + 23
+    }));
+    const estimateLabelWidth = (txt) => {
+      let w = 0;
+      for (let i = 0; i < txt.length; i++) {
+        w += txt.charCodeAt(i) > 127 ? 11.5 : 6.8;
+      }
+      return Math.max(24, w + 8);
+    };
+    const boxesOverlap = (a, b) => (
+      a.x1 < b.x2 + 4 && a.x2 + 4 > b.x1 && a.y1 < b.y2 + 3 && a.y2 + 3 > b.y1
+    );
     const blipMap = new Map();
     const sideBtnMap = new Map();
     const tooltipPos = (px, py) => {
@@ -227,6 +244,68 @@
           "stroke-width": 1.6
         });
         g.appendChild(circle);
+        // Directly label the top 3 items per quadrant with collision-avoidance
+        if (qIdx < 3) {
+          const rawShort = (
+            labelTitle.includes("/") ? labelTitle.split("/").slice(-1)[0] : labelTitle
+          ).trim();
+          const shortLbl = rawShort.length > 11 ? `${rawShort.slice(0, 11)}…` : rawShort;
+          const lblW = estimateLabelWidth(shortLbl);
+          const lblH = 15;
+          const natRight = px >= cx;
+          const candidates = [];
+          [0, -17, 17, -33, 33, -49, 49].forEach((dy) => {
+            candidates.push({ right: natRight, dy });
+          });
+          [-17, 17, -33, 33].forEach((dy) => {
+            candidates.push({ right: !natRight, dy });
+          });
+          let chosen = null;
+          for (let ci = 0; ci < candidates.length; ci++) {
+            const c = candidates[ci];
+            const tx = c.right ? px + radius + 6 : px - radius - 6;
+            const ty = py + 4 + c.dy;
+            const box = {
+              x1: c.right ? tx : tx - lblW,
+              y1: ty - lblH + 3,
+              x2: c.right ? tx + lblW : tx,
+              y2: ty + 3
+            };
+            if (box.x1 < 14 || box.x2 > 846 || box.y1 < 20 || box.y2 > 704) continue;
+            if (!placedLabels.some((b) => boxesOverlap(box, b))) {
+              chosen = { tx, ty, dy: c.dy, right: c.right, box };
+              break;
+            }
+          }
+          if (chosen) {
+            placedLabels.push(chosen.box);
+            if (Math.abs(chosen.dy) >= 12) {
+              g.appendChild(svgEl(doc, "line", {
+                x1: px.toFixed(1),
+                y1: py.toFixed(1),
+                x2: (chosen.right ? chosen.tx - 2 : chosen.tx + 2).toFixed(1),
+                y2: (chosen.ty - 4).toFixed(1),
+                stroke: q.color,
+                "stroke-opacity": 0.42,
+                "stroke-width": 1
+              }));
+            }
+            const lblEl = svgEl(doc, "text", {
+              x: chosen.tx.toFixed(1),
+              y: chosen.ty.toFixed(1),
+              fill: "var(--text)",
+              stroke: "var(--surface)",
+              "stroke-width": 3,
+              "stroke-linejoin": "round",
+              "paint-order": "stroke",
+              "font-size": 11.5,
+              "font-weight": 600,
+              "text-anchor": chosen.right ? "start" : "end"
+            });
+            lblEl.textContent = shortLbl;
+            g.appendChild(lblEl);
+          }
+        }
         blipMap.set(ent.entity_id, { g, focusRing });
 
         const showBlipTooltip = () => {

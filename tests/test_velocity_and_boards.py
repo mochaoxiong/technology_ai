@@ -1076,5 +1076,77 @@ def test_cross_platform_hot_topics_official_lab_floor_and_hot_recency_balance() 
     assert any("VortexOS" in h for h in brief.highlights)
     assert any(m.tag == "全网热议" for m in brief.must_read)
 
-    # Translation polish protects Skydive product name
+    # Translation polish protects Skydive product name & fixes common MT glitches
     assert polish_technical_chinese("认识跳伞") == "OpenAI 发布 Skydive"
+    assert polish_technical_chinese("将装备智能用于任何型号的培训管道") == (
+        "将具身智能用于任意模型的训练流程"
+    )
+
+    # Cross-host HN<->RSS merging (e.g. blog.google vs deepmind.google) & release note extraction
+    from tech_radar.adapters.content_enricher import (
+        extract_readme_structured,
+        synthesize_local_structured,
+    )
+    from tech_radar.models import RawRecord
+    from tech_radar.process.identity import resolve_identities
+
+    dm_rec = RawRecord(
+        source_name="rss_feeds",
+        platform=Platform.RSS,
+        entity_type=EntityType.ARTICLE,
+        source_record_id="dm-gemini-live",
+        title=(
+            "Pushing the frontier of natural conversations with "
+            "Gemini Live 1 and Gemini Live Duplex 1"
+        ),
+        url="https://deepmind.google/blog/introducing-gemini-live-duplex-1-and-gemini-live-1",
+        description="Google introduces Gemini Live 1 for real-time full-duplex audio and video.",
+        authors=["Google DeepMind"],
+        published_at_utc=AS_OF - timedelta(hours=3),
+        fetched_at_utc=AS_OF,
+        is_frontier_source=True,
+    )
+    hn_rec = RawRecord(
+        source_name="hackernews",
+        platform=Platform.HACKERNEWS,
+        entity_type=EntityType.DISCUSSION,
+        source_record_id="50925298",
+        hn_story_id="50925298",
+        title="Gemini Live 1 and Gemini Live Duplex 1",
+        url="https://news.ycombinator.com/item?id=50925298",
+        target_url="https://blog.google/innovation-and-ai/gemini-live-duplex-1/",
+        published_at_utc=AS_OF - timedelta(hours=2),
+        fetched_at_utc=AS_OF,
+        metrics={"points": 220.0, "num_comments": 91.0},
+    )
+    ident_res = resolve_identities([dm_rec, hn_rec], {}, AS_OF)
+    dm_ent = next(e for e in ident_res.entities if e.entity_type == EntityType.ARTICLE)
+    assert dm_ent.resonance_count == 2
+    assert any(ev.points == 220 for ev in dm_ent.community_evidence)
+
+    # Boilerplate compatibility / meetup / byline rejection + GitHub release note extraction
+    readme_ctx = extract_readme_structured(
+        "These artifacts are compatible with Hugging Face Transformers, vLLM, and SGLang.\n\n"
+        "ClickHouse Meetup - Seattle: Real-time analytics in production - Nov 19, 2026.\n\n"
+        "Qwen4-35B-A3B is a sparse MoE language model built on hybrid linear "
+        "and sparse attention.\n"
+    )
+    assert "sparse MoE" in readme_ctx.overview
+    assert "compatible with" not in readme_ctx.overview.lower()
+
+    rel_ent = CanonicalEntity(
+        entity_id="article:url:ollama-rel",
+        entity_type=EntityType.ARTICLE,
+        canonical_url="https://github.com/ollama/ollama/releases/tag/v0.40.23",
+        title="ollama/ollama 发布 v0.40.23",
+        description=(
+            "What's Changed Features Nemotron 3.5 Decision 8B is now supported locally in Ollama "
+            "by @dev in #16521. Full Changelog: https://github.com/ollama/ollama/compare/v1...v2"
+        ),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.RSS],
+    )
+    rel_ctx = synthesize_local_structured(rel_ent)
+    assert "Nemotron 3.5 Decision 8B" in rel_ctx.overview
+    assert "#16521" not in rel_ctx.overview

@@ -14,6 +14,27 @@ _URL_RE = re.compile(r"https?://\S+", re.I)
 _TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*(?:[-.][A-Za-z0-9]+){0,2})(?![A-Za-z0-9])"
 )
+_BIGRAM_PHRASE_RE = re.compile(
+    r"(?<![A-Za-z0-9])([A-Z][A-Za-z0-9]*(?:[-.][A-Za-z0-9]+)?\s+[A-Z][A-Za-z0-9]{2,18})(?![A-Za-z0-9])"
+)
+_MAJOR_BRAND_PREFIXES = frozenset(
+    {
+        "gemini", "claude", "gpt", "deepseek", "qwen", "llama", "gemma", "nano",
+        "openai", "anthropic", "nvidia", "mistral", "kimi",
+    }
+)
+_BIGRAM_TAIL_BLOCK = frozenset(
+    {
+        "blog", "news", "post", "posts", "team", "labs", "research", "cloud", "model", "models",
+        "agent", "agents", "api", "app", "apps", "paper", "papers", "release", "releases",
+        "update", "updates", "report", "server", "client", "system", "systems", "platform",
+        "framework", "tool", "tools", "project", "projects", "data", "guide", "docs", "demo",
+        "chat", "pro", "plus", "max", "mini", "lite", "ultra", "free", "open", "new", "with",
+        "from", "into", "over", "for", "and", "the", "users", "user", "using", "based", "built",
+        "account", "plan", "pricing", "support", "review", "benchmark", "benchmarks",
+        "cyber", "today", "weekly", "official", "developer", "developers", "engineering",
+    }
+)
 _DIGIT_RE = re.compile(r"\d")
 _LETTER_RE = re.compile(r"[A-Za-z]")
 _PURE_VERSION_RE = re.compile(r"^(?:v|rc|beta|alpha)?\d+(?:\.\d+)*$", re.I)
@@ -72,7 +93,7 @@ _TOPIC_STOPWORDS: frozenset[str] = frozenset(
         "move", "moving", "much", "multi", "must", "name", "named", "names", "native",
         "natural", "near", "need", "needed", "needs", "never", "news", "next", "nice",
         "nine", "none", "normal", "note", "notes", "nothing", "number", "numbers",
-        "official", "offline", "often", "once", "ones", "online", "only", "onto",
+        "official", "office", "offline", "often", "once", "ones", "online", "only", "onto",
         "open", "opened", "opening", "opens", "operate", "operating", "option",
         "options", "order", "original", "other", "others", "otherwise", "ours", "over",
         "overview", "page", "pages", "paid", "paper", "papers", "part", "parts", "pass",
@@ -147,7 +168,7 @@ _TOPIC_STOPWORDS: frozenset[str] = frozenset(
         "compression", "compute", "computer", "computer-use", "config", "console",
         "container", "containers", "content", "context", "control", "copilot", "core",
         "corpus", "cost", "cpp", "cpu", "cpus", "cross-platform", "cuda", "cursor",
-        "custom", "daemon", "dashboard", "data", "database", "databases", "dataset",
+        "custom", "cyber", "daemon", "dashboard", "data", "database", "databases", "dataset",
         "datasets", "debug", "debugger", "debugging", "decoder", "deepmind", "deepseek",
         "defect", "deploy", "deployment", "desktop", "detection", "dev", "developer",
         "developers", "development", "device", "devices", "devops", "devto", "devtools",
@@ -220,7 +241,7 @@ def _entity_topic_text(ent: CanonicalEntity) -> str:
     if ent.entity_type in {EntityType.REPO, EntityType.MODEL, EntityType.SPACE} and "/" in title:
         # Exclude owner/org prefix so prolific orgs don't masquerade as breaking topics
         title = title.split("/", 1)[1]
-    desc = _URL_RE.sub(" ", (ent.description or "")[:320])
+    desc = _URL_RE.sub(" ", (ent.description or "")[:240])
     clean_title = _URL_RE.sub(" ", title)
     return f"{clean_title}\n{desc}"
 
@@ -322,7 +343,7 @@ def _entity_strength(ent: CanonicalEntity) -> float:
     if m.get("upvotes", 0.0) >= 20.0:
         score += min(25.0, m["upvotes"] / 5.0)
     if ent.is_frontier_source and ent.entity_type == EntityType.ARTICLE:
-        score += 20.0
+        score += 45.0
     if Platform.V2EX in ent.platforms and m.get("points", 0.0) >= 25.0:
         score += 12.0
     return score
@@ -386,6 +407,16 @@ def detect_hot_topics(
                 raw = m.group(1).strip("-.")
                 if not _is_candidate_token(raw):
                     continue
+                # For plain alphabetic words (no digit/hyphen/CamelCase), ignore deep mentions
+                # past char 140 of description (e.g. long lists of 30 supported model providers).
+                is_plain_word = (
+                    not _DIGIT_RE.search(raw)
+                    and "-" not in raw
+                    and "." not in raw
+                    and not any(ch.isupper() for ch in raw[1:])
+                )
+                if not in_title and is_plain_word and m.start() > 140:
+                    continue
                 key = raw.lower()
                 is_brand = _is_brand_styled(raw)
                 strong_proper = _has_strong_proper_noun_cue(raw, line_str, m.start())
@@ -401,6 +432,23 @@ def detect_hot_topics(
                         p_title or in_title,
                         p_strong or strong_proper,
                     )
+            # Also extract 2-word branded product phrases (e.g. "Gemini Live", "DeepSeek Flash")
+            for bm in _BIGRAM_PHRASE_RE.finditer(line_str):
+                phrase = re.sub(r"\s+", " ", bm.group(1).strip())
+                w1, w2 = phrase.split(" ", 1)
+                w1_root = re.split(r"[-.\d]", w1.lower(), maxsplit=1)[0]
+                if w1_root not in _MAJOR_BRAND_PREFIXES:
+                    continue
+                if w2.lower() in _BIGRAM_TAIL_BLOCK or len(w2) < 4:
+                    continue
+                if not in_title and bm.start() > 180:
+                    continue
+                bkey = phrase.lower()
+                prev = seen_in_ent.get(bkey)
+                if prev is None:
+                    seen_in_ent[bkey] = (phrase, True, in_title, True)
+                else:
+                    seen_in_ent[bkey] = (prev[0], True, prev[2] or in_title, True)
         for key, (surf, is_brand, in_title, strong_proper) in seen_in_ent.items():
             token_hits.setdefault(key, []).append((ent, surf, is_brand, in_title, strong_proper))
 

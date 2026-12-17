@@ -361,11 +361,11 @@ class FakeDocument {
       "brief-must-read-grid", "brief-theme-pulse", "brief-legacy-row",
       "brief-highlights", "brief-mfg-box", "kpi-grid", "channel-bar", "active-channel-desc",
       "boards-channel-summary", "boards-grid", "board-view-switcher", "hot-topics-bar",
-      "channel-board-hint", "list-latest",
+      "search-mode-bar", "channel-board-hint", "list-latest",
       "list-rising", "list-hot", "list-future", "tech-radar-svg", "radar-heading", "radar-legend",
       "radar-tooltip", "radar-side-summary",
       "explorer-tbody", "health-tbody", "search-input", "global-search-input",
-      "filter-domain", "filter-tier", "filter-platform", "filter-mfg-only",
+      "filter-domain", "filter-tier", "filter-platform", "filter-mfg-only", "filter-show-variants",
       "toggle-boards-mfg", "toggle-boards-resonance", "toggle-boards-news",
       "toggle-boards-bookmarks",
       "toggle-boards-movers", "toggle-boards-streak", "toggle-boards-unread",
@@ -605,6 +605,19 @@ assert(
   ),
   "onlyNewsCommunity must filter strictly to articles and discussions"
 );
+
+// Verify true global search ranks title match above description mention & renders search-mode-bar
+const searchRes = appMod.buildChannelBoards(bundle, "all", { query: "TensorRT" });
+assert(searchRes.rising.length > 0 && searchRes.hot.length === searchRes.rising.length,
+  "Global search must return full matches across all board views");
+appMod.renderBundle(doc, bundle, {
+  activeChannel: "all",
+  boardView: "hot",
+  quickSearch: "TensorRT",
+  bookmarksSet: bmSet
+});
+const searchBarNode = doc.getElementById("search-mode-bar");
+assert(!searchBarNode.classList.contains("hidden"), "search-mode-bar should show during search");
 
 // Inspect every DOM node created by radar.js & app.js
 for (const n of doc.allNodes) {

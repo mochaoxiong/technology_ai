@@ -16,7 +16,7 @@ from tech_radar.adapters.http_fetch import PublicFetchClient
 from tech_radar.models import CanonicalEntity, CommunityEvidence, EntityType, Platform
 from tech_radar.storage.sqlite_store import SqliteStore
 
-EXTRACTOR_VERSION = "v10"
+EXTRACTOR_VERSION = "v13"
 
 _WS_RE = re.compile(r"\s+")
 _YAML_FM_RE = re.compile(r"^---\s*\n.*?\n---\s*(?:\n|$)", re.S)
@@ -348,6 +348,45 @@ _SENTENCE_NOISE_MARKERS = (
     "watch on youtube",
     "static quants of",
     "co-authored by",
+    "these artifacts are compatible with",
+    "compatible with hugging face",
+    "for a convenient overview",
+    "visit the model page",
+    "disk space",
+    "early release",
+    "now running at",
+    "cheapest price on",
+    "distinguished engineer",
+    "vp of research",
+    "vice president of research",
+    "head of global",
+    "this post was written",
+    "this article was written",
+    "written jointly with",
+    "meetup -",
+    "kubecon",
+    "join us on discord",
+    "join us on wechat",
+    "discord and wechat",
+    "slack and telegram",
+    "live chat with",
+    "page last updated",
+    "last updated at",
+    "all checks have passed",
+    "杰出工程师",
+    "研究副总裁",
+    "加入我们",
+    "所有检查均已完成",
+    "页面最后更新时间",
+    "without infrastructure maintenance",
+    "seeking managed, scalable inference",
+    "api service is provided by",
+    "is served under the model name",
+    "for more information, please refer to",
+    "directly via api",
+    "directly via app",
+    "webapp global:",
+    "desktop global:",
 )
 
 _DOT_PROTECT_RE = re.compile(
@@ -367,7 +406,11 @@ _FEATURE_CUE_RE = re.compile(
     r"policy|dataset|open-weight|open-source|cross-platform|without)\b)",
     re.I,
 )
-_CHANGELOG_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\b")
+_CHANGELOG_DATE_RE = re.compile(
+    r"^(?:\[?\d{4}[/-]\d{1,2}[/-]\d{1,2}\b"
+    r"|(?:update|news|changelog)\s*[\(\[]?\s*\d{4}[/-]\d{1,2}[/-]\d{1,2}\b)",
+    re.I,
+)
 _PR_NUM_RE = re.compile(r"\(#\d{2,5}\)")
 _PROMPT_QUOTE_RE = re.compile(
     r'^(?:\*|")*[“"\'].{0,80}(?:make me|generate|draw|给我制作|帮我画)',
@@ -454,6 +497,7 @@ def clean_rss_boilerplate(text: str) -> str:
     cleaned = _MD_REF_LINK_RE.sub(r"\1", cleaned)
     cleaned = _HTML_TAG_RE.sub(" ", cleaned)
     cleaned = html.unescape(cleaned)
+    cleaned = re.sub(r"\\([-_*#\[\]().|])", r"\1", cleaned)
     for pat in _RSS_BOILERPLATE_PATTERNS:
         cleaned = pat.sub("", cleaned)
     cleaned = _clean_latex_and_emoji(cleaned)
@@ -499,9 +543,66 @@ def _is_nav_or_author_line(line: str) -> bool:
     return False
 
 
+_BYLINE_BIO_RE = re.compile(
+    r"^(?:By\s+)?[A-Z][a-z]+\s+[A-Z][a-z]+,\s*"
+    r"(?:Distinguished|Senior|Staff|Principal|VP|Vice President|Head|Director|Lead|Research)\b",
+)
+_RELEASE_HEADER_RE = re.compile(
+    r"^(?:(?:Release\s+Notes(?:\s+Released\s+on\s+\d{4}-\d{2}-\d{2}\.?)?|"
+    r"What'?s\s+Changed|New\s+Features?|Enhancements?|Highlights?|"
+    r"Features?|Bug\s+Fixes?|Improvements?|Changes?)(?:\s*[:：\-·]\s*|\s+|$))+",
+    re.I,
+)
+_RELEASE_PR_REF_RE = re.compile(
+    r"(?:\s*by\s+@[A-Za-z0-9_-]+\s+in\s+(?:https?://\S+|#\d+)"
+    r"|\s*\(\s*(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#\d{2,6}\s*\)"
+    r"|\s*#\d{2,6}\b)",
+    re.I,
+)
+
+
+def _extract_release_notes_structured(raw_desc: str, title: str) -> StructuredContext:
+    """Extract readable summary & top change bullets from GitHub Release Atom feeds."""
+    cleaned = clean_rss_boilerplate(raw_desc)
+    cleaned = re.split(r"\b(?:New Contributors|Full Changelog)\b", cleaned, maxsplit=1)[0]
+    cleaned = _RELEASE_PR_REF_RE.sub("", cleaned)
+    cleaned = _RELEASE_HEADER_RE.sub("", cleaned).strip(" :-·")
+    cleaned = _WS_RE.sub(" ", cleaned).strip()
+    if not cleaned:
+        ov = trim_sentence(clean_rss_boilerplate(title), 180)
+        return StructuredContext(deep_text=ov, overview=ov, features=[], core_excerpt=ov)
+    raw_sents = _split_sentences(cleaned)
+    good: list[str] = []
+    for s in raw_sents:
+        s_clean = _RELEASE_HEADER_RE.sub("", s).strip(" :-·")
+        if len(s_clean) < 16:
+            continue
+        low = s_clean.lower()
+        if any(m in low for m in ("full changelog", "new contributors", "checksum", "sha256")):
+            continue
+        good.append(s_clean)
+    if not good:
+        ov = trim_sentence(cleaned, 180)
+        return StructuredContext(
+            deep_text=cleaned[:1200], overview=ov, features=[], core_excerpt=ov
+        )
+    ov = trim_sentence(good[0], 180)
+    feats = [
+        trim_sentence(s, 145) for s in good[1:4] if not _is_near_duplicate(s, [ov])
+    ]
+    return StructuredContext(
+        deep_text=cleaned[:1600],
+        overview=ov,
+        features=feats[:3],
+        core_excerpt=_compose_excerpt(ov, feats[:3]),
+    )
+
+
 def _is_noise_sentence(sent: str) -> bool:
     s = sent.strip()
     if not s:
+        return True
+    if _BYLINE_BIO_RE.match(s):
         return True
     if _CHANGELOG_DATE_RE.match(s) or _PR_NUM_RE.search(s) or _PROMPT_QUOTE_RE.match(s):
         return True
@@ -685,6 +786,7 @@ def extract_readme_structured(markdown: str) -> StructuredContext:
             continue
         is_bullet = bool(re.match(r"^(?:[-*+•]+|\d+\.)\s+", line))
         cleaned_line = re.sub(r"^(?:[-*+•>]+|\d+\.)\s*", "", line)
+        cleaned_line = re.sub(r"\\([-_*#\[\]().|])", r"\1", cleaned_line)
         cleaned_line = cleaned_line.replace("**", "").replace("__", "").replace("`", "")
         cleaned_line = cleaned_line.replace("：。", "。").replace("（ 使用说明 ）", "")
         cleaned_line = _strip_inline_nav_bars(_clean_latex_and_emoji(cleaned_line))
@@ -1033,6 +1135,22 @@ _HF_TASK_ZH: dict[str, str] = {
     "text-to-3d": "文本生成 3D 资产",
     "object-detection": "目标检测",
     "image-segmentation": "图像分割",
+    "image-feature-extraction": "图像特征提取",
+    "mask-generation": "图像分割掩码生成",
+    "image-classification": "图像分类",
+    "zero-shot-image-classification": "零样本图像分类",
+    "keypoint-detection": "关键点检测",
+    "video-classification": "视频分类",
+    "text-to-audio": "文本生成音频",
+    "audio-to-audio": "音频转换与增强",
+    "audio-classification": "音频分类",
+    "translation": "多语言翻译",
+    "summarization": "文本摘要",
+    "question-answering": "问答与阅读理解",
+    "visual-question-answering": "视觉问答(VQA)",
+    "document-question-answering": "文档问答",
+    "token-classification": "命名实体与词元标注",
+    "fill-mask": "掩码语言建模",
     "depth-estimation": "单目/多视角深度估计",
     "feature-extraction": "向量表征与检索嵌入",
     "sentence-similarity": "语义相似度与重排",
@@ -1158,11 +1276,16 @@ def synthesize_local_structured(ent: CanonicalEntity) -> StructuredContext:
             features=feats[:3],
             core_excerpt=_compose_excerpt(ov, feats[:3]),
         )
+    if ent.entity_type == EntityType.ARTICLE and "/releases/tag/" in ent.canonical_url:
+        return _extract_release_notes_structured(ent.description, ent.title)
     sents = (
         _filter_clean_sentences(fallback_clean)
         if (fallback_clean and not fallback_clean.lower().startswith("tags:"))
         else []
     )
+    # Skip ultra-short rhetorical teasers (e.g. "怎么开的？") when a real next sentence exists
+    if len(sents) >= 2 and len(sents[0]) < 14:
+        sents = sents[1:]
     ov = (
         trim_sentence(sents[0], 180)
         if sents
@@ -1417,6 +1540,10 @@ class DeepContentEnricher:
             )
 
         if ent.entity_type == EntityType.ARTICLE:
+            if "/releases/tag/" in ent.canonical_url:
+                return ent.canonical_url, _extract_release_notes_structured(
+                    ent.description, ent.title
+                )
             needs_fetch = (
                 len(fallback_clean) < 220
                 or fallback_clean.endswith("...")
@@ -1434,6 +1561,8 @@ class DeepContentEnricher:
                 except Exception:
                     pass
             sents = _filter_clean_sentences(fallback_clean) if fallback_clean else []
+            if len(sents) >= 2 and len(sents[0]) < 14:
+                sents = sents[1:]
             ov = (
                 trim_sentence(sents[0], 180)
                 if sents

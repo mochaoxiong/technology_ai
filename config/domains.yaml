@@ -219,6 +219,11 @@ domains:
       - speech recognition
       - asr
       - full-duplex
+      - gemini live
+      - voice conversation
+      - natural conversation
+      - video editor
+      - ai video
       - flux
       - comfyui
       - trellis
@@ -850,3 +855,8 @@ exclude_keywords:
   - wild bird
   - xkcd
   - privilege escalation
+  - nintendo switch
+  - custom firmware
+  - disease outbreaks
+  - transient forecasting
+  - astronomical

@@ -6,7 +6,7 @@ import hashlib
 import re
 import urllib.parse
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from tech_radar.ingest.huggingface import split_arxiv_id
 from tech_radar.models import (
@@ -264,6 +264,61 @@ def _metric_unit(metric_name: str) -> str:
     }:
         return metric_name
     return "score"
+
+
+_TITLE_MATCH_STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "with", "from", "this", "that", "into", "over", "your", "our",
+        "new", "how", "why", "what", "when", "where", "are", "was", "has", "have", "can",
+        "will", "all", "more", "using", "introducing", "announcing", "meet", "blog", "post",
+        "show", "ask", "tell", "news", "release", "releases", "update", "pushing", "frontier",
+        "natural", "open", "source", "model", "models", "agent", "agents",
+    }
+)
+
+
+def _distinctive_title_tokens(title: str) -> set[str]:
+    low = re.sub(r"[^a-z0-9]+", " ", (title or "").lower())
+    return {
+        tok
+        for tok in low.split()
+        if (len(tok) >= 3 or (len(tok) == 2 and any(c.isdigit() for c in tok)))
+        and tok not in _TITLE_MATCH_STOPWORDS
+    }
+
+
+def _find_title_matched_article(
+    disc_ent: CanonicalEntity,
+    entities_by_id: dict[str, CanonicalEntity],
+) -> str | None:
+    """Link a HN/Lobsters discussion to its official RSS article when hosts mirror
+    (e.g. blog.google vs deepmind.google) using strict distinctive-token containment."""
+    disc_toks = _distinctive_title_tokens(disc_ent.title)
+    if len(disc_toks) < 3:
+        return None
+    disc_ts = disc_ent.published_at_utc or disc_ent.event_at_utc or disc_ent.activity_at_utc
+    best_eid: str | None = None
+    best_score = 0.0
+    for eid, cand in entities_by_id.items():
+        if cand.entity_type != EntityType.ARTICLE:
+            continue
+        cand_ts = cand.published_at_utc or cand.event_at_utc or cand.activity_at_utc
+        if abs((disc_ts.astimezone(UTC) - cand_ts.astimezone(UTC)).total_seconds()) > 72 * 3600:
+            continue
+        art_toks = _distinctive_title_tokens(cand.title)
+        if len(art_toks) < 3:
+            continue
+        shared = disc_toks & art_toks
+        if len(shared) < 3:
+            continue
+        containment = len(shared) / min(len(disc_toks), len(art_toks))
+        jaccard = len(shared) / len(disc_toks | art_toks)
+        if containment >= 0.75 or jaccard >= 0.55:
+            score = containment + (0.2 if cand.is_frontier_source else 0.0) + jaccard * 0.2
+            if score > best_score:
+                best_score = score
+                best_eid = eid
+    return best_eid
 
 
 def resolve_identities(
@@ -549,20 +604,16 @@ def resolve_identities(
                     target_eid = cand
         return target_eid
 
-    def _attach_community_target(
+    def _attach_to_known_target(
         source_eid: str,
+        target_eid: str,
         discussion_id: str,
         discussion_url: str,
         rec: RawRecord,
         *,
         add_discusses_relation: bool = True,
     ) -> str | None:
-        if not rec.target_url:
-            return None
-        norm_target = canonicalize_url(rec.target_url)
-        target_eid = _lookup_target_entity_id(norm_target)
-
-        if target_eid is None or target_eid == source_eid or target_eid not in entities_by_id:
+        if target_eid == source_eid or target_eid not in entities_by_id:
             return None
         target = entities_by_id[target_eid]
         if add_discusses_relation:
@@ -587,6 +638,29 @@ def resolve_identities(
             target.platforms.sort(key=lambda p: p.value)
             target.resonance_count = len(target.platforms)
         return target_eid
+
+    def _attach_community_target(
+        source_eid: str,
+        discussion_id: str,
+        discussion_url: str,
+        rec: RawRecord,
+        *,
+        add_discusses_relation: bool = True,
+    ) -> str | None:
+        if not rec.target_url:
+            return None
+        norm_target = canonicalize_url(rec.target_url)
+        target_eid = _lookup_target_entity_id(norm_target)
+        if target_eid is None:
+            return None
+        return _attach_to_known_target(
+            source_eid,
+            target_eid,
+            discussion_id,
+            discussion_url,
+            rec,
+            add_discusses_relation=add_discusses_relation,
+        )
 
     # Pass 1.5: grounded articles (dev.to, RSS engineering blogs, GitHub release Atom entries)
     for art_eid, art_canon_url, art_rec in pending_grounded_articles:
@@ -631,6 +705,10 @@ def resolve_identities(
         )
         entities_by_id[eid] = disc_ent
         bound_target = _attach_community_target(eid, did, canon_url, rec)
+        if bound_target is None and rec.platform in {Platform.HACKERNEWS, Platform.LOBSTERS}:
+            title_target = _find_title_matched_article(disc_ent, entities_by_id)
+            if title_target is not None:
+                bound_target = _attach_to_known_target(eid, title_target, did, canon_url, rec)
         # Cross-discussion corroboration when HN + Lobsters/Reddit discuss the same external URL
         if bound_target is None and rec.target_url:
             norm_ext = canonicalize_url(rec.target_url).lower()
