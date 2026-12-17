@@ -1,19 +1,19 @@
-📡 **TechPulse Radar 2026-12-17 技术情报早报**（信号 864 条 · 跨源共振 17 条）
+📡 **TechPulse Radar 2026-12-17 技术情报早报**（信号 798 条 · 跨源共振 9 条）
 
 🚀 **增长最快 Top 3**
-- #1 [stablyai/orca](https://github.com/stablyai/orca)（+2511.3/天 (实测18h)）：Orca 允许您使用自己的订阅编排运行多个编程 Agent（例如 Claude Code、Grok、A…
-- #2 [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes)（+1615.0/天 (实测18h)）：开源 AI 视频编辑器：创建、编辑、重制。
-- #3 [Ray-lea/Argus](https://github.com/Ray-lea/Argus)（+1473.4/天 (实测18h)）：快速、现代、信息丰富的 Windows 任务管理器
+- #1 [stablyai/orca](https://github.com/stablyai/orca)（+2700.3/天 (实测19h)）：Orca 允许您使用自己的订阅编排运行多个编程 Agent（例如 Claude Code、Grok、A…
+- #2 [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes)（+1646.5/天 (实测19h)）：开源 AI 视频编辑器：创建、编辑、重制。
+- #3 [Ray-lea/Argus](https://github.com/Ray-lea/Argus)（+1487.5/天 (实测19h)）：快速、现代、信息丰富的 Windows 任务管理器
 
 🔥 **社区最火 Top 3**
-- #1 [saadkamal/opensky](https://github.com/saadkamal/opensky)（热度 100.0）：适用于 macOS、Windows 和 Linux 的 OpenAI Skydive 的最佳开源替代方…
-- #2 [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B)（热度 95.5）：自Qwen3.8-Flash-Next发布以来，社区以非凡的创造力拥抱了Qwen4架构。
-- #3 [使用 Gemini Live 1 和 Gemini Live Duplex 1 推动自然对…](https://deepmind.google/blog/introducing-gemini-live-duplex-1-and-gemini-live-1)（热度 95.5）：Google 推出 Gemini Live 1 和 Gemini Live Duplex 1，支持实时…
+- #1 [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF)（热度 95.5）：Unsloth Dynamic v3.1 GGUF 实现了卓越的本地推理精度。
+- #2 [deepseek-ai/DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)（热度 93.5）：DeepSeek-V4.1-Flash-1214 是基于 DeepSeek-V4.1-Flash 和…
+- #3 [Opensky – OpenAI Skydive 的开源替代品](https://news.ycombinator.com/item?id=50920909)（热度 87.7）：Opensky 是一款适用于 macOS、Windows 和 Linux 的免费 AI 桌面代理。
 
 🏭 **工业制造 / 端侧物理 AI 重点**
+- [Narcissus：任何视频、任何机器人从模拟到真实的代理进化](https://arxiv.org/abs/2612.26114)（制造 98）：视觉上令人信服的真实到模拟回放并不能保证控制器能够在物理硬件上生存。
 - [TARSBOT 如何将具身智能从演示转移到工厂车间](https://spectrum.ieee.org/tarsbot-embodied-ai-factory-robots)（制造 83）：在过去的几年里，“具身智能”经常通过备受瞩目的演示来讨论：人形机器人在舞台上表演，灵巧的双手操纵物体，或者……
-- [使用 NVIDIA Jetson 上的开源权重模型构建您的下一个 AI 项目](https://developer.nvidia.com/blog/build-your-next-ai-project-using-open-models-on-nvidia-jetson)（制造 61）：将相机变成了解您工作空间的助手，为机器人提供对话界面，或构建一个视频监视器来检测事件并…
-- [发布 Anomalib 库 v2.9.0](https://github.com/open-edge-platform/anomalib/releases/tag/lib%2Fv2.9.0)（制造 60）：删除了 deps：删除 Python 3.10 支持；现在支持的最低 Python 版本是 3.11 更改版本：将 v…
+- [LLM$^{2}$RBTP：经过验证的多机器人行为树规划和运行时适应](https://arxiv.org/abs/2612.26157)（制造 75）：异构机器人团队需要在适应故障的同时尊重能力、依赖性和资源的策略。
 
 🔮 **未来前沿 Top 2**
-- #1 [灵巧操作的分层策略学习：现状与未来](https://arxiv.org/abs/2612.24999)（E1_research_paper）：多指灵巧手以人手为模型，可以直接复用为人手设计的工具和操纵策略，因此被认为是通用目的的关键末端执行器。
+- #1 [即时世界：无论你走到哪里，Agent 世界模型都会增长](https://arxiv.org/abs/2612.22951)（E1_research_paper）：JiT-World 通过 2D 盒子连接编程 Agent 和流视频模型，以实现按需、持久和不断发展的交…

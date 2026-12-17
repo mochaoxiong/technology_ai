@@ -3306,7 +3306,16 @@
 
       if (sel) {
         sel.addEventListener("change", async () => {
-          await loadBundle(sel.value);
+          const errBanner = doc.getElementById("error-banner");
+          try {
+            if (errBanner) errBanner.classList.add("hidden");
+            await loadBundle(sel.value);
+          } catch (err) {
+            if (errBanner) {
+              errBanner.textContent = `切换历史快照失败 (${err.message})，请刷新重试。`;
+              errBanner.classList.remove("hidden");
+            }
+          }
         });
       }
       if (cmpSel) {
