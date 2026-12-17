@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import ipaddress
+import os
 import socket
 import ssl
 import threading
@@ -149,9 +150,7 @@ class PublicFetchClient:
         self._lock = threading.Lock()
         self._dns_cache: dict[tuple[str, int], list[str]] = {}
         self._client_pool: dict[tuple[Any, ...], httpx.Client] = {}
-        self._ssl_context: ssl.SSLContext | bool = (
-            _build_proxy_ssl_context() if allow_proxy_env else True
-        )
+        self._ssl_context: ssl.SSLContext | bool = _build_proxy_ssl_context()
 
     def close(self) -> None:
         with self._lock:
@@ -372,7 +371,14 @@ class PublicFetchClient:
 
             per_try_timeout = min(self._request_timeout, remaining)
 
-            if self._allow_proxy_env:
+            use_runner_github_routing = (
+                not self._allow_proxy_env
+                and self._transport is None
+                and self._resolver is default_dns_resolver
+                and host == "api.github.com"
+                and os.environ.get("GITHUB_ACTIONS") == "true"
+            )
+            if self._allow_proxy_env or use_runner_github_routing:
                 target_url = current_url
                 req_headers = self._build_proxy_headers(parsed, headers)
                 extensions: dict[str, Any] = {}
