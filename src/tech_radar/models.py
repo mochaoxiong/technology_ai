@@ -286,6 +286,7 @@ class CanonicalEntity(BaseModel):
     hotness_score: float = 0.0
     frontier_score: float = 0.0
     frontier_reasons: list[str] = Field(default_factory=list)
+    hot_topic: str = ""
     velocity: VelocityAssessment = Field(default_factory=VelocityAssessment)
     signal_tier: SignalTier = SignalTier.WATCH
     core_excerpt: str = ""
@@ -351,6 +352,7 @@ class PublishedEntity(BaseModel):
     hotness_score: float
     frontier_score: float
     frontier_reasons: list[str]
+    hot_topic: str = ""
     velocity: VelocityAssessment
     metrics: dict[str, float]
     relations: list[EntityRelation]
@@ -404,6 +406,19 @@ class DomainMeta(BaseModel):
     description: str = ""
 
 
+class HotTopic(BaseModel):
+    """Cross-platform breaking topic automatically converged across >=2 platforms."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    topic: str
+    entity_count: int
+    platform_count: int
+    platforms: list[str] = Field(default_factory=list)
+    entity_ids: list[str] = Field(default_factory=list)
+    sample_titles: list[str] = Field(default_factory=list)
+
+
 class RadarBundle(BaseModel):
     """Immutable self-contained release payload for a single run."""
 
@@ -418,6 +433,7 @@ class RadarBundle(BaseModel):
     domains: list[DomainMeta]
     executive_brief: ExecutiveBrief
     boards: dict[Literal["latest", "hot", "rising", "future"], list[BoardEntry]]
+    hot_topics: list[HotTopic] = Field(default_factory=list)
     entities: list[PublishedEntity]
     source_runs: list[SourceRunStatus]
     llm_telemetry: LlmTelemetry = Field(default_factory=LlmTelemetry)

@@ -902,3 +902,179 @@ def test_v3_taxonomy_boundaries_nsfw_block_latest_cap_and_non_parrot_brief() -> 
     assert len({m.entity_id for m in brief.must_read}) == len(brief.must_read)
     assert len(brief.theme_pulse) >= 1
     assert any("大模型推理模式" in m.title for m in brief.must_read if m.tag == "最新动态")
+
+
+def test_cross_platform_hot_topics_official_lab_floor_and_hot_recency_balance() -> None:
+    from tech_radar.adapters.translator import polish_technical_chinese
+    from tech_radar.process.presenter import build_deterministic_brief
+    from tech_radar.process.topics import detect_hot_topics
+
+    cfg = load_app_config(Path("config"))
+    classifier = DomainClassifier(cfg.domains)
+
+    # Simulate a brand-new cross-platform product launch ("VortexOS") without hardcoding
+    official_launch = CanonicalEntity(
+        entity_id="article:url:lab-vortex",
+        entity_type=EntityType.ARTICLE,
+        canonical_url="https://openai.com/index/meet-vortexos",
+        title="Meet VortexOS",
+        description="Real-time voice control and screen control desktop companion.",
+        authors=["OpenAI News"],
+        published_at_utc=AS_OF - timedelta(hours=36),
+        event_at_utc=AS_OF - timedelta(hours=36),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.RSS],
+        is_frontier_source=True,
+    )
+    zh_news = CanonicalEntity(
+        entity_id="article:url:qbit-vortex",
+        entity_type=EntityType.ARTICLE,
+        canonical_url="https://www.qbitai.com/vortexos-reverse",
+        title="OpenAI VortexOS刚发就被逆向！GitHub光速冲上万星",
+        description="实测 VortexOS 实时操控电脑表现",
+        authors=["QbitAI 量子位"],
+        published_at_utc=AS_OF - timedelta(hours=14),
+        event_at_utc=AS_OF - timedelta(hours=14),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.RSS],
+    )
+    hn_hit = CanonicalEntity(
+        entity_id="discussion:hn:99101",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=99101",
+        title="OpenVortex – Open-source alternative to OpenAI VortexOS",
+        description="",
+        published_at_utc=AS_OF - timedelta(hours=16),
+        event_at_utc=AS_OF - timedelta(hours=16),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS],
+        metrics={"points": 412.0, "num_comments": 106.0},
+    )
+    v2ex_hit = CanonicalEntity(
+        entity_id="discussion:v2ex:99102",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://www.v2ex.com/t/99102",
+        title="VortexOS 成功操作微信，大家体验如何？",
+        description="实测语音操控",
+        published_at_utc=AS_OF - timedelta(hours=12),
+        event_at_utc=AS_OF - timedelta(hours=12),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.V2EX],
+        metrics={"points": 55.0},
+    )
+    viral_repo = _repo(
+        "repo:ghid:99103",
+        "dev/vortex-clone",
+        "The #1 open-source alternative to OpenAI VortexOS. Real-time voice control.",
+        stars=18_500.0,
+        created_at=AS_OF - timedelta(hours=48),
+    )
+    # 8-year-old evergreen repo with 45k stars & low daily velocity
+    ancient_repo = _repo(
+        "repo:ghid:99104",
+        "org/ancient-db",
+        "Distributed ClickHouse style analytical database in C++",
+        stars=45_000.0,
+        created_at=AS_OF - timedelta(days=2500),
+    )
+    # Single-platform mentions must NOT trigger a cross-platform HotTopic
+    single_plat_repos = [
+        _repo(
+            f"repo:ghid:9920{i}",
+            f"org/lonetok-{i}",
+            "Standalone utility for Zylophonex rendering",
+            stars=400.0,
+            created_at=AS_OF - timedelta(hours=20),
+        )
+        for i in range(4)
+    ]
+    # Non-tech dual-platform webcomic / consumer post (res=2, rel=0) must NOT enter Hot
+    xkcd_disc = CanonicalEntity(
+        entity_id="discussion:hn:99301",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=99301",
+        target_url="https://xkcd.com/3338/",
+        title="Internet Friends",
+        description="",
+        published_at_utc=AS_OF - timedelta(hours=6),
+        event_at_utc=AS_OF - timedelta(hours=6),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS, Platform.LOBSTERS],
+        resonance_count=2,
+        metrics={"points": 320.0},
+    )
+    phone_disc = CanonicalEntity(
+        entity_id="discussion:hn:99302",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=99302",
+        target_url="https://www.ownyourphone.org/",
+        title="Own Your Phone Initiative",
+        description="",
+        published_at_utc=AS_OF - timedelta(hours=6),
+        event_at_utc=AS_OF - timedelta(hours=6),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS, Platform.LOBSTERS],
+        resonance_count=2,
+        metrics={"points": 600.0},
+    )
+
+    ents = [
+        official_launch,
+        zh_news,
+        hn_hit,
+        v2ex_hit,
+        viral_repo,
+        ancient_repo,
+        xkcd_disc,
+        phone_disc,
+        *single_plat_repos,
+    ]
+    compute_velocities(ents, [], [], AS_OF, cfg.scoring)
+    classifier.classify(ents)
+    hot_topics = detect_hot_topics(ents, AS_OF)
+    compute_hotness_and_frontier(ents, classifier, AS_OF, cfg.scoring, hot_topics=hot_topics)
+    boards = build_boards_and_tiers(ents, AS_OF, cfg.scoring)
+
+    assert len(hot_topics) >= 1
+    assert hot_topics[0].topic == "VortexOS"
+    assert hot_topics[0].platform_count == 4
+    assert hot_topics[0].entity_count == 5
+    # Generic company/tech tokens & single-platform tokens MUST NOT be flagged
+    detected_names = {t.topic.lower() for t in hot_topics}
+    assert "openai" not in detected_names
+    assert "zylophonex" not in detected_names
+
+    hot_ids = [b.entity_id for b in boards["hot"]]
+    latest_ids = [b.entity_id for b in boards["latest"]]
+    future_ids = [b.entity_id for b in boards["future"]]
+
+    # Official lab launch, breaking Chinese news, HN hit, V2EX thread, and viral repo all surface!
+    assert "article:url:lab-vortex" in hot_ids
+    assert "article:url:lab-vortex" in latest_ids
+    assert "article:url:lab-vortex" in future_ids
+    assert "article:url:qbit-vortex" in latest_ids
+    assert "discussion:hn:99101" in hot_ids
+    assert "discussion:v2ex:99102" in hot_ids
+    # Fresh 18.5k-star viral breakout & 412-pt HN hit outrank 8-year-old evergreen repo on Hot
+    assert hot_ids.index("repo:ghid:99103") < hot_ids.index("repo:ghid:99104")
+    assert hot_ids.index("discussion:hn:99101") < hot_ids.index("repo:ghid:99104")
+    # Non-tech dual-platform xkcd / consumer phone petition stay out of global boards
+    assert xkcd_disc.is_excluded is True
+    assert "discussion:hn:99301" not in hot_ids
+    assert "discussion:hn:99302" not in hot_ids
+
+    # Deterministic brief highlights #1 cross-platform hot topic
+    brief = build_deterministic_brief(
+        ents, boards, "2026-11-24", domains_cfg=cfg.domains, hot_topics=hot_topics
+    )
+    assert any("VortexOS" in h for h in brief.highlights)
+    assert any(m.tag == "全网热议" for m in brief.must_read)
+
+    # Translation polish protects Skydive product name
+    assert polish_technical_chinese("认识跳伞") == "OpenAI 发布 Skydive"

@@ -80,6 +80,7 @@ from tech_radar.process.presenter import (
     compute_entity_content_hash,
 )
 from tech_radar.process.privacy import partition_by_privacy
+from tech_radar.process.topics import detect_hot_topics
 from tech_radar.process.velocity import compute_velocities, rekey_prior_observations
 from tech_radar.storage.checkpoint import (
     CheckpointBudgetError,
@@ -266,6 +267,18 @@ def _select_llm_candidates(
                     picked.append(by_id[eid])
                     if len(picked) >= limit:
                         return picked
+
+    # 1.5 Ensure breaking cross-platform hot-topic entities always receive deep enrichment
+    topic_items = sorted(
+        [e for e in entities if not e.is_excluded and e.hot_topic],
+        key=lambda e: (-e.hotness_score, -e.resonance_count, e.entity_id),
+    )
+    for ent in topic_items[:20]:
+        if ent.entity_id not in seen:
+            seen.add(ent.entity_id)
+            picked.append(ent)
+            if len(picked) >= limit:
+                return picked
 
     # 2. Ensure top items in every focus channel receive deep Chinese descriptions
     keys = channel_keys or sorted({d for e in entities for d in e.matched_domains})
@@ -545,7 +558,10 @@ def run_pipeline(
             )
             classifier = DomainClassifier(cfg.domains)
             classifier.classify(ident.entities)
-            compute_hotness_and_frontier(ident.entities, classifier, now_utc, cfg.scoring)
+            hot_topics = detect_hot_topics(ident.entities, now_utc)
+            compute_hotness_and_frontier(
+                ident.entities, classifier, now_utc, cfg.scoring, hot_topics=hot_topics
+            )
             boards = build_boards_and_tiers(ident.entities, now_utc, cfg.scoring)
 
             pub_status, pub_reason, core_ok = evaluate_publish_gate(
@@ -850,6 +866,7 @@ def run_pipeline(
                 entities=ident.entities,
                 boards=boards,
                 source_runs=source_runs,
+                hot_topics=hot_topics,
                 llm_presentations=llm_presentations,
                 core_excerpt_by_id=core_excerpt_by_id,
                 zh_excerpt_by_id=zh_excerpt_by_id,

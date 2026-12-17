@@ -147,6 +147,28 @@ def test_github_rising_partial_and_rate_limited() -> None:
     )
     assert rl_col.collect(AS_OF).status == SourceStatus.RATE_LIMITED
 
+    # Empty q: "" builds a clean topic-agnostic viral breakout query with no leading whitespace
+    captured_urls: list[str] = []
+
+    def viral_handler(req: httpx.Request) -> httpx.Response:
+        captured_urls.append(str(req.url))
+        return httpx.Response(200, json={"incomplete_results": False, "items": payload["items"]})
+
+    viral_col = GitHubRisingCollector(
+        _make_client(viral_handler),
+        GitHubRisingConfig(
+            queries=[
+                GitHubQueryConfig(
+                    name="global_viral_3d", q="", mode="created", lookback_days=3, min_stars=80
+                )
+            ]
+        ),
+    )
+    v_res = viral_col.collect(AS_OF)
+    assert v_res.status == SourceStatus.OK
+    assert len(captured_urls) == 1
+    assert "q=created%3A%3E%3D2026-11-21+stars%3A%3E%3D80" in captured_urls[0]
+
 
 def test_huggingface_papers_and_models() -> None:
     papers_json = [

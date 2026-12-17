@@ -57,6 +57,7 @@ domains:
       - claude
       - gemini
       - gpt
+      - chatgpt
       - openai
       - anthropic
       - mistral
@@ -138,6 +139,16 @@ domains:
       - personal agent
       - coding assistant
       - agent skills
+      - voice control
+      - screen control
+      - desktop control
+      - operate your mac
+      - operate your computer
+      - voice-first
+      - 操控电脑
+      - 操作电脑
+      - 语音操控
+      - 实时操控
     medium_keywords:
       - agent
       - agents
@@ -837,3 +848,5 @@ exclude_keywords:
   - tv firmware
   - owl attacks
   - wild bird
+  - xkcd
+  - privilege escalation

@@ -42,6 +42,7 @@ _PRE_MT_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bagent\s+harness\b", re.I), "Agent 运行框架"),
     (re.compile(r"\bagent\s+skills?\b", re.I), "Agent 技能"),
     (re.compile(r"\bresell\s+tokens?\b", re.I), "转售 Token"),
+    (re.compile(r"\bMeet\s+Skydive\b"), "OpenAI 发布 Skydive"),
 )
 _CODEX_LIST_RE = re.compile(r"(Claude\s*Code[、,，\s]*)法典")
 _EMBODIED_CTX_RE = re.compile(r"(?:具身|机器人|工厂|车间|TARSBOT)")
@@ -198,6 +199,12 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("四分之一的代币", "四分之一的 Token"),
     ("减少思考标记", "减少推理 Token"),
     ("思考标记", "推理 Token"),
+    ("认识跳伞", "OpenAI 发布 Skydive"),
+    ("OpenAI 跳伞", "OpenAI Skydive"),
+    ("OpenAI跳伞", "OpenAI Skydive"),
+    ("跳伞替代品", "Skydive 开源替代方案"),
+    ("跳伞的开源替代", "Skydive 开源替代"),
+    ("开放天空", "Opensky"),
 )
 
 _TOKEN_TERM_RE = re.compile(

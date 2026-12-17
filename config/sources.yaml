@@ -22,8 +22,18 @@ github_rising:
   min_interval_seconds: 1.5
   deadline_seconds: 65
   queries:
+    - name: global_viral_3d
+      q: ""
+      mode: created
+      lookback_days: 3
+      min_stars: 80
+    - name: global_viral_7d
+      q: ""
+      mode: created
+      lookback_days: 7
+      min_stars: 250
     - name: agent_ecosystem
-      q: '("ai agent" OR "multi-agent" OR mcp OR "coding agent" OR "pydantic-ai" OR a2a)'
+      q: '("ai agent" OR "multi-agent" OR mcp OR "coding agent" OR "computer use" OR "ui automation")'
     - name: llm_foundation
       q: '(llm OR "reasoning model" OR "fine-tuning" OR lora OR grpo OR "post-training")'
     - name: edge_inference
@@ -34,18 +44,11 @@ github_rising:
       q: '("time series" OR "anomaly detection" OR "knowledge graph" OR graphrag OR rag OR duckdb)'
     - name: manufacturing_physical_ai
       q: '("industrial vision" OR "defect detection" OR "physical ai" OR modbus OR "opc-ua" OR ros2)'
-    - name: desktop_systems_devtools
-      q: '(fastapi OR playwright OR "ui automation" OR opentelemetry OR rust OR webview2)'
-    - name: mainstream_ai_agents_llm
-      q: '(llm OR "ai agent" OR mcp OR "coding agent" OR vllm OR sglang)'
+    - name: mainstream_active_ai_infra
+      q: '(llm OR "ai agent" OR vllm OR "llama.cpp" OR yolo OR ros2)'
       mode: pushed
       lookback_days: 7
       min_stars: 2000
-    - name: mainstream_edge_vision_robotics
-      q: '("llama.cpp" OR ollama OR onnxruntime OR yolo OR ros2 OR anomalib)'
-      mode: pushed
-      lookback_days: 7
-      min_stars: 1500
 
 huggingface_papers:
   enabled: true
@@ -68,10 +71,10 @@ hackernews:
   recent_url: "https://hn.algolia.com/api/v1/search_by_date"
   firebase_top_url: "https://hacker-news.firebaseio.com/v0/topstories.json"
   firebase_item_url_template: "https://hacker-news.firebaseio.com/v0/item/{item_id}.json"
-  firebase_fallback_limit: 30
+  firebase_fallback_limit: 60
   min_points: 60
   lookback_hours: 48
-  deadline_seconds: 35
+  deadline_seconds: 42
 
 lobsters:
   enabled: true
@@ -160,8 +163,8 @@ v2ex_hot:
     - nodejs
     - cpp
     - iot
-  max_items: 25
-  deadline_seconds: 20
+  max_items: 35
+  deadline_seconds: 30
 
 # Global official developer forums via zero-key Discourse JSON API (/top.json?period=weekly)
 discourse_forums:

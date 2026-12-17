@@ -17,6 +17,7 @@ from tech_radar.models import (
     DomainMeta,
     EntityType,
     ExecutiveBrief,
+    HotTopic,
     LlmPresentation,
     LlmTelemetry,
     PublishedEntity,
@@ -108,6 +109,7 @@ def build_deterministic_brief(
     boards: dict[str, list[BoardEntry]],
     report_date: str,
     domains_cfg: DomainsConfig | None = None,
+    hot_topics: Sequence[HotTopic] | None = None,
 ) -> ExecutiveBrief:
     by_id = {e.entity_id: e for e in entities}
     highlights: list[str] = []
@@ -128,6 +130,26 @@ def build_deterministic_brief(
                 reason=reason,
             )
         )
+
+    # Surface #1 breaking cross-platform hot topic right away when converged
+    if hot_topics:
+        top_ht = hot_topics[0]
+        ht_ents = sorted(
+            [by_id[eid] for eid in top_ht.entity_ids if eid in by_id],
+            key=lambda e: (-e.hotness_score, -e.resonance_count, e.entity_id),
+        )
+        if ht_ents:
+            lead = ht_ents[0]
+            ht_reason = (
+                f"热议 {top_ht.topic} · 跨 {top_ht.platform_count} 平台"
+                f" {top_ht.entity_count} 条"
+            )
+            _add_must_read("全网热议", lead, ht_reason)
+            highlights.append(
+                f"全网热议：{top_ht.topic}（跨 {top_ht.platform_count} 平台"
+                f"共 {top_ht.entity_count} 条）"
+                f" — 代表：{_display_name_for_brief(lead)}"
+            )
 
     # Pick up to 5 distinct high-signal "Today's Must-Read" highlights across key angles
     rising_entries = boards.get("rising", [])
@@ -308,6 +330,7 @@ def project_published_entity(ent: CanonicalEntity) -> PublishedEntity:
         hotness_score=ent.hotness_score,
         frontier_score=ent.frontier_score,
         frontier_reasons=ent.frontier_reasons,
+        hot_topic=ent.hot_topic,
         velocity=ent.velocity,
         metrics=ent.metrics,
         relations=ent.relations,
@@ -336,6 +359,7 @@ def assemble_radar_bundle(
     entities: list[CanonicalEntity],
     boards: dict[str, list[BoardEntry]],
     source_runs: list[SourceRunStatus],
+    hot_topics: list[HotTopic] | None = None,
     llm_presentations: dict[str, LlmPresentation] | None = None,
     core_excerpt_by_id: dict[str, str] | None = None,
     zh_excerpt_by_id: dict[str, str] | None = None,
@@ -387,7 +411,9 @@ def assemble_radar_bundle(
         )
         published_entities.append(project_published_entity(copied))
 
-    det_brief = build_deterministic_brief(published_entities, boards, report_date, domains_cfg)
+    det_brief = build_deterministic_brief(
+        published_entities, boards, report_date, domains_cfg, hot_topics=hot_topics
+    )
     if executive_brief is not None:
         brief = executive_brief.model_copy(
             update={
@@ -420,6 +446,7 @@ def assemble_radar_bundle(
         "hot_count": len(boards["hot"]),
         "rising_count": len(boards["rising"]),
         "future_count": len(boards["future"]),
+        "hot_topics_count": len(hot_topics or []),
         "dropped_private_count": dropped_private_count,
         "export_restricted_isolated": export_restricted_count,
         "manufacturing_relevant_count": sum(
@@ -447,6 +474,7 @@ def assemble_radar_bundle(
         domains=domain_metas,
         executive_brief=brief,
         boards=boards,  # type: ignore[arg-type]
+        hot_topics=list(hot_topics or []),
         entities=published_entities,
         source_runs=source_runs,
         llm_telemetry=llm_telemetry or LlmTelemetry(),

@@ -79,7 +79,8 @@ class GitHubRisingCollector(SourceCollector):
                 else (1500 if q_mode == "pushed" else self._config.min_stars)
             )
             date_qual = f"pushed:>={q_cutoff}" if q_mode == "pushed" else f"created:>={q_cutoff}"
-            full_q = f"{qcfg.q} {date_qual} stars:>={q_min_stars}"
+            q_part = (qcfg.q or "").strip()
+            full_q = f"{q_part} {date_qual} stars:>={q_min_stars}".strip()
             params = urllib.parse.urlencode(
                 {
                     "q": full_q,

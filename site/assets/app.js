@@ -853,15 +853,38 @@
     return map;
   }
 
+  function matchesEntityTypeFilter(ent, filterVal, onlyNewsCommunity) {
+    if (!ent) return false;
+    if (onlyNewsCommunity) {
+      return ent.entity_type === "article" || ent.entity_type === "discussion";
+    }
+    if (!filterVal || filterVal === "all") return true;
+    if (filterVal === "__news_community__") {
+      return ent.entity_type === "article" || ent.entity_type === "discussion";
+    }
+    return ent.entity_type === filterVal;
+  }
+
+  function matchesTopicFilter(ent, activeTopic) {
+    if (!activeTopic) return true;
+    if (!ent) return false;
+    if (ent.hot_topic && String(ent.hot_topic).toLowerCase() === String(activeTopic).toLowerCase()) {
+      return true;
+    }
+    return matchesSearchQuery(ent, activeTopic);
+  }
+
   function buildChannelBoards(bundle, activeChannel, optionsOrBool) {
     const opts = typeof optionsOrBool === "boolean"
       ? { mfgOnly: optionsOrBool }
       : (optionsOrBool || {});
     const mfgOnly = Boolean(opts.mfgOnly);
     const onlyResonance = Boolean(opts.onlyResonance);
+    const onlyNewsCommunity = Boolean(opts.onlyNewsCommunity);
     const onlyBookmarks = Boolean(opts.onlyBookmarks);
     const onlyStreak = Boolean(opts.onlyStreak);
     const onlyUnread = Boolean(opts.onlyUnread);
+    const activeTopic = (opts.activeTopic || "").trim();
     const entityTypeFilter = opts.entityTypeFilter || "all";
     const signalTierFilter = opts.signalTierFilter || "all";
     const bookmarksSet = opts.bookmarksSet || null;
@@ -890,9 +913,11 @@
       activeChannel === "all"
       && !mfgOnly
       && !onlyResonance
+      && !onlyNewsCommunity
       && !onlyBookmarks
       && !onlyStreak
       && !onlyUnread
+      && !activeTopic
       && entityTypeFilter === "all"
       && signalTierFilter === "all"
       && !query
@@ -927,18 +952,23 @@
       if (e.is_excluded) return false;
       if (isMutedByUser(e, mutedKeywords)) return false;
       if (!matchesChannel(e, activeChannel, bookmarksSet)) return false;
-      if (entityTypeFilter !== "all" && e.entity_type !== entityTypeFilter) return false;
+      if (!matchesEntityTypeFilter(e, entityTypeFilter, onlyNewsCommunity)) return false;
+      if (!matchesTopicFilter(e, activeTopic)) return false;
       if (signalTierFilter !== "all" && e.signal_tier !== signalTierFilter) return false;
       if (onlyStreak && (!Array.isArray(e.metric_history) || e.metric_history.length < 3)) return false;
       if (onlyUnread && readIdsSet && readIdsSet.has(e.entity_id)) return false;
-      if (activeChannel === "all") {
+      if (activeChannel === "all" && !activeTopic) {
         const m = e.metrics || {};
         const eligibleAll = boardEntityIds.has(e.entity_id)
+          || Boolean(e.hot_topic)
           || (e.domain_relevance || 0) >= 25
           || (e.resonance_count || 1) >= 2
           || (m.stars_total || 0) >= 500
           || (m.upvotes || 0) >= 10
-          || (m.likes || 0) >= 50;
+          || (m.likes || 0) >= 50
+          || ((onlyNewsCommunity || entityTypeFilter === "__news_community__")
+            && (e.entity_type === "article" || e.entity_type === "discussion")
+            && ((e.domain_relevance || 0) >= 15 || (m.points || 0) >= 20 || (m.reactions || 0) >= 15));
         if (!eligibleAll) return false;
       }
       if (mfgOnly && (e.manufacturing_score || 0) < 30) return false;
@@ -1016,7 +1046,7 @@
 
     const hotEnts = dedupEntitiesForChannel(
       pool
-        .filter((e) => new Date(e.activity_at_utc).getTime() >= hotLowMs && (e.hotness_score || 0) > 0)
+        .filter((e) => Boolean(activeTopic) || (new Date(e.activity_at_utc).getTime() >= hotLowMs && (e.hotness_score || 0) > 0))
         .sort((a, b) => {
           const pb = domainBoost(b) - domainBoost(a);
           if (pb !== 0) return pb;
@@ -1474,10 +1504,12 @@
     const activeChannel = currentState.activeChannel || currentState.boardDomain || "all";
     const boardsMfgOnly = Boolean(currentState.boardsMfgOnly);
     const onlyResonance = Boolean(currentState.onlyResonance);
+    const onlyNewsCommunity = Boolean(currentState.onlyNewsCommunity);
     const onlyBookmarks = Boolean(currentState.onlyBookmarks);
     const onlyMovers = Boolean(currentState.onlyMovers);
     const onlyStreak = Boolean(currentState.onlyStreak);
     const onlyUnread = Boolean(currentState.onlyUnread);
+    const activeTopic = (currentState.activeTopic || "").trim();
     const entityTypeFilter = currentState.entityTypeFilter || "all";
     const signalTierFilter = currentState.signalTierFilter || "all";
     const bookmarksSet = currentState.bookmarksSet || null;
@@ -1623,9 +1655,11 @@
     const channelBoards = buildChannelBoards(bundle, activeChannel, {
       mfgOnly: boardsMfgOnly,
       onlyResonance,
+      onlyNewsCommunity,
       onlyBookmarks,
       onlyStreak,
       onlyUnread,
+      activeTopic,
       entityTypeFilter,
       signalTierFilter,
       bookmarksSet,
@@ -1641,7 +1675,9 @@
       ? buildChannelBoards(compareBundle, activeChannel, {
           mfgOnly: boardsMfgOnly,
           onlyResonance,
+          onlyNewsCommunity,
           onlyBookmarks,
+          activeTopic,
           entityTypeFilter,
           signalTierFilter,
           bookmarksSet,
@@ -1715,6 +1751,39 @@
       }
     }
 
+    const hotTopicsBar = doc.getElementById("hot-topics-bar");
+    if (hotTopicsBar) {
+      hotTopicsBar.replaceChildren();
+      const topicsList = Array.isArray(bundle.hot_topics) ? bundle.hot_topics.slice(0, 5) : [];
+      if (topicsList.length === 0) {
+        hotTopicsBar.classList.add("hidden");
+      } else {
+        hotTopicsBar.classList.remove("hidden");
+        hotTopicsBar.appendChild(createEl(doc, "span", "hot-topics-label", "热议话题"));
+        topicsList.forEach((ht) => {
+          const isCur = Boolean(activeTopic && activeTopic.toLowerCase() === String(ht.topic || "").toLowerCase());
+          const chip = createEl(doc, "button", `hot-topic-chip${isCur ? " active" : ""}`);
+          chip.type = "button";
+          chip.setAttribute("data-hot-topic", ht.topic || "");
+          chip.setAttribute("aria-pressed", isCur ? "true" : "false");
+          chip.appendChild(createEl(doc, "span", "", `# ${ht.topic}`));
+          chip.appendChild(createEl(doc, "span", "hot-topic-meta", `${ht.entity_count}条/${ht.platform_count}平台`));
+          chip.addEventListener("click", () => {
+            if (currentState.onSelectTopic) currentState.onSelectTopic(ht.topic);
+          });
+          hotTopicsBar.appendChild(chip);
+        });
+        if (activeTopic) {
+          const clearBtn = createEl(doc, "button", "hot-topic-clear", "清除话题 ✕");
+          clearBtn.type = "button";
+          clearBtn.addEventListener("click", () => {
+            if (currentState.onSelectTopic) currentState.onSelectTopic(null);
+          });
+          hotTopicsBar.appendChild(clearBtn);
+        }
+      }
+    }
+
     const chHintEl = doc.getElementById("channel-board-hint");
     if (chHintEl) {
       chHintEl.replaceChildren();
@@ -1722,9 +1791,19 @@
       const curList = boardView !== "overview" ? (channelBoards[boardView] || []) : [];
       const otherBoards = ["hot", "latest", "future", "rising"]
         .filter((k) => k !== boardView && (channelBoards[k] || []).length > curList.length);
-      if (activeChannel !== "all" && activeChannel !== "__bookmarks__" && boardView !== "overview" && curList.length <= 3 && otherBoards.length > 0) {
-        const chLabel = shortDomainLabel(activeChannel, activeDom ? activeDom.display_name : activeChannel);
-        chHintEl.appendChild(createEl(doc, "span", "", `「${chLabel}」在「${boardNameMap[boardView] || boardView}」有 ${curList.length} 条，切换到其他榜单查看更多：`));
+      if (
+        (activeChannel !== "all" || Boolean(activeTopic) || onlyNewsCommunity)
+        && activeChannel !== "__bookmarks__"
+        && boardView !== "overview"
+        && curList.length <= 3
+        && otherBoards.length > 0
+      ) {
+        const scopeLabel = activeTopic
+          ? `话题 #${activeTopic}`
+          : (onlyNewsCommunity
+            ? "新闻/社区"
+            : shortDomainLabel(activeChannel, activeDom ? activeDom.display_name : activeChannel));
+        chHintEl.appendChild(createEl(doc, "span", "", `「${scopeLabel}」在「${boardNameMap[boardView] || boardView}」有 ${curList.length} 条，切换到其他榜单查看更多：`));
         otherBoards.forEach((k) => {
           const btn = createEl(doc, "button", "btn-subtle", `${boardNameMap[k]} (${channelBoards[k].length})`);
           btn.type = "button";
@@ -1744,9 +1823,13 @@
       const matchCount = (bundle.entities || []).filter((e) => matchesChannel(e, activeChannel, bookmarksSet)).length;
       const activeListKey = boardView === "overview" ? "rising" : boardView;
       const curBoardLen = (channelBoards[activeListKey] || []).length;
-      chSumEl.textContent = boardView === "overview"
-        ? `共 ${matchCount} 条`
-        : `共 ${matchCount} 条 · 本榜 ${curBoardLen} 条`;
+      if (activeTopic) {
+        chSumEl.textContent = `话题 #${activeTopic} · 本榜 ${curBoardLen} 条`;
+      } else {
+        chSumEl.textContent = boardView === "overview"
+          ? `共 ${matchCount} 条`
+          : `共 ${matchCount} 条 · 本榜 ${curBoardLen} 条`;
+      }
     }
 
     const kpiGrid = doc.getElementById("kpi-grid");
@@ -1910,6 +1993,9 @@
         if (firstDom) {
           const dm = domainMetaMap.get(firstDom);
           metaItems.push({ text: shortDomainLabel(firstDom, dm ? dm.display_name : firstDom) });
+        }
+        if (ent.hot_topic) {
+          metaItems.push({ text: `#${ent.hot_topic}`, cls: "meta-emph" });
         }
         if ((ent.resonance_count || 1) >= 2) {
           metaItems.push({ text: `跨 ${ent.resonance_count} 平台`, cls: "meta-emph" });
@@ -2123,7 +2209,7 @@
     const rows = (bundle.entities || []).filter((ent) => {
       if (isMutedByUser(ent, mutedKeywords)) return false;
       if (domVal !== "all" && !matchesChannel(ent, domVal, bookmarksSet)) return false;
-      if (typeVal !== "all" && ent.entity_type !== typeVal) return false;
+      if (!matchesEntityTypeFilter(ent, typeVal, false)) return false;
       if (tierVal !== "all" && ent.signal_tier !== tierVal) return false;
       if (platVal !== "all" && !(ent.platforms || []).includes(platVal)) return false;
       if (mfgOnly && (ent.manufacturing_score || 0) < 30) return false;
@@ -2302,10 +2388,12 @@
       activeChannel: "all",
       boardsMfgOnly: false,
       onlyResonance: false,
+      onlyNewsCommunity: false,
       onlyBookmarks: false,
       onlyMovers: false,
       onlyStreak: false,
       onlyUnread: false,
+      activeTopic: null,
       entityTypeFilter: "all",
       signalTierFilter: "all",
       boardView: "rising",
@@ -2335,7 +2423,8 @@
       onToggleRead: null,
       onBoardPageChange: null,
       onExplorerPageChange: null,
-      onSelectBoardView: null
+      onSelectBoardView: null,
+      onSelectTopic: null
     };
 
     const debounce = (fn, delayMs) => {
@@ -2457,6 +2546,19 @@
       state.boardView = bkey || "rising";
       state.boardPage = 1;
       applyBoardViewMode(doc, state.boardView);
+      rerender();
+    };
+
+    state.onSelectTopic = (topic) => {
+      const next = (!topic || (state.activeTopic && state.activeTopic.toLowerCase() === String(topic).toLowerCase()))
+        ? null
+        : String(topic);
+      state.activeTopic = next;
+      state.boardPage = 1;
+      if (next && state.boardView === "rising") {
+        state.boardView = "hot";
+        applyBoardViewMode(doc, state.boardView);
+      }
       rerender();
     };
 
@@ -2738,6 +2840,18 @@
         rerender();
       });
     }
+    const newsToggle = doc.getElementById("toggle-boards-news");
+    if (newsToggle) {
+      newsToggle.addEventListener("change", () => {
+        state.onlyNewsCommunity = Boolean(newsToggle.checked);
+        state.boardPage = 1;
+        if (state.onlyNewsCommunity && state.boardView === "rising") {
+          state.boardView = "hot";
+          applyBoardViewMode(doc, state.boardView);
+        }
+        rerender();
+      });
+    }
     const bmToggle = doc.getElementById("toggle-boards-bookmarks");
     if (bmToggle) {
       bmToggle.addEventListener("change", () => {
@@ -2993,6 +3107,7 @@
       const loadBundle = async (relPath) => {
         const loaded = await fetchBundleCached(relPath);
         activeBundle = loaded;
+        state.activeTopic = null;
         state.boardPage = 1;
         state.explorerPage = 1;
         state.compareBundle = null;

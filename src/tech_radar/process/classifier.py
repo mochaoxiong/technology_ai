@@ -88,7 +88,8 @@ class DomainClassifier:
         priority_index = {d: idx for idx, d in enumerate(self._config.tie_break_priority)}
         for ent in entities:
             text = self._entity_text(ent)
-            exclude_hits = sum(1 for pat in self._exclude_patterns if pat.search(text))
+            exclude_text = f"{text}\n{ent.canonical_url}\n{ent.target_url or ''}"
+            exclude_hits = sum(1 for pat in self._exclude_patterns if pat.search(exclude_text))
             penalty = exclude_hits * 60
             tech_grounded = (not requires_polysemy_grounding(ent)) or (
                 has_unambiguous_tech_grounding(ent, text)

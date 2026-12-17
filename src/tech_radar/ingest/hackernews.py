@@ -54,8 +54,9 @@ class HackerNewsCollector(SourceCollector):
             )
 
         deadline = start_mono + self._config.deadline_seconds
-        # Reserve 12s for official Firebase fallback so Algolia timeouts can never starve HN!
-        algolia_deadline = start_mono + max(8.0, self._config.deadline_seconds - 12.0)
+        # Reserve time for official Firebase fallback so Algolia timeouts can never starve HN!
+        fb_reserve = 16.0 if self._config.deadline_seconds >= 30.0 else 12.0
+        algolia_deadline = start_mono + max(8.0, self._config.deadline_seconds - fb_reserve)
         cutoff_epoch = int((as_of_utc - timedelta(hours=self._config.lookback_hours)).timestamp())
         recent_params = urllib.parse.urlencode(
             {

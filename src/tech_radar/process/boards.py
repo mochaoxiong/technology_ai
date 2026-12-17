@@ -10,6 +10,7 @@ from tech_radar.models import (
     BoardEntry,
     CanonicalEntity,
     EntityType,
+    HotTopic,
     Platform,
     SignalTier,
     VelocityBasis,
@@ -169,6 +170,7 @@ def compute_hotness_and_frontier(
     classifier: DomainClassifier,
     as_of_utc: datetime,
     scoring: ScoringConfig,
+    hot_topics: list[HotTopic] | None = None,
 ) -> None:
     if as_of_utc.tzinfo is None:
         as_of_utc = as_of_utc.replace(tzinfo=UTC)
@@ -177,8 +179,10 @@ def compute_hotness_and_frontier(
     future_cutoff = as_of_utc - timedelta(days=b_cfg.future_window_days)
     future_upper = as_of_utc + timedelta(hours=b_cfg.latest_future_skew_hours)
     new_repo_cutoff = as_of_utc - timedelta(days=b_cfg.future_new_repo_days)
+    topic_map = {t.topic: t for t in (hot_topics or [])}
 
     for ent in entities:
+        ht = topic_map.get(ent.hot_topic) if ent.hot_topic else None
         # 1. Fixed-anchor hotness (immune to 1M-star outlier distortion!)
         base = 0.0
         if ent.entity_type == EntityType.REPO:
@@ -193,7 +197,10 @@ def compute_hotness_and_frontier(
         elif ent.entity_type == EntityType.DISCUSSION:
             pts = float(ent.metrics.get("points", 0.0))
             is_v2ex_only = ent.platforms == [Platform.V2EX]
-            disc_cap = 46.0 if is_v2ex_only else (58.0 if ent.domain_relevance < 20 else 76.0)
+            if ht is not None:
+                disc_cap = 56.0 if is_v2ex_only else 76.0
+            else:
+                disc_cap = 46.0 if is_v2ex_only else (58.0 if ent.domain_relevance < 20 else 76.0)
             base = _log_norm(pts, _discussion_anchor(ent.platforms, ha), disc_cap)
         elif ent.entity_type == EntityType.ARTICLE and ent.metrics.get("reactions", 0.0) > 0:
             reacts = float(ent.metrics.get("reactions", 0.0))
@@ -201,8 +208,11 @@ def compute_hotness_and_frontier(
             rss_floor = min(35.0, ha.rss_base) if Platform.RSS in ent.platforms else 0.0
             base = max(rss_floor, devto_score)
         else:
-            # RSS / Community / X post baseline
-            base = min(35.0, ha.rss_base)
+            # Official AI lab announcements start higher than generic RSS stubs
+            if ent.entity_type == EntityType.ARTICLE and ent.is_frontier_source:
+                base = max(42.0, min(46.0, ha.rss_base + 12.0))
+            else:
+                base = min(35.0, ha.rss_base)
 
         if ent.community_evidence:
             best_boost = max(
@@ -212,11 +222,67 @@ def compute_hotness_and_frontier(
             base = min(76.0, base + best_boost)
 
         is_generic_disc = (
-            ent.entity_type == EntityType.DISCUSSION and ent.domain_relevance < 20
+            ent.entity_type == EntityType.DISCUSSION
+            and ent.domain_relevance < 20
+            and ht is None
         )
         res_step = 8.0 if is_generic_disc else 12.0
         resonance_bonus = min(24.0, max(0, ent.resonance_count - 1) * res_step)
-        hotness = min(100.0, base + resonance_bonus)
+
+        topic_bonus = 0.0
+        if ht is not None:
+            raw_tb = min(
+                20.0,
+                max(0, ht.platform_count - 1) * 6.0 + min(5, max(0, ht.entity_count - 2)) * 1.5,
+            )
+            is_major_topic_item = (
+                ent.entity_type in {EntityType.REPO, EntityType.MODEL, EntityType.PAPER}
+                or (ent.entity_type == EntityType.ARTICLE and ent.is_frontier_source)
+                or (
+                    ent.entity_type == EntityType.DISCUSSION
+                    and Platform.HACKERNEWS in ent.platforms
+                    and ent.metrics.get("points", 0.0) >= 100.0
+                )
+            )
+            topic_bonus = raw_tb if is_major_topic_item else round(raw_tb * 0.65, 2)
+
+        combined_boost = min(28.0, resonance_bonus + topic_bonus)
+
+        # Fresh breakout lift vs gentle aging for ancient evergreen repos (per-entity, outlier-safe)
+        age_anchor = ent.created_at_utc or ent.published_at_utc or ent.event_at_utc
+        recency_adj = 0.0
+        if age_anchor is not None:
+            age_hours = (as_of_utc - age_anchor.astimezone(UTC)).total_seconds() / 3600.0
+            high_eng = (
+                ent.metrics.get("stars_total", 0.0) >= 500.0
+                or ent.metrics.get("points", 0.0) >= 120.0
+                or ent.metrics.get("likes", 0.0) >= 150.0
+                or ent.metrics.get("upvotes", 0.0) >= 25.0
+                or (ent.entity_type == EntityType.ARTICLE and ent.is_frontier_source)
+                or ht is not None
+            )
+            if 0.0 <= age_hours <= 72.0 and high_eng:
+                is_viral_new_repo = (
+                    ent.entity_type == EntityType.REPO
+                    and ent.metrics.get("stars_total", 0.0) >= 1000.0
+                )
+                recency_adj = 10.0 if is_viral_new_repo else 6.0
+            elif 72.0 < age_hours <= 168.0 and high_eng:
+                recency_adj = 4.0
+        is_evergreen_repo = (
+            ent.entity_type == EntityType.REPO
+            and ht is None
+            and ent.metrics.get("stars_24h", 0.0) < 300.0
+            and (ent.velocity.net_rate_per_day or 0.0) < 300.0
+            and (
+                (age_anchor is not None and age_hours >= 180.0 * 24.0)
+                or (age_anchor is None and ent.metrics.get("stars_total", 0.0) >= 30000.0)
+            )
+        )
+        if is_evergreen_repo and recency_adj == 0.0:
+            recency_adj = -6.0
+
+        hotness = max(0.0, min(100.0, base + combined_boost + recency_adj))
         if _is_anomalous_star_burst(ent):
             hotness = min(hotness, 56.0)
         ent.hotness_score = round(hotness, 2)
@@ -255,7 +321,7 @@ def compute_hotness_and_frontier(
             and ent.entity_type == EntityType.ARTICLE
             and pub is not None
             and future_cutoff <= pub <= future_upper
-            and frontier_hits >= 1
+            and (frontier_hits >= 1 or bool(ent.hot_topic))
         ):
             reasons.append("E3_lab_frontier")
 
@@ -287,7 +353,17 @@ def _eligible_global(ent: CanonicalEntity, min_rel: int) -> bool:
     """Allow both focus-channel matches AND general industry-agnostic tech trends; reject spam."""
     if ent.is_excluded:
         return False
-    if ent.domain_relevance >= min_rel or ent.resonance_count >= 2:
+    if ent.hot_topic:
+        return True
+    if ent.domain_relevance >= min_rel:
+        return True
+    if ent.resonance_count >= 2:
+        if ent.entity_type == EntityType.DISCUSSION:
+            text = f"{ent.title} {ent.description} {' '.join(ent.tags)}"
+            if ent.domain_relevance < 15 and not has_unambiguous_tech_grounding(ent, text):
+                return False
+        return True
+    if ent.entity_type == EntityType.ARTICLE and ent.is_frontier_source:
         return True
     m = ent.metrics
     if ent.entity_type == EntityType.REPO and (
@@ -354,6 +430,10 @@ def _metric_summary(ent: CanonicalEntity) -> str:
         parts.append(f"聚合衍生×{ent.variant_count}")
     if parts:
         return " · ".join(parts)
+    if ent.hot_topic:
+        return f"热议 · {ent.hot_topic}"
+    if ent.entity_type == EntityType.ARTICLE and ent.is_frontier_source:
+        return "官方前沿发布"
     return f"频道匹配 {ent.domain_relevance}" if ent.matched_domains else "全网趋势"
 
 
@@ -484,7 +564,12 @@ def build_boards_and_tiers(
         for e in entities
         if _eligible_global(e, min_rel)
         and e.activity_at_utc.astimezone(UTC) >= hot_low
-        and (_has_positive_engagement(e) or e.resonance_count >= 2)
+        and (
+            _has_positive_engagement(e)
+            or e.resonance_count >= 2
+            or bool(e.hot_topic)
+            or (e.entity_type == EntityType.ARTICLE and e.is_frontier_source)
+        )
     ]
     hot_cands.sort(
         key=lambda e: (

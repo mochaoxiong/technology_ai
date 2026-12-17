@@ -360,12 +360,14 @@ class FakeDocument {
       "degraded-banner", "error-banner", "brief-source-tag", "brief-headline",
       "brief-must-read-grid", "brief-theme-pulse", "brief-legacy-row",
       "brief-highlights", "brief-mfg-box", "kpi-grid", "channel-bar", "active-channel-desc",
-      "boards-channel-summary", "boards-grid", "board-view-switcher", "list-latest",
+      "boards-channel-summary", "boards-grid", "board-view-switcher", "hot-topics-bar",
+      "channel-board-hint", "list-latest",
       "list-rising", "list-hot", "list-future", "tech-radar-svg", "radar-heading", "radar-legend",
       "radar-tooltip", "radar-side-summary",
       "explorer-tbody", "health-tbody", "search-input", "global-search-input",
       "filter-domain", "filter-tier", "filter-platform", "filter-mfg-only",
-      "toggle-boards-mfg", "toggle-boards-resonance", "toggle-boards-bookmarks",
+      "toggle-boards-mfg", "toggle-boards-resonance", "toggle-boards-news",
+      "toggle-boards-bookmarks",
       "toggle-boards-movers", "toggle-boards-streak", "toggle-boards-unread",
       "select-rank-mode", "btn-toggle-weights", "select-signal-tier", "btn-mark-all-read",
       "select-compare-release", "select-board-page-size", "select-entity-type",
@@ -561,6 +563,48 @@ const unreadHot = appMod.buildChannelBoards(bundle, "all", {
 assert(unreadHot.every((x) => x.entity_id !== xssEnt.entity_id), "onlyUnread must hide read item");
 const streakHot = appMod.buildChannelBoards(bundle, "all", { onlyStreak: true }).hot;
 assert(streakHot.some((x) => x.entity_id === xssEnt.entity_id), "onlyStreak must keep >=3d item");
+
+// Verify hot-topics strip rendering, activeTopic filter, and onlyNewsCommunity quick filter
+xssEnt.hot_topic = "Skydive";
+bundle.hot_topics = [
+  {
+    topic: "Skydive",
+    entity_count: 4,
+    platform_count: 3,
+    platforms: ["github", "hackernews", "rss"],
+    entity_ids: [xssEnt.entity_id],
+    sample_titles: [xssEnt.title]
+  },
+  {
+    topic: "<script>alert('ht')</script>",
+    entity_count: 3,
+    platform_count: 2,
+    platforms: ["github", "rss"],
+    entity_ids: [],
+    sample_titles: []
+  }
+];
+appMod.renderBundle(doc, bundle, {
+  activeChannel: "all",
+  boardView: "hot",
+  activeTopic: "Skydive",
+  bookmarksSet: bmSet
+});
+const hotTopicsBarNode = doc.getElementById("hot-topics-bar");
+assert(!hotTopicsBarNode.classList.contains("hidden"), "hot-topics-bar should be visible");
+assert(hotTopicsBarNode.children.length >= 3, "hot-topics-bar should render label + chips + clear");
+const topicHot = appMod.buildChannelBoards(bundle, "all", { activeTopic: "Skydive" }).hot;
+assert(
+  topicHot.some((x) => x.entity_id === xssEnt.entity_id),
+  "activeTopic must include matched item"
+);
+const newsOnlyHot = appMod.buildChannelBoards(bundle, "all", { onlyNewsCommunity: true }).hot;
+assert(
+  newsOnlyHot.every(
+    (x) => x.entity.entity_type === "article" || x.entity.entity_type === "discussion"
+  ),
+  "onlyNewsCommunity must filter strictly to articles and discussions"
+);
 
 // Inspect every DOM node created by radar.js & app.js
 for (const n of doc.allNodes) {

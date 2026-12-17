@@ -22,7 +22,7 @@ class GitHubTrendingConfig(BaseModel):
 
 class GitHubQueryConfig(BaseModel):
     name: str
-    q: str
+    q: str = ""
     mode: str = "created"  # "created" (new repos) | "pushed" (active mainstream repos)
     min_stars: int | None = None
     lookback_days: int | None = None
