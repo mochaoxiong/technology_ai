@@ -156,6 +156,10 @@
               <input type="checkbox" id="toggle-boards-resonance" />
               <span>多源讨论</span>
             </label>
+            <label class="filter-pill">
+              <input type="checkbox" id="toggle-boards-news" />
+              <span>新闻/社区</span>
+            </label>
             <select id="select-signal-tier" class="select-input select-compact" aria-label="按关注级别筛选">
               <option value="all">全部级别</option>
               <option value="deep_eval">重点评估</option>
@@ -165,6 +169,7 @@
             </select>
             <select id="select-entity-type" class="select-input select-compact" aria-label="按内容类型筛选">
               <option value="all">全部类型</option>
+              <option value="__news_community__">新闻与社区</option>
               <option value="repo">开源项目</option>
               <option value="model">开源模型</option>
               <option value="paper">论文</option>
@@ -219,6 +224,7 @@
           </div>
         </div>
 
+        <div id="hot-topics-bar" class="hot-topics-bar hidden" aria-label="全网跨平台热议话题"></div>
         <div id="channel-board-hint" class="channel-board-hint hidden"></div>
         <div id="boards-grid" class="boards-grid mode-single">
           <article class="board-col active-board" data-board="rising">
@@ -290,6 +296,7 @@
             </select>
             <select id="filter-type" class="select-input" aria-label="按类型筛选">
               <option value="all">全部类型</option>
+              <option value="__news_community__">新闻与社区</option>
               <option value="repo">开源项目</option>
               <option value="model">开源模型</option>
               <option value="paper">论文</option>
