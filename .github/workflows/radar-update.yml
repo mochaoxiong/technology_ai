@@ -146,20 +146,24 @@ jobs:
     outputs:
       committed_sha: ${{ steps.push_data.outputs.committed_sha }}
     steps:
-      - name: Download staged release
-        uses: actions/download-artifact@v4
-        with:
-          name: staged-radar-release
-          path: staged
-
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
+      - name: Download staged release
+        uses: actions/download-artifact@v4
+        with:
+          name: staged-radar-release
+          path: ${{ runner.temp }}/staged-radar-release
+
       - name: Verify radar-data HEAD unchanged and commit state + site
         id: push_data
+        env:
+          STAGED_DIR: ${{ runner.temp }}/staged-radar-release
         run: |
+          test -d "$STAGED_DIR/site" || { echo "Missing staged site dir: $STAGED_DIR/site" >&2; exit 1; }
+          test -f "$STAGED_DIR/state/metrics_checkpoint.json" || { echo "Missing staged checkpoint" >&2; exit 1; }
           BASE_SHA="${{ needs.collect.outputs.base_data_sha }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -183,9 +187,11 @@ jobs:
 
           rm -rf site reports/daily state
           mkdir -p site reports/daily state
-          cp -a staged/site/. site/
-          cp staged/state/metrics_checkpoint.json state/metrics_checkpoint.json
-          cp -a staged/reports/daily/. reports/daily/
+          cp -a "$STAGED_DIR/site/." site/
+          cp "$STAGED_DIR/state/metrics_checkpoint.json" state/metrics_checkpoint.json
+          if [ -d "$STAGED_DIR/reports/daily" ]; then
+            cp -a "$STAGED_DIR/reports/daily/." reports/daily/
+          fi
 
           git add -f site state/metrics_checkpoint.json reports/daily
           git commit -m "chore(radar): publish ${{ needs.collect.outputs.report_date }} (${{ needs.collect.outputs.run_id }})"
