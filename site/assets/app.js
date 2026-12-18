@@ -79,6 +79,7 @@
     huggingface_spaces: "Hugging Face Space",
     hackernews: "Hacker News",
     discourse_forums: "官方技术论坛 (Discourse)",
+    hellogithub: "HelloGitHub 精选",
     v2ex_hot: "V2EX 技术节点",
     lobsters: "Lobsters 社区",
     devto: "DEV.to 社区",
