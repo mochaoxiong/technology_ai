@@ -1,8 +1,18 @@
 {
   "schema_version": 1,
-  "current_run_id": "20261217T034403Z",
-  "updated_at_utc": "2026-12-17T03:44:03.689919Z",
+  "current_run_id": "20261218T023502Z",
+  "updated_at_utc": "2026-12-18T02:35:02.673251Z",
   "releases": [
+    {
+      "run_id": "20261218T023502Z",
+      "report_date": "2026-12-18",
+      "as_of_utc": "2026-12-18T02:35:02.673251Z",
+      "publish_status": "ok",
+      "bundle_path": "releases/20261218T023502Z/bundle.json",
+      "report_path": "releases/20261218T023502Z/report.md",
+      "bundle_sha256": "21cf7ae34499421830f48e8e3b729de1c5d9635b19059a35ff1b15b223711d0e",
+      "entity_count": 877
+    },
     {
       "run_id": "20261217T034403Z",
       "report_date": "2026-12-17",
