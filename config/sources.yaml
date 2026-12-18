@@ -19,8 +19,8 @@ github_rising:
   lookback_days: 30
   min_stars: 30
   per_page: 25
-  min_interval_seconds: 1.5
-  deadline_seconds: 65
+  min_interval_seconds: 0.6
+  deadline_seconds: 75
   queries:
     - name: global_viral_3d
       q: ""
@@ -33,19 +33,43 @@ github_rising:
       lookback_days: 7
       min_stars: 250
     - name: agent_ecosystem
-      q: '("ai agent" OR "multi-agent" OR mcp OR "coding agent" OR "computer use" OR "ui automation")'
+      q: "agent OR mcp OR multi-agent OR coding-agent"
+      mode: created
+      lookback_days: 45
+      pushed_within_days: 14
+      min_stars: 60
     - name: llm_foundation
-      q: '(llm OR "reasoning model" OR "fine-tuning" OR lora OR grpo OR "post-training")'
+      q: "llm OR finetune OR lora OR grpo"
+      mode: created
+      lookback_days: 45
+      pushed_within_days: 14
+      min_stars: 50
     - name: edge_inference
-      q: '(gguf OR "llama.cpp" OR vllm OR sglang OR onnxruntime OR openvino)'
+      q: "gguf OR vllm OR sglang OR onnxruntime"
+      mode: created
+      lookback_days: 60
+      pushed_within_days: 21
+      min_stars: 40
     - name: cv_multimodal
-      q: '("computer vision" OR "object detection" OR segmentation OR vlm OR "3d vision" OR anomalib)'
-    - name: ml_data_knowledge
-      q: '("time series" OR "anomaly detection" OR "knowledge graph" OR graphrag OR rag OR duckdb)'
+      q: "vlm OR detection OR segmentation OR multimodal"
+      mode: created
+      lookback_days: 60
+      pushed_within_days: 21
+      min_stars: 40
+    - name: rag_knowledge_breakout
+      q: "rag OR graphrag OR knowledge-base OR knowledge-graph"
+      mode: created
+      lookback_days: 90
+      pushed_within_days: 14
+      min_stars: 80
     - name: manufacturing_physical_ai
-      q: '("industrial vision" OR "defect detection" OR "physical ai" OR modbus OR "opc-ua" OR ros2)'
+      q: "robotics OR ros2 OR defect OR modbus"
+      mode: created
+      lookback_days: 90
+      pushed_within_days: 21
+      min_stars: 30
     - name: mainstream_active_ai_infra
-      q: '(llm OR "ai agent" OR vllm OR "llama.cpp" OR yolo OR ros2)'
+      q: "llm OR agent OR vllm OR yolo"
       mode: pushed
       lookback_days: 7
       min_stars: 2000
@@ -201,6 +225,16 @@ discourse_forums:
       min_posts: 4
       max_items: 10
 
+# Chinese open-source curated breakout discovery (HelloGitHub public API, zero key)
+hellogithub:
+  enabled: true
+  url: "https://abroad.hellogithub.com/v1/"
+  sort_by: "featured"
+  pages: 1
+  max_items: 20
+  max_age_days: 45
+  deadline_seconds: 15
+
 # Optional external aggregators (DailyHotApi / newsnow JSON endpoints, e.g. self-hosted instance)
 external_hotlist:
   enabled: false
@@ -338,10 +372,6 @@ rss_feeds:
       url: "https://www.ruanyifeng.com/blog/atom.xml"
       domain_hint: null
       is_frontier_source: false
-    - name: Qwen Official Blog
-      url: "https://qwenlm.github.io/blog/index.xml"
-      domain_hint: llm_foundation
-      is_frontier_source: true
     - name: Meta Engineering
       url: "https://engineering.fb.com/feed/"
       domain_hint: null

@@ -26,6 +26,7 @@ class GitHubQueryConfig(BaseModel):
     mode: str = "created"  # "created" (new repos) | "pushed" (active mainstream repos)
     min_stars: int | None = None
     lookback_days: int | None = None
+    pushed_within_days: int | None = None
 
 
 class GitHubRisingConfig(BaseModel):
@@ -218,6 +219,16 @@ class ExternalHotlistConfig(BaseModel):
     endpoints: list[ExternalHotlistEndpointConfig] = Field(default_factory=list)
 
 
+class HelloGitHubConfig(BaseModel):
+    enabled: bool = True
+    url: str = "https://abroad.hellogithub.com/v1/"
+    sort_by: str = "featured"
+    pages: int = 1
+    max_items: int = 20
+    max_age_days: int = 45
+    deadline_seconds: float = 15.0
+
+
 class SourcesConfig(BaseModel):
     github_trending: GitHubTrendingConfig = Field(default_factory=GitHubTrendingConfig)
     github_rising: GitHubRisingConfig = Field(default_factory=GitHubRisingConfig)
@@ -242,6 +253,7 @@ class SourcesConfig(BaseModel):
     reddit: RedditConfig = Field(default_factory=RedditConfig)
     v2ex_hot: V2exHotConfig = Field(default_factory=V2exHotConfig)
     discourse_forums: DiscourseForumsConfig = Field(default_factory=DiscourseForumsConfig)
+    hellogithub: HelloGitHubConfig = Field(default_factory=HelloGitHubConfig)
     external_hotlist: ExternalHotlistConfig = Field(default_factory=ExternalHotlistConfig)
     arxiv: ArxivConfig = Field(default_factory=ArxivConfig)
     rss_feeds: RssFeedsConfig = Field(default_factory=RssFeedsConfig)

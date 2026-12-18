@@ -1147,3 +1147,137 @@ def test_v3_discourse_v2ex_nodes_gh_monthly_pushed_and_rss_prerelease_filter() -
     assert hn_res.status in {SourceStatus.OK, SourceStatus.PARTIAL}
     assert len(hn_res.records) == 1
     assert hn_res.records[0].hn_story_id == "99001"
+
+
+def test_github_rising_pushed_within_days_zero_result_guard_and_config_syntax() -> None:
+    from pathlib import Path
+
+    from tech_radar.config import load_app_config
+
+    seen_urls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(req.url))
+        if "empty_q" in str(req.url):
+            return httpx.Response(200, json={"total_count": 0, "items": []})
+        return httpx.Response(
+            200,
+            json={
+                "total_count": 1,
+                "items": [
+                    {
+                        "id": 778899,
+                        "full_name": "Zleap-AI/SAG-Wiki",
+                        "html_url": "https://github.com/Zleap-AI/SAG-Wiki",
+                        "description": "Lightweight local knowledge base",
+                        "language": "Rust",
+                        "stargazers_count": 2185,
+                        "forks_count": 180,
+                        "topics": ["rag", "knowledge-base"],
+                        "created_at": "2026-10-18T14:51:30Z",
+                        "pushed_at": "2026-11-23T12:00:00Z",
+                    }
+                ],
+            },
+        )
+
+    res = GitHubRisingCollector(
+        _make_client(handler),
+        GitHubRisingConfig(
+            queries=[
+                GitHubQueryConfig(
+                    name="rag_90d",
+                    q="rag OR knowledge-base",
+                    mode="created",
+                    lookback_days=90,
+                    pushed_within_days=14,
+                    min_stars=80,
+                ),
+                GitHubQueryConfig(
+                    name="broken_empty",
+                    q="empty_q",
+                    mode="created",
+                    lookback_days=30,
+                    min_stars=50,
+                ),
+            ]
+        ),
+    ).collect(AS_OF)
+
+    assert res.status == SourceStatus.PARTIAL
+    assert "broken_empty: 0 results (check query syntax)" in res.message
+    assert any(
+        "created%3A%3E%3D2026-08-26" in u and "pushed%3A%3E%3D2026-11-10" in u for u in seen_urls
+    )
+    assert [r.title for r in res.records] == ["Zleap-AI/SAG-Wiki"]
+
+    # Guard real config/sources.yaml against GitHub Search boolean syntax pitfalls & rate limit
+    app_cfg = load_app_config(Path("config"))
+    qs = app_cfg.sources.github_rising.queries
+    assert 1 <= len(qs) <= 10
+    for qcfg in qs:
+        assert "(" not in qcfg.q and ")" not in qcfg.q, f"Parentheses break GH Search: {qcfg.name}"
+        assert qcfg.q.count(" OR ") <= 4, f"Too many OR clauses for GH Search: {qcfg.name}"
+
+
+def test_hellogithub_collector_and_repo_resonance() -> None:
+    from tech_radar.config import HelloGitHubConfig
+    from tech_radar.ingest.hellogithub import HelloGitHubCollector
+
+    payload = {
+        "success": True,
+        "page": 1,
+        "data": [
+            {
+                "item_id": "abc001",
+                "full_name": "baidu-baige/LoongSage",
+                "title": "轻量易用的大模型强化学习框架",
+                "summary": "面向前沿大模型的工业级高效 Agentic RL 框架。",
+                "primary_lang": "Python",
+                "clicks_total": 3600,
+                "comment_total": 20,
+                "updated_at": "2026-11-20T12:00:00",
+            },
+            {
+                "item_id": "old002",
+                "full_name": "old/stale-repo",
+                "title": "太旧的项目",
+                "summary": "超过窗口期应过滤",
+                "primary_lang": "Go",
+                "clicks_total": 500,
+                "comment_total": 2,
+                "updated_at": "2026-08-01T12:00:00",
+            },
+        ],
+    }
+    res = HelloGitHubCollector(
+        _make_client(lambda _r: httpx.Response(200, json=payload)),
+        HelloGitHubConfig(enabled=True, max_age_days=45),
+    ).collect(AS_OF)
+
+    assert res.status == SourceStatus.OK
+    assert len(res.records) == 1
+    rec = res.records[0]
+    assert rec.target_url == "https://github.com/baidu-baige/LoongSage"
+    assert rec.title == "baidu-baige/LoongSage：轻量易用的大模型强化学习框架"
+    assert rec.platform == Platform.COMMUNITY
+
+    # Verify HelloGitHub links onto a GitHub repo for cross-platform resonance
+    gh_repo = RawRecord(
+        source_name="github_rising",
+        platform=Platform.GITHUB,
+        entity_type=EntityType.REPO,
+        source_record_id="555001",
+        title="baidu-baige/LoongSage",
+        url="https://github.com/baidu-baige/LoongSage",
+        github_id=555001,
+        github_slug="baidu-baige/LoongSage",
+        fetched_at_utc=AS_OF,
+        metrics={"stars_total": 1200.0},
+    )
+    resolved = resolve_identities([gh_repo, rec], {}, AS_OF)
+    by_id = {e.entity_id: e for e in resolved.entities}
+    target = by_id["repo:ghid:555001"]
+    assert target.resonance_count == 2
+    assert len(target.community_evidence) == 1
+    assert target.community_evidence[0].platform == Platform.COMMUNITY

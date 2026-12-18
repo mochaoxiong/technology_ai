@@ -79,8 +79,14 @@ class GitHubRisingCollector(SourceCollector):
                 else (1500 if q_mode == "pushed" else self._config.min_stars)
             )
             date_qual = f"pushed:>={q_cutoff}" if q_mode == "pushed" else f"created:>={q_cutoff}"
+            extra_quals: list[str] = [date_qual]
+            if q_mode == "created" and qcfg.pushed_within_days:
+                pushed_cutoff = (as_of_utc - timedelta(days=qcfg.pushed_within_days)).strftime(
+                    "%Y-%m-%d"
+                )
+                extra_quals.append(f"pushed:>={pushed_cutoff}")
             q_part = (qcfg.q or "").strip()
-            full_q = f"{q_part} {date_qual} stars:>={q_min_stars}".strip()
+            full_q = f"{q_part} {' '.join(extra_quals)} stars:>={q_min_stars}".strip()
             params = urllib.parse.urlencode(
                 {
                     "q": full_q,
@@ -126,6 +132,8 @@ class GitHubRisingCollector(SourceCollector):
             queries_ok += 1
             if payload.get("incomplete_results") is True:
                 incomplete_seen = True
+            if payload.get("total_count") == 0 and not payload["items"]:
+                errors.append(f"{qcfg.name}: 0 results (check query syntax)")
 
             for item in payload["items"]:
                 if not isinstance(item, dict) or "id" not in item or "full_name" not in item:
@@ -175,7 +183,7 @@ class GitHubRisingCollector(SourceCollector):
                 waited = False
                 if reset_hdr and reset_hdr.isdigit():
                     wait_reset = max(0.5, float(int(reset_hdr)) - time.time() + 0.5)
-                    if wait_reset <= 12.0 and (self._clock() + wait_reset + 2.0) < deadline:
+                    if wait_reset <= 30.0 and (self._clock() + wait_reset + 2.0) < deadline:
                         self._sleep(wait_reset)
                         waited = True
                 if not waited:

@@ -48,6 +48,7 @@ from tech_radar.ingest.discourse import DiscourseForumsCollector
 from tech_radar.ingest.github_rising import GitHubRisingCollector
 from tech_radar.ingest.github_trending import GitHubTrendingCollector
 from tech_radar.ingest.hackernews import HackerNewsCollector
+from tech_radar.ingest.hellogithub import HelloGitHubCollector
 from tech_radar.ingest.huggingface import (
     HuggingFaceModelsCollector,
     HuggingFacePapersCollector,
@@ -205,6 +206,7 @@ def build_default_collectors(cfg: AppConfig, fetcher: PublicFetchClient) -> list
         ),
         V2exHotCollector(fetcher, cfg.sources.v2ex_hot),
         DiscourseForumsCollector(fetcher, cfg.sources.discourse_forums),
+        HelloGitHubCollector(fetcher, cfg.sources.hellogithub),
         ExternalHotlistCollector(fetcher, cfg.sources.external_hotlist),
         ArxivCollector(fetcher, cfg.sources.arxiv),
         RssFeedsCollector(fetcher, cfg.sources.rss_feeds),
