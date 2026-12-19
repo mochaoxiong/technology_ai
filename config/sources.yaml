@@ -97,8 +97,8 @@ hackernews:
   firebase_item_url_template: "https://hacker-news.firebaseio.com/v0/item/{item_id}.json"
   firebase_fallback_limit: 60
   min_points: 60
-  lookback_hours: 48
-  deadline_seconds: 42
+  lookback_hours: 72
+  deadline_seconds: 45
 
 lobsters:
   enabled: true

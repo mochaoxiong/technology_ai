@@ -219,7 +219,9 @@ _UNAMBIGUOUS_TECH_ANCHOR_RE = re.compile(
     r"postgresql|duckdb|clickhouse|kafka|neo4j|qdrant|milvus|pgvector|sql|database|gpui|wgpu|webview2|mlx|"
     r"github|git|open[- ]source|cli|sdk|api|http|tls|ssl|ssh|dns|nfs|cve|exploit|vulnerab|root|"
     r"gpu|cpu|npu|vram|quantiz|inference|token|tokens|transformer|neural|diffusion|robotics|robot|"
-    r"code|coding|developer|programming|firmware|embedded|iot"
+    r"code|coding|codebase|vibecod\w*|vibe[- ]cod\w*|agentic|software|engineer(?:ing|s)?|"
+    r"internal\s+tools?|workflow\s+automation|ide|vscode|cursor|copilot|codex|open[- ]weight|"
+    r"developer|programming|firmware|embedded|iot"
     r")\b",
     re.I,
 )

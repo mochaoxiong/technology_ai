@@ -58,16 +58,36 @@ class HackerNewsCollector(SourceCollector):
         fb_reserve = 16.0 if self._config.deadline_seconds >= 30.0 else 12.0
         algolia_deadline = start_mono + max(8.0, self._config.deadline_seconds - fb_reserve)
         cutoff_epoch = int((as_of_utc - timedelta(hours=self._config.lookback_hours)).timestamp())
+        week_cutoff_epoch = int((as_of_utc - timedelta(days=7)).timestamp())
         recent_params = urllib.parse.urlencode(
             {
                 "tags": "story",
                 "numericFilters": f"points>{self._config.min_points},created_at_i>{cutoff_epoch}",
-                "hitsPerPage": "40",
+                "hitsPerPage": "50",
             }
         )
+        weekly_min_pts = max(250, self._config.min_points * 4)
+        weekly_params = urllib.parse.urlencode(
+            {
+                "tags": "story",
+                "numericFilters": f"points>{weekly_min_pts},created_at_i>{week_cutoff_epoch}",
+                "hitsPerPage": "35",
+            }
+        )
+        ask_min_pts = max(100, self._config.min_points)
+        ask_hn_params = urllib.parse.urlencode(
+            {
+                "tags": "ask_hn",
+                "numericFilters": f"points>{ask_min_pts},created_at_i>{week_cutoff_epoch}",
+                "hitsPerPage": "15",
+            }
+        )
+        weekly_base = self._config.recent_url.replace("/search_by_date", "/search")
         urls = [
             ("front_page", self._config.front_page_url),
             ("recent", f"{self._config.recent_url}?{recent_params}"),
+            ("weekly_high_heat", f"{weekly_base}?{weekly_params}"),
+            ("ask_hn_weekly", f"{weekly_base}?{ask_hn_params}"),
         ]
 
         by_id: dict[str, RawRecord] = {}

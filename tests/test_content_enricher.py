@@ -826,3 +826,163 @@ def test_v12_changelog_skip_markdown_unescape_release_word_boundary_and_mt_polis
     assert "正式全面开放" in polished
     assert "CUDA Graph" in polished
     assert "领域的强悍表现" in polished
+
+
+def test_hn_top_comments_enrichment_vibecoded_grounding_and_prefix_translation(
+    tmp_path: Path,
+) -> None:
+    from tech_radar.adapters.content_enricher import HN_COMMENT_PREFIX
+    from tech_radar.config import load_app_config
+    from tech_radar.process.boards import build_boards_and_tiers, compute_hotness_and_frontier
+    from tech_radar.process.classifier import DomainClassifier
+    from tech_radar.process.grounding import has_unambiguous_tech_grounding
+    from tech_radar.process.velocity import compute_velocities
+
+    # 1. Ask HN vibecoded discussion passes tech grounding, domain classification, and boards
+    cfg = load_app_config(Path("config"))
+    classifier = DomainClassifier(cfg.domains)
+    vibecoded_hn = CanonicalEntity(
+        entity_id="discussion:hn:50908326",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=50908326",
+        title="Ask HN: Are you using your co-workers vibecoded tools?",
+        description=(
+            "I'm sitting through demos of vibecoded internal tools to automate workflows, "
+            "but nobody is using anyone else's tools."
+        ),
+        published_at_utc=AS_OF - timedelta(hours=6),
+        event_at_utc=AS_OF - timedelta(hours=6),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS],
+        metrics={"points": 429.0, "num_comments": 344.0},
+    )
+    classroom_hn = CanonicalEntity(
+        entity_id="discussion:hn:50915069",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=50915069",
+        title="I figured out how to handle cell phones in my classroom",
+        description="A teacher story about student focus in high school.",
+        published_at_utc=AS_OF - timedelta(hours=4),
+        event_at_utc=AS_OF - timedelta(hours=4),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        platforms=[Platform.HACKERNEWS],
+        metrics={"points": 674.0, "num_comments": 537.0},
+    )
+    assert has_unambiguous_tech_grounding(
+        vibecoded_hn, f"{vibecoded_hn.title} {vibecoded_hn.description}"
+    )
+    assert not has_unambiguous_tech_grounding(
+        classroom_hn, f"{classroom_hn.title} {classroom_hn.description}"
+    )
+    ents = [vibecoded_hn, classroom_hn]
+    compute_velocities(ents, [], [], AS_OF, cfg.scoring)
+    classifier.classify(ents)
+    compute_hotness_and_frontier(ents, classifier, AS_OF, cfg.scoring)
+    boards = build_boards_and_tiers(ents, AS_OF, cfg.scoring)
+    assert "ai_agent" in vibecoded_hn.matched_domains
+    assert "discussion:hn:50908326" in {b.entity_id for b in boards["hot"]}
+    assert "discussion:hn:50908326" in {b.entity_id for b in boards["latest"]}
+    assert "discussion:hn:50915069" not in {b.entity_id for b in boards["hot"]}
+
+    # 2. Enricher fetches top-ranked Firebase kids, strips quotes & short noise, prefixes 热评：
+    fb_items = {
+        "/v0/item/50908326.json": {
+            "id": 50908326,
+            "type": "story",
+            "kids": [101, 102, 103, 104],
+        },
+        "/v0/item/101.json": {
+            "id": 101,
+            "type": "comment",
+            "text": "Agreed.",
+        },
+        "/v0/item/102.json": {
+            "id": 102,
+            "type": "comment",
+            "text": (
+                "&gt; nobody uses anyone else's tools<p>"
+                "Half of AI-written scripts turn into fragile one-person utilities that break "
+                "on teammates' machines."
+            ),
+        },
+        "/v0/item/103.json": {
+            "id": 103,
+            "type": "comment",
+            "text": (
+                "When it takes 20 minutes to build your own script, learning a coworker's "
+                "quirky internal tool has higher friction."
+            ),
+        },
+        "/v0/item/104.json": {
+            "id": 104,
+            "type": "comment",
+            "deleted": True,
+        },
+    }
+
+    def fb_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path in fb_items:
+            return httpx.Response(200, json=fb_items[req.url.path])
+        return httpx.Response(404)
+
+    fetcher = PublicFetchClient(
+        resolver=_pub_resolver,
+        transport=httpx.MockTransport(fb_handler),
+        max_retries=0,
+    )
+    enricher = DeepContentEnricher(fetcher)
+    with SqliteStore(tmp_path / "radar.db") as store:
+        res = enricher.enrich_candidates(
+            candidates=[vibecoded_hn],
+            store=store,
+            as_of_utc=AS_OF,
+        )
+        feats = res.features_by_id["discussion:hn:50908326"]
+        assert len(feats) == 2
+        assert all(f.startswith(HN_COMMENT_PREFIX) for f in feats)
+        assert "fragile one-person utilities" in feats[0]
+        assert "nobody uses anyone else's tools" not in feats[0]  # quote stripped!
+        assert "learning a coworker's" in feats[1]
+
+        # 3. Translator preserves 热评： prefix and normalizes Ask HN / vibecoded terms
+        def gtx_handler(req: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                text=json.dumps(
+                    [
+                        [
+                            [
+                                "很多人都在展示 Vibe Coding 内部工具，但没人用同事写的。\n"
+                                "一半的 AI 脚本最终沦为只能在作者本机跑的脆弱工具。\n"
+                                "当自己写一个只要二十分钟时，学同事工具的摩擦成本更高。",
+                                "src",
+                                None,
+                                None,
+                                3,
+                            ]
+                        ]
+                    ]
+                ),
+            )
+
+        trans_fetcher = PublicFetchClient(
+            resolver=_pub_resolver,
+            transport=httpx.MockTransport(gtx_handler),
+            max_retries=0,
+        )
+        translator = ChineseTranslator(trans_fetcher)
+        out = translator.translate_structured_batch(
+            items={"discussion:hn:50908326": (res.overview_by_id["discussion:hn:50908326"], feats)},
+            store=store,
+            now_utc=AS_OF,
+        )
+        zh_ov, zh_feats = out["discussion:hn:50908326"]
+        assert "Vibe Coding" in zh_ov
+        assert len(zh_feats) == 2
+        assert zh_feats[0].startswith("热评：")
+        assert zh_feats[1].startswith("热评：")
+        assert polish_technical_chinese("询问 HN：您是否使用同事的 vivicoded 工具？") == (
+            "Ask HN：您是否使用同事的 Vibe Coding 工具？"
+        )

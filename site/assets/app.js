@@ -153,6 +153,16 @@
       return { text: `♥ ${formatCompactNumber(m.reactions)}`, isVelocity: false };
     }
     if (m.points !== undefined && m.points > 0) {
+      const plats = (ent && ent.platforms) || [];
+      if (plats.includes("hackernews")) {
+        return { text: `HN ${Math.round(m.points)}`, isVelocity: false };
+      }
+      if (plats.includes("lobsters")) {
+        return { text: `Lobsters ${Math.round(m.points)}`, isVelocity: false };
+      }
+      if (plats.includes("v2ex")) {
+        return { text: `V2EX ${Math.round(m.points)}`, isVelocity: false };
+      }
       return { text: `${Math.round(m.points)} 热度`, isVelocity: false };
     }
     if (Array.isArray(ent.community_evidence) && ent.community_evidence.length > 0) {
@@ -2098,6 +2108,13 @@
         if (ent.language) metaItems.push({ text: ent.language });
         if (bkey === "rising" && m.stars_total) {
           metaItems.push({ text: `★ ${formatCompactNumber(m.stars_total)}` });
+        }
+        const evMaxCmts = Array.isArray(ent.community_evidence) && ent.community_evidence.length > 0
+          ? Math.max(...ent.community_evidence.map((ev) => Number(ev.comments || 0)))
+          : 0;
+        const cmtCount = Math.max(Number(m.num_comments || 0), evMaxCmts);
+        if (cmtCount >= 10) {
+          metaItems.push({ text: `${Math.round(cmtCount)} 条评论` });
         }
         if (Array.isArray(ent.metric_history) && ent.metric_history.length >= 3) {
           metaItems.push({ text: `连续 ${ent.metric_history.length} 天` });

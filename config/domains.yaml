@@ -139,6 +139,11 @@ domains:
       - personal agent
       - coding assistant
       - agent skills
+      - vibecoded
+      - vibecoding
+      - vibe coding
+      - vibe-coding
+      - vibe-coded
       - voice control
       - screen control
       - desktop control
@@ -548,6 +553,12 @@ domains:
       - cli
       - tui
       - ide
+      - internal tools
+      - internal tool
+      - codebase
+      - developer tooling
+      - vibecoded
+      - vibecoding
       - nextcloud
       - open source
       - helm

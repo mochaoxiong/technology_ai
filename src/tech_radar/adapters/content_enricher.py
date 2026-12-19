@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 import time
 import urllib.parse
@@ -16,7 +17,14 @@ from tech_radar.adapters.http_fetch import PublicFetchClient
 from tech_radar.models import CanonicalEntity, CommunityEvidence, EntityType, Platform
 from tech_radar.storage.sqlite_store import SqliteStore
 
-EXTRACTOR_VERSION = "v13"
+EXTRACTOR_VERSION = "v14"
+HN_COMMENT_PREFIX = "热评："
+_HN_ITEM_ID_URL_RE = re.compile(r"[?&]id=(\d{5,12})\b")
+_HN_COMMENT_NOISE_RE = re.compile(
+    r"^(?:\[(?:deleted|dead|flagged)\]|flagged|duplicate|dupe|repost|thanks!?|thank you!?|"
+    r"agreed\.?|this\.?|\+1|same here\.?)$",
+    re.I,
+)
 
 _WS_RE = re.compile(r"\s+")
 _YAML_FM_RE = re.compile(r"^---\s*\n.*?\n---\s*(?:\n|$)", re.S)
@@ -1318,11 +1326,118 @@ def _format_community_feature(ent: CanonicalEntity) -> str | None:
     return None
 
 
+def _extract_hn_item_id(ent: CanonicalEntity) -> str | None:
+    """Return numeric HN item ID if entity is an HN discussion or has high-heat HN evidence."""
+    if ent.entity_id.startswith("discussion:hn:"):
+        cand = ent.entity_id.removeprefix("discussion:hn:").strip()
+        if cand.isdigit():
+            return cand
+    if "news.ycombinator.com/item" in (ent.canonical_url or ""):
+        m = _HN_ITEM_ID_URL_RE.search(ent.canonical_url)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _clean_hn_comment_html(raw_html: str) -> str:
+    """Extract a crisp, self-contained takeaway from an HN comment HTML body."""
+    if not raw_html or not raw_html.strip():
+        return ""
+    # Replace paragraph breaks with sentence separators before stripping tags
+    normalized = re.sub(r"</?p\b[^>]*>", "\n", raw_html, flags=re.I)
+    soup = BeautifulSoup(html.unescape(normalized), "html.parser")
+    for a_tag in soup.find_all("a"):
+        txt = a_tag.get_text(" ", strip=True)
+        if txt.startswith(("http://", "https://")):
+            a_tag.replace_with(" ")
+    raw_lines = [ln.strip() for ln in soup.get_text("\n").splitlines()]
+    # Drop quoted parent lines ("> ...") and bare URL lines
+    kept_lines: list[str] = []
+    for ln in raw_lines:
+        if not ln or ln.startswith(">") or _URL_ONLY_RE.match(ln):
+            continue
+        cleaned_ln = re.sub(r"https?://\S+", "", ln)
+        cleaned_ln = _WS_RE.sub(" ", cleaned_ln).strip()
+        if cleaned_ln:
+            kept_lines.append(cleaned_ln)
+    if not kept_lines:
+        return ""
+    joined = " ".join(kept_lines)
+    joined = re.sub(r"\s+([,.;:!?])", r"\1", joined).strip()
+    if len(joined) < 55 or _HN_COMMENT_NOISE_RE.match(joined):
+        return ""
+    return trim_sentence(joined, 165)
+
+
 class DeepContentEnricher:
     """Fetches and caches structured overview + features for top ranked candidates."""
 
     def __init__(self, fetcher: PublicFetchClient) -> None:
         self._fetcher = fetcher
+
+    def _fetch_hn_top_comments(
+        self,
+        hn_id: str,
+        *,
+        max_comments: int,
+        deadline_monotonic: float,
+    ) -> list[str]:
+        """Fetch top upvote-ranked root comments via official HN Firebase API."""
+        if not hn_id.isdigit() or max_comments <= 0:
+            return []
+        if time.monotonic() >= deadline_monotonic - 1.5:
+            return []
+        story_url = f"https://hacker-news.firebaseio.com/v0/item/{hn_id}.json"
+        try:
+            resp = self._fetcher.get(
+                story_url,
+                deadline_monotonic=min(deadline_monotonic, time.monotonic() + 4.0),
+            )
+            if resp.status_code != 200 or not resp.content:
+                return []
+            story = json.loads(resp.text)
+        except Exception:
+            return []
+        if not isinstance(story, dict):
+            return []
+        raw_kids = story.get("kids")
+        if not isinstance(raw_kids, list) or not raw_kids:
+            return []
+
+        kid_ids = [
+            str(k)
+            for k in raw_kids[: min(8, max_comments * 3 + 2)]
+            if isinstance(k, int) or (isinstance(k, str) and k.isdigit())
+        ]
+        comments: list[str] = []
+        for kid in kid_ids:
+            if len(comments) >= max_comments or time.monotonic() >= deadline_monotonic - 1.0:
+                break
+            c_url = f"https://hacker-news.firebaseio.com/v0/item/{kid}.json"
+            try:
+                c_resp = self._fetcher.get(
+                    c_url,
+                    deadline_monotonic=min(deadline_monotonic, time.monotonic() + 3.0),
+                )
+                if c_resp.status_code != 200 or not c_resp.content:
+                    continue
+                c_data = json.loads(c_resp.text)
+            except Exception:
+                continue
+            if (
+                not isinstance(c_data, dict)
+                or c_data.get("deleted")
+                or c_data.get("dead")
+                or c_data.get("type") != "comment"
+            ):
+                continue
+            cleaned = _clean_hn_comment_html(str(c_data.get("text") or ""))
+            if not cleaned or _is_noise_sentence(cleaned):
+                continue
+            if _is_near_duplicate(cleaned, [c.removeprefix(HN_COMMENT_PREFIX) for c in comments]):
+                continue
+            comments.append(f"{HN_COMMENT_PREFIX}{cleaned}")
+        return comments
 
     def _fetch_repo_readme(
         self, slug: str, deadline_monotonic: float
@@ -1481,37 +1596,71 @@ class DeepContentEnricher:
             return ent.canonical_url, _humanize_hf_structured(ent, fallback_clean)
 
         if ent.entity_type == EntityType.DISCUSSION:
+            hn_id = _extract_hn_item_id(ent)
+            hn_pts = float(ent.metrics.get("points", 0.0))
+            hn_cmts = float(ent.metrics.get("num_comments", 0.0))
+            is_ask_or_tell = ent.title.strip().lower().startswith(("ask hn:", "tell hn:"))
             target = (ent.target_url or "").strip()
+            ext_ctx: tuple[str, StructuredContext] | None = None
+
             if target.startswith("https://"):
                 gh_slug = _extract_github_owner_repo(target)
                 if gh_slug:
                     found = self._fetch_repo_readme(gh_slug, deadline_monotonic)
                     if found is not None:
                         src_url, ctx = found
-                        return src_url, StructuredContext(
-                            deep_text=ctx.deep_text[:2000],
-                            overview=ctx.overview or trim_sentence(ent.title, 180),
-                            features=ctx.features[:3],
-                            core_excerpt=ctx.core_excerpt,
+                        ext_ctx = (
+                            src_url,
+                            StructuredContext(
+                                deep_text=ctx.deep_text[:2000],
+                                overview=ctx.overview or trim_sentence(ent.title, 180),
+                                features=ctx.features[:3],
+                                core_excerpt=ctx.core_excerpt,
+                            ),
                         )
-                host = (urllib.parse.urlparse(target).hostname or "").lower()
-                skip_hosts = {
-                    "news.ycombinator.com",
-                    "lobste.rs",
-                    "x.com",
-                    "twitter.com",
-                    "archive.ph",
-                }
-                if host and host not in skip_hosts:
-                    try:
-                        resp = self._fetcher.get(target, deadline_monotonic=deadline_monotonic)
-                        if resp.status_code == 200 and resp.content:
-                            ctx = extract_article_structured(resp.text)
-                            if len(ctx.overview) >= 24:
-                                return target, ctx
-                    except Exception:
-                        pass
-            # Non-blank fallback from story_text / title + community metrics (skip "Tags:" headers)
+                if ext_ctx is None:
+                    host = (urllib.parse.urlparse(target).hostname or "").lower()
+                    skip_hosts = {
+                        "news.ycombinator.com",
+                        "lobste.rs",
+                        "x.com",
+                        "twitter.com",
+                        "archive.ph",
+                    }
+                    if host and host not in skip_hosts:
+                        try:
+                            resp = self._fetcher.get(target, deadline_monotonic=deadline_monotonic)
+                            if resp.status_code == 200 and resp.content:
+                                ctx = extract_article_structured(resp.text)
+                                if len(ctx.overview) >= 24:
+                                    ext_ctx = (target, ctx)
+                        except Exception:
+                            pass
+
+            if ext_ctx is not None:
+                src_url, ctx = ext_ctx
+                # Enrich high-discussion external-link HN threads with top 2 community reactions
+                if hn_id and hn_pts >= 150.0 and hn_cmts >= 40.0:
+                    hn_comments = self._fetch_hn_top_comments(
+                        hn_id, max_comments=2, deadline_monotonic=deadline_monotonic
+                    )
+                    if hn_comments:
+                        merged_feats = [
+                            *ctx.features[:1],
+                            *hn_comments[:2],
+                        ][:3]
+                        merged_deep = (
+                            f"{ctx.deep_text[:1400]}\nTop HN Comments:\n" + "\n".join(hn_comments)
+                        )
+                        return src_url, StructuredContext(
+                            deep_text=merged_deep[:2200],
+                            overview=ctx.overview,
+                            features=merged_feats,
+                            core_excerpt=_compose_excerpt(ctx.overview, merged_feats),
+                        )
+                return src_url, ctx
+
+            # Self-post (Ask HN / Tell HN) or fallback without external article
             is_tags_meta = fallback_clean.lower().startswith("tags:")
             sents = (
                 _filter_clean_sentences(fallback_clean)
@@ -1523,6 +1672,24 @@ class DeepContentEnricher:
                 if sents
                 else trim_sentence(clean_rss_boilerplate(ent.title), 180)
             )
+            hn_comments: list[str] = []
+            if hn_id and (
+                (hn_pts >= 60.0 and hn_cmts >= 15.0) or (is_ask_or_tell and hn_cmts >= 10.0)
+            ):
+                hn_comments = self._fetch_hn_top_comments(
+                    hn_id, max_comments=3, deadline_monotonic=deadline_monotonic
+                )
+            if hn_comments:
+                feats = hn_comments[:3]
+                deep_body = (
+                    f"{fallback_clean[:900]}\nTop HN Comments:\n" + "\n".join(hn_comments)
+                ).strip()
+                return ent.canonical_url, StructuredContext(
+                    deep_text=deep_body[:2200],
+                    overview=ov,
+                    features=feats,
+                    core_excerpt=_compose_excerpt(ov, feats),
+                )
             feats = [trim_sentence(s, 145) for s in sents[1:3]]
             if is_tags_meta:
                 raw_tags = fallback_clean[5:].strip()
@@ -1544,6 +1711,7 @@ class DeepContentEnricher:
                 return ent.canonical_url, _extract_release_notes_structured(
                     ent.description, ent.title
                 )
+            art_ctx: StructuredContext | None = None
             needs_fetch = (
                 len(fallback_clean) < 220
                 or fallback_clean.endswith("...")
@@ -1557,24 +1725,52 @@ class DeepContentEnricher:
                     if resp.status_code == 200 and resp.content:
                         ctx = extract_article_structured(resp.text)
                         if len(ctx.overview) >= 24:
-                            return ent.canonical_url, ctx
+                            art_ctx = ctx
                 except Exception:
                     pass
-            sents = _filter_clean_sentences(fallback_clean) if fallback_clean else []
-            if len(sents) >= 2 and len(sents[0]) < 14:
-                sents = sents[1:]
-            ov = (
-                trim_sentence(sents[0], 180)
-                if sents
-                else trim_sentence(clean_rss_boilerplate(ent.title), 180)
-            )
-            feats = [trim_sentence(s, 145) for s in sents[1:4] if not _is_near_duplicate(s, [ov])]
-            return ent.canonical_url, StructuredContext(
-                deep_text=fallback_clean[:1600] or ov,
-                overview=ov,
-                features=feats[:3],
-                core_excerpt=_compose_excerpt(ov, feats[:3]),
-            )
+            if art_ctx is None:
+                sents = _filter_clean_sentences(fallback_clean) if fallback_clean else []
+                if len(sents) >= 2 and len(sents[0]) < 14:
+                    sents = sents[1:]
+                ov = (
+                    trim_sentence(sents[0], 180)
+                    if sents
+                    else trim_sentence(clean_rss_boilerplate(ent.title), 180)
+                )
+                feats = [
+                    trim_sentence(s, 145) for s in sents[1:4] if not _is_near_duplicate(s, [ov])
+                ]
+                art_ctx = StructuredContext(
+                    deep_text=fallback_clean[:1600] or ov,
+                    overview=ov,
+                    features=feats[:3],
+                    core_excerpt=_compose_excerpt(ov, feats[:3]),
+                )
+
+            # Append 1 top HN comment when a major article sparked heavy HN discussion
+            hn_evs = [
+                ev
+                for ev in ent.community_evidence
+                if ev.platform == Platform.HACKERNEWS
+                and ev.points >= 200
+                and ev.comments >= 50
+                and ev.discussion_id.isdigit()
+            ]
+            if hn_evs:
+                top_ev = max(hn_evs, key=lambda ev: ev.points)
+                hn_comments = self._fetch_hn_top_comments(
+                    top_ev.discussion_id, max_comments=1, deadline_monotonic=deadline_monotonic
+                )
+                if hn_comments:
+                    merged_feats = [*art_ctx.features[:2], hn_comments[0]][:3]
+                    merged_deep = f"{art_ctx.deep_text[:1600]}\nTop HN Comments:\n{hn_comments[0]}"
+                    return ent.canonical_url, StructuredContext(
+                        deep_text=merged_deep[:2200],
+                        overview=art_ctx.overview,
+                        features=merged_feats,
+                        core_excerpt=_compose_excerpt(art_ctx.overview, merged_feats),
+                    )
+            return ent.canonical_url, art_ctx
 
         ov = trim_sentence(fallback_clean or ent.title, 180)
         return ent.canonical_url, StructuredContext(

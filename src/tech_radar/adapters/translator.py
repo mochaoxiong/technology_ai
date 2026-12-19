@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
 from tech_radar.adapters.content_enricher import (
+    HN_COMMENT_PREFIX,
     _is_near_duplicate,
     _is_noise_sentence,
     clean_rss_boilerplate,
@@ -51,6 +52,8 @@ _PRE_MT_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bresell\s+tokens?\b", re.I), "转售 Token"),
     (re.compile(r"\bCUDA\s+Graphs?\b", re.I), "CUDA Graph"),
     (re.compile(r"\bgenerally\s+available\b", re.I), "正式全面开放"),
+    (re.compile(r"\bvibecod(?:ed|ing)\b", re.I), "Vibe Coding"),
+    (re.compile(r"\bvibe[- ]cod(?:ed|ing)\b", re.I), "Vibe Coding"),
     (re.compile(r"\bMeet\s+Skydive\b"), "OpenAI 发布 Skydive"),
 )
 _CODEX_LIST_RE = re.compile(r"(Claude\s*Code[、,，\s]*)法典")
@@ -241,6 +244,20 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("CUDA 图形", "CUDA Graph"),
     ("普遍可用", "正式全面开放"),
     ("领域的野兽", "领域的强悍表现"),
+    ("询问 HN：", "Ask HN："),
+    ("询问 HN:", "Ask HN："),
+    ("问 HN：", "Ask HN："),
+    ("问 HN:", "Ask HN："),
+    ("展示 HN：", "Show HN："),
+    ("展示 HN:", "Show HN："),
+    ("告诉 HN：", "Tell HN："),
+    ("告诉 HN:", "Tell HN："),
+    ("我的代理", "我的 Agent"),
+    ("与代理合作", "与 Agent 协作"),
+    ("这些代理", "这些 Agent"),
+    ("vivicoded", "Vibe Coding"),
+    ("氛围编码", "Vibe Coding"),
+    ("全模式", "全模态"),
 )
 
 _TOKEN_TERM_RE = re.compile(
@@ -506,12 +523,23 @@ class ChineseTranslator:
     ) -> dict[str, tuple[str, list[str]]]:
         """Translate entity_id -> (overview, features) cleanly with SQLite cache & dedup."""
         slot_values: dict[str, list[str]] = {}
+        slot_prefixes: dict[str, dict[int, str]] = {}
         pending: list[tuple[str, list[int], list[str]]] = []
         completed_keys: set[str] = set()
 
         for key, (raw_ov, raw_feats) in items.items():
             slots: list[str] = [clean_rss_boilerplate(raw_ov)]
-            slots.extend(clean_rss_boilerplate(f) for f in raw_feats if f and f.strip())
+            prefixes_for_key: dict[int, str] = {}
+            for raw_f in raw_feats:
+                if not raw_f or not raw_f.strip():
+                    continue
+                idx_f = len(slots)
+                if raw_f.startswith(HN_COMMENT_PREFIX):
+                    prefixes_for_key[idx_f] = HN_COMMENT_PREFIX
+                    slots.append(clean_rss_boilerplate(raw_f.removeprefix(HN_COMMENT_PREFIX)))
+                else:
+                    slots.append(clean_rss_boilerplate(raw_f))
+            slot_prefixes[key] = prefixes_for_key
 
             need_idxs: list[int] = []
             need_texts: list[str] = []
@@ -594,13 +622,20 @@ class ChineseTranslator:
                 continue
             zh_ov = trim_sentence(polish_technical_chinese(slots[0] if slots else ""), 220)
             zh_feats: list[str] = []
-            for raw_f in slots[1:]:
-                polished_f = trim_sentence(polish_technical_chinese(raw_f), 150)
-                if not polished_f or _is_noise_sentence(polished_f):
+            key_prefixes = slot_prefixes.get(key, {})
+            for idx_f, raw_f in enumerate(slots[1:], start=1):
+                pref = key_prefixes.get(idx_f, "")
+                max_len = 175 if pref else 150
+                polished_body = trim_sentence(polish_technical_chinese(raw_f), max_len)
+                if not polished_body or _is_noise_sentence(polished_body):
                     continue
-                if _is_near_duplicate(polished_f, [zh_ov, *zh_feats]):
+                seen_norm = [
+                    zh_ov,
+                    *(f.removeprefix(HN_COMMENT_PREFIX) for f in zh_feats),
+                ]
+                if _is_near_duplicate(polished_body, seen_norm):
                     continue
-                zh_feats.append(polished_f)
+                zh_feats.append(f"{pref}{polished_body}")
                 if len(zh_feats) >= 3:
                     break
             structured_results[key] = (zh_ov, zh_feats)
