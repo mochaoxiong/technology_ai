@@ -1,9 +1,9 @@
-📡 **TechPulse Radar 2026-12-19 技术情报早报**（信号 1012 条 · 跨源共振 15 条）
+📡 **TechPulse Radar 2026-12-19 技术情报早报**（信号 1017 条 · 跨源共振 19 条）
 
 🚀 **增长最快 Top 3**
-- #1 [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall)（+4329.5/天 (实测22h)）：OpenAI Skydive 的排名第一的开源替代品。
-- #2 [stablyai/orca](https://github.com/stablyai/orca)（+2255.8/天 (实测22h)）：Orca 允许您使用自己的订阅编排运行多个编程 Agent（例如 Claude Code、Grok、A…
-- #3 [Ray-lea/Argus](https://github.com/Ray-lea/Argus)（+1589.4/天 (实测22h)）：快速、现代、信息丰富的 Windows 任务管理器
+- #1 [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall)（+4323.6/天 (实测22h)）：OpenAI Skydive 的排名第一的开源替代品。
+- #2 [stablyai/orca](https://github.com/stablyai/orca)（+2257.4/天 (实测22h)）：Orca 允许您使用自己的订阅编排运行多个编程 Agent（例如 Claude Code、Grok、A…
+- #3 [Ray-lea/Argus](https://github.com/Ray-lea/Argus)（+1586.7/天 (实测22h)）：快速、现代、信息丰富的 Windows 任务管理器
 
 🔥 **社区最火 Top 3**
 - #1 [anthropics/rattle](https://github.com/anthropics/rattle)（热度 100.0）：Rattle 函数用requires / ensures 契约进行注释，这些契约以 AnTT 表示。

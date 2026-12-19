@@ -120,13 +120,13 @@
     if ((m = msg.match(/^(\d+)\s+rising\s+repos$/i))) {
       return `共采集 ${m[1]} 个高增长项目`;
     }
-    if ((m = msg.match(/^(\d+)\s+HF\s+models$/i))) {
+    if ((m = msg.match(/^(\d+)\s+(?:HF\s+)?models$/i))) {
       return `共采集 ${m[1]} 个开源模型`;
     }
-    if ((m = msg.match(/^(\d+)\s+HF\s+daily\s+papers$/i))) {
+    if ((m = msg.match(/^(\d+)\s+(?:HF\s+)?daily\s+papers$/i))) {
       return `共采集 ${m[1]} 篇每日论文`;
     }
-    if ((m = msg.match(/^(\d+)\s+HF\s+spaces$/i))) {
+    if ((m = msg.match(/^(\d+)\s+(?:HF\s+)?spaces$/i))) {
       return `共采集 ${m[1]} 个热门 Space`;
     }
     if ((m = msg.match(/^(\d+)\s+HN\s+stories(?:\s*\(Firebase fallback(?:;\s*(.+))?\))?$/i))) {
@@ -134,20 +134,20 @@
         ? `共采集 ${m[1]} 条 HN 讨论（已启用 Firebase 兜底）`
         : `共采集 ${m[1]} 条 HN 讨论`;
     }
-    if ((m = msg.match(/^(\d+)\s+forum\s+topics\s+across\s+(\d+)\s+Discourse\s+sites$/i))) {
+    if ((m = msg.match(/^(\d+)\s+(?:forum\s+)?topics\s+across\s+(\d+)\s+(?:Discourse\s+sites|tech\s+forums)$/i))) {
       return `来自 ${m[2]} 个官方论坛共 ${m[1]} 条主题`;
     }
     if ((m = msg.match(/^(\d+)\s+HelloGitHub\s+picks$/i))) {
       return `共采集 ${m[1]} 个 HelloGitHub 精选项目`;
     }
-    if ((m = msg.match(/^(\d+)\s+V2EX\s+topics(?:\s+across\s+(\d+)\s+feeds)?$/i))) {
-      return m[2] ? `来自 ${m[2]} 个节点共 ${m[1]} 条讨论` : `共采集 ${m[1]} 条 V2EX 讨论`;
+    if ((m = msg.match(/^(\d+)\s+V2EX\s+(?:tech\s+)?topics(?:\s+across\s+(\d+)\s+feeds)?$/i))) {
+      return m[2] ? `来自 ${m[2]} 个节点共 ${m[1]} 条讨论` : `共采集 ${m[1]} 条 V2EX 技术讨论`;
     }
     if ((m = msg.match(/^(\d+)\s+Lobsters\s+stories$/i))) {
       return `共采集 ${m[1]} 条 Lobsters 讨论`;
     }
-    if ((m = msg.match(/^(\d+)\s+dev\.to\s+posts\s+across\s+(\d+)\s+tags$/i))) {
-      return `覆盖 ${m[2]} 个标签共 ${m[1]} 篇技术文章`;
+    if ((m = msg.match(/^(\d+)\s+dev\.to\s+(?:posts|articles)(?:\s+across\s+(\d+)\s+tags)?$/i))) {
+      return m[2] ? `覆盖 ${m[2]} 个标签共 ${m[1]} 篇技术文章` : `共采集 ${m[1]} 篇 DEV.to 技术文章`;
     }
     if ((m = msg.match(/^(\d+)\s+papers\s*\((\d+)\s+cats\)$/i))) {
       return `覆盖 ${m[2]} 个学科共 ${m[1]} 篇论文`;

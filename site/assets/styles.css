@@ -1269,7 +1269,7 @@ button.pill:hover { border-color: var(--border-strong); color: var(--text); }
   border-collapse: collapse;
   font-size: 14.5px;
 }
-.explorer-table { table-layout: fixed; min-width: 720px; }
+.explorer-table { table-layout: fixed; min-width: 920px; }
 .col-exp-title { width: 42%; }
 .col-exp-domain { width: 15%; }
 .col-exp-tier { width: 9%; }
