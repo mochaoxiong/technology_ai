@@ -84,7 +84,7 @@
     lobsters: "Lobsters 社区",
     devto: "DEV.to 社区",
     arxiv: "arXiv 论文",
-    rss_feeds: "35 路工程博客与发版",
+    rss_feeds: "34 路工程博客与发版",
     reddit: "Reddit 社区",
     external_hotlist: "扩展热榜接口",
     x: "X / Twitter"
@@ -107,12 +107,55 @@
   }
 
   function cleanSourceMessage(sr) {
-    const msg = String((sr && sr.message) || "");
+    const msg = String((sr && sr.message) || "").trim();
     if (sr && sr.status === "disabled") return "可选扩展源（当前未启用）";
     if (/REDDIT_CLIENT_ID|X_BEARER_TOKEN|external_hotlist\.endpoints/i.test(msg)) {
       return "可选扩展源（当前未启用）";
     }
-    return msg || "--";
+    if (!msg) return "--";
+    let m;
+    if ((m = msg.match(/^(\d+)\s+repos\s+across\s+(\d+)\s+pages$/i))) {
+      return `共采集 ${m[1]} 个趋势项目（${m[2]} 页）`;
+    }
+    if ((m = msg.match(/^(\d+)\s+rising\s+repos$/i))) {
+      return `共采集 ${m[1]} 个高增长项目`;
+    }
+    if ((m = msg.match(/^(\d+)\s+HF\s+models$/i))) {
+      return `共采集 ${m[1]} 个开源模型`;
+    }
+    if ((m = msg.match(/^(\d+)\s+HF\s+daily\s+papers$/i))) {
+      return `共采集 ${m[1]} 篇每日论文`;
+    }
+    if ((m = msg.match(/^(\d+)\s+HF\s+spaces$/i))) {
+      return `共采集 ${m[1]} 个热门 Space`;
+    }
+    if ((m = msg.match(/^(\d+)\s+HN\s+stories(?:\s*\(Firebase fallback(?:;\s*(.+))?\))?$/i))) {
+      return m[2]
+        ? `共采集 ${m[1]} 条 HN 讨论（已启用 Firebase 兜底）`
+        : `共采集 ${m[1]} 条 HN 讨论`;
+    }
+    if ((m = msg.match(/^(\d+)\s+forum\s+topics\s+across\s+(\d+)\s+Discourse\s+sites$/i))) {
+      return `来自 ${m[2]} 个官方论坛共 ${m[1]} 条主题`;
+    }
+    if ((m = msg.match(/^(\d+)\s+HelloGitHub\s+picks$/i))) {
+      return `共采集 ${m[1]} 个 HelloGitHub 精选项目`;
+    }
+    if ((m = msg.match(/^(\d+)\s+V2EX\s+topics(?:\s+across\s+(\d+)\s+feeds)?$/i))) {
+      return m[2] ? `来自 ${m[2]} 个节点共 ${m[1]} 条讨论` : `共采集 ${m[1]} 条 V2EX 讨论`;
+    }
+    if ((m = msg.match(/^(\d+)\s+Lobsters\s+stories$/i))) {
+      return `共采集 ${m[1]} 条 Lobsters 讨论`;
+    }
+    if ((m = msg.match(/^(\d+)\s+dev\.to\s+posts\s+across\s+(\d+)\s+tags$/i))) {
+      return `覆盖 ${m[2]} 个标签共 ${m[1]} 篇技术文章`;
+    }
+    if ((m = msg.match(/^(\d+)\s+papers\s*\((\d+)\s+cats\)$/i))) {
+      return `覆盖 ${m[2]} 个学科共 ${m[1]} 篇论文`;
+    }
+    if ((m = msg.match(/^(\d+)\s+items\s+across\s+(\d+)\s+feeds$/i))) {
+      return `覆盖 ${m[2]} 路源共 ${m[1]} 篇更新`;
+    }
+    return msg;
   }
 
   function formatPrimaryRowMetric(ent, bkey, entry) {
@@ -162,6 +205,9 @@
       }
       if (plats.includes("v2ex")) {
         return { text: `V2EX ${Math.round(m.points)}`, isVelocity: false };
+      }
+      if (plats.includes("community")) {
+        return { text: `论坛 ${Math.round(m.points)}`, isVelocity: false };
       }
       return { text: `${Math.round(m.points)} 热度`, isVelocity: false };
     }
@@ -919,7 +965,6 @@
       "google deepmind",
       "google research blog",
       "hugging face blog",
-      "qwen official blog",
       "pytorch blog",
       "nvidia developer blog"
     ].includes(auth0);
@@ -1382,9 +1427,12 @@
       }
     }
     const grid = createEl(doc, "div", "drawer-meta-grid");
-    const cleanVelLbl = (ent.velocity && ent.velocity.display_label && !/unknown/i.test(ent.velocity.display_label))
-      ? ent.velocity.display_label
-      : "暂无跨日增速";
+    const fmtDrawerVel = formatPrimaryRowMetric(ent, "rising", {});
+    const cleanVelLbl = (fmtDrawerVel && fmtDrawerVel.text && !/unknown|待积累/i.test(fmtDrawerVel.text))
+      ? fmtDrawerVel.text
+      : ((ent.velocity && ent.velocity.display_label && !/unknown|待积累/i.test(ent.velocity.display_label))
+        ? ent.velocity.display_label
+        : "暂无跨日增速");
     const langLicBits = [
       ent.language || "",
       (ent.license_name && ent.license_name.toUpperCase() !== "NOASSERTION") ? ent.license_name : ""
@@ -1397,10 +1445,11 @@
     ];
     if (opts.rankDiff) {
       const rd = opts.rankDiff;
-      const baseDate = (opts.compareMeta && opts.compareMeta.entry && opts.compareMeta.entry.report_date) || "对比基线";
+      const baseDateRaw = (opts.compareMeta && opts.compareMeta.entry && opts.compareMeta.entry.report_date) || "";
+      const baseShort = baseDateRaw ? baseDateRaw.slice(5) : "基线";
       let diffText = `第 ${rd.currRank} 位 · `;
       if (rd.status === "new") {
-        diffText += `新上榜（对比 ${baseDate}）`;
+        diffText += `新上榜（较 ${baseShort}）`;
       } else if (rd.status === "up") {
         diffText += `上升 ▲${rd.delta} 位（原 #${rd.prevRank}）`;
       } else if (rd.status === "down") {
@@ -1439,7 +1488,7 @@
       fill.style.width = `${Math.min(100, Math.max(0, score))}%`;
       track.appendChild(fill);
       row.appendChild(track);
-      row.appendChild(createEl(doc, "span", "", String(score)));
+      row.appendChild(createEl(doc, "span", "", `${score}/100`));
       domSec.appendChild(row);
     });
     bodyEl.appendChild(domSec);
@@ -1482,7 +1531,9 @@
       evSec.appendChild(createEl(doc, "h4", "", "社区讨论"));
       ent.community_evidence.forEach((ev) => {
         const line = createEl(doc, "div");
-        line.appendChild(createSafeLinkOrSpan(doc, `[${ev.platform}] ${ev.title} (${ev.points} pts)`, ev.discussion_url, "signal-title"));
+        const pLabel = PLATFORM_NAMES[ev.platform] || ev.platform;
+        const ptsText = (ev.points || 0) > 0 ? `（${Math.round(ev.points)} 互动）` : "";
+        line.appendChild(createSafeLinkOrSpan(doc, `[${pLabel}] ${ev.title}${ptsText}`, ev.discussion_url, "signal-title"));
         evSec.appendChild(line);
       });
       bodyEl.appendChild(evSec);
@@ -1770,7 +1821,7 @@
       customWeights
     });
     currentState.lastChannelBoards = channelBoards;
-    const compareBoards = compareBundle
+    const compareBoards = (compareBundle && activeChannel !== "__bookmarks__")
       ? buildChannelBoards(compareBundle, activeChannel, {
           mfgOnly: boardsMfgOnly,
           onlyResonance,
@@ -2411,9 +2462,9 @@
       tr.appendChild(tierCell);
       const expMetric = formatPrimaryRowMetric(ent, "hot", {});
       tr.appendChild(createEl(doc, "td", "nowrap-cell", expMetric.text || `热度 ${ent.hotness_score}`));
-      const rawVel = ent.velocity ? ent.velocity.display_label : "";
-      const cleanVel = rawVel && !/unknown|待积累/i.test(rawVel)
-        ? rawVel.replace(/\s*\([^)]*\)\s*/g, "")
+      const expVel = formatPrimaryRowMetric(ent, "rising", {});
+      const cleanVel = (expVel && expVel.text && !/unknown|待积累/i.test(expVel.text))
+        ? expVel.text
         : "--";
       tr.appendChild(createEl(doc, "td", "nowrap-cell", cleanVel));
       const platLabels = (ent.platforms || []).map((p) => PLATFORM_NAMES[p] || p).join(" / ");
@@ -2744,13 +2795,17 @@
       rerender();
     };
 
+    const closeMoreMenu = () => {
+      const m = doc.getElementById("more-tools-menu");
+      if (m) m.open = false;
+    };
+
     const boardOverviewBtn = doc.getElementById("btn-board-overview");
     if (boardOverviewBtn) {
       boardOverviewBtn.addEventListener("click", () => {
         state.boardView = state.boardView === "overview" ? "hot" : "overview";
         state.boardPage = 1;
-        const moreMenu = doc.getElementById("more-tools-menu");
-        if (moreMenu) moreMenu.open = false;
+        closeMoreMenu();
         applyBoardViewMode(doc, state.boardView);
         rerender();
       });
@@ -2873,6 +2928,7 @@
     doc.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") {
         closeDrawer();
+        closeMoreMenu();
       } else if (ev.key === "/" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
         const tag = (doc.activeElement && doc.activeElement.tagName || "").toLowerCase();
         if (tag !== "input" && tag !== "textarea" && tag !== "select") {
@@ -2882,6 +2938,13 @@
             gs.focus();
           }
         }
+      }
+    });
+
+    doc.addEventListener("click", (ev) => {
+      const m = doc.getElementById("more-tools-menu");
+      if (m && m.open && typeof m.contains === "function" && ev.target && !m.contains(ev.target)) {
+        m.open = false;
       }
     });
 
@@ -2990,12 +3053,13 @@
     };
 
     const btnExportMd = doc.getElementById("btn-export-md");
-    if (btnExportMd) btnExportMd.addEventListener("click", () => exportCurrentBoard("md"));
+    if (btnExportMd) btnExportMd.addEventListener("click", () => { closeMoreMenu(); exportCurrentBoard("md"); });
     const btnExportCsv = doc.getElementById("btn-export-csv");
-    if (btnExportCsv) btnExportCsv.addEventListener("click", () => exportCurrentBoard("csv"));
+    if (btnExportCsv) btnExportCsv.addEventListener("click", () => { closeMoreMenu(); exportCurrentBoard("csv"); });
     const btnOpenReport = doc.getElementById("btn-open-report");
     if (btnOpenReport) {
       btnOpenReport.addEventListener("click", () => {
+        closeMoreMenu();
         if (!activeBundle || !activeBundle.run_id) return;
         const safeRunId = String(activeBundle.run_id).replace(/[^A-Za-z0-9._-]/g, "");
         if (safeRunId && typeof global.open === "function") {
@@ -3014,7 +3078,7 @@
             await global.navigator.clipboard.writeText(briefText);
           }
           btnCopyBrief.textContent = "已复制早报 ✓";
-          setTimeout(() => { btnCopyBrief.textContent = "复制今日早报"; }, 1800);
+          setTimeout(() => { btnCopyBrief.textContent = "复制今日早报"; closeMoreMenu(); }, 900);
         } catch (_e) {
           btnCopyBrief.textContent = "复制失败";
           setTimeout(() => { btnCopyBrief.textContent = "复制今日早报"; }, 1800);
@@ -3104,13 +3168,7 @@
       toggleWeightsBtn.addEventListener("click", () => {
         const willShow = weightsPanel.classList.contains("hidden");
         weightsPanel.classList.toggle("hidden", !willShow);
-        if (willShow && state.rankMode !== "custom") {
-          state.rankMode = "custom";
-          if (rankSel) rankSel.value = "custom";
-          state.boardPage = 1;
-          savePrefs(state);
-          rerender();
-        }
+        closeMoreMenu();
       });
     }
     ["hotness", "velocity", "resonance", "manufacturing", "frontier"].forEach((k) => {
