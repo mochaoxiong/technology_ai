@@ -1,0 +1,87 @@
+name: Weekly Source Health Canary
+
+on:
+  schedule:
+    # Every Monday 02:00 UTC (10:00 Asia/Shanghai)
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+
+jobs:
+  source-canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Probe live source collectors (read-only, no publish)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TECH_RADAR_ALLOW_PROXY: "0"
+        run: |
+          uv run python - <<'PY'
+          import os
+          import sys
+          from datetime import UTC, datetime
+          from pathlib import Path
+
+          from tech_radar.adapters.http_fetch import PublicFetchClient
+          from tech_radar.config import load_app_config
+          from tech_radar.models import SourceStatus
+          from tech_radar.pipeline import build_default_collectors
+
+          cfg = load_app_config(Path("config"))
+          as_of = datetime.now(UTC)
+          core_set = set(cfg.scoring.publish_gate.core_sources)
+          fetcher = PublicFetchClient(
+              allow_proxy_env=False,
+              github_token=os.environ.get("GITHUB_TOKEN"),
+          )
+          try:
+              collectors = build_default_collectors(cfg, fetcher)
+              rows = []
+              core_failures = []
+              for col in collectors:
+                  res = col.collect(as_of)
+                  rows.append((col.name, col.platform.value, res.status.value, len(res.records), res.duration_ms, res.message))
+                  if col.name in core_set and res.status in {
+                      SourceStatus.ERROR,
+                      SourceStatus.SCHEMA_CHANGED,
+                      SourceStatus.RATE_LIMITED,
+                      SourceStatus.OK_EMPTY,
+                  }:
+                      core_failures.append(f"{col.name}: {res.status.value} ({res.message})")
+          finally:
+              fetcher.close()
+
+          summary_lines = [
+              "## Weekly Source Health Canary",
+              "",
+              "| Source | Platform | Status | Records | Duration (ms) | Message |",
+              "|---|---|---|---:|---:|---|",
+          ]
+          for name, plat, st, cnt, ms, msg in rows:
+              safe_msg = str(msg).replace("|", "/")[:120]
+              summary_lines.append(f"| `{name}` | {plat} | `{st}` | {cnt} | {ms} | {safe_msg} |")
+
+          summary_text = "\n".join(summary_lines) + "\n"
+          print(summary_text)
+          gh_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if gh_summary:
+              Path(gh_summary).write_text(summary_text, encoding="utf-8")
+
+          if core_failures:
+              print("CORE SOURCE CANARY FAILURES:", core_failures, file=sys.stderr)
+              sys.exit(1)
+          PY

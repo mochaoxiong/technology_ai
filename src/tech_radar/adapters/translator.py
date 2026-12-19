@@ -258,6 +258,20 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("vivicoded", "Vibe Coding"),
     ("氛围编码", "Vibe Coding"),
     ("全模式", "全模态"),
+    ("双子座氦气", "Gemini Helium"),
+    ("缪斯微光", "Muse Glimmer"),
+    ("本地型号", "本地模型"),
+    ("线束适配器", "框架适配器(Harness)"),
+    ("精益证明", "Lean 形式化证明"),
+    ("闪存模型", "Flash 轻量模型"),
+    ("纸质 ID", "论文 ID"),
+    ("仅重量", "仅权重"),
+    ("变压器电路", "Transformer 回路"),
+    ("《神鬼寓言 5》", "Fable 5"),
+    ("《神鬼寓言》", "Fable"),
+    ("验证库箱", "验证 Crate 包"),
+    ("要求和确保契约", "requires / ensures 契约"),
+    ("硬连线硬件", "硬件级开关"),
 )
 
 _TOKEN_TERM_RE = re.compile(
@@ -270,7 +284,7 @@ _TOKEN_TERM_RE = re.compile(
 def polish_technical_chinese(text: str) -> str:
     """Fix common machine-translation errors on AI, Agent, LLM, and engineering terminology."""
     raw = _ZERO_WIDTH_RE.sub("", (text or "").strip())
-    out = html.unescape(_HTML_TAG_RE.sub(" ", raw))
+    out = html.unescape(html.unescape(_HTML_TAG_RE.sub(" ", raw)))
     out = _LATEX_SUP2_RE.sub("²", out)
     out = _LATEX_SUP3_RE.sub("³", out)
     out = _LATEX_TIMES_RE.sub("×", out)
@@ -649,8 +663,9 @@ class ChineseTranslator:
         store: SqliteStore,
         now_utc: datetime,
         deadline_seconds: float = 20.0,
+        max_output_chars: int = 120,
     ) -> dict[str, str]:
-        """Batch-translate English Paper/Article/Discussion titles with SQLite cache."""
+        """Batch-translate English titles/overviews with char-bounded chunks & circuit breaker."""
         results: dict[str, str] = {}
         pending: list[tuple[str, str]] = []
         for eid, raw_title in titles.items():
@@ -658,11 +673,11 @@ class ChineseTranslator:
             if not cleaned:
                 continue
             if not needs_chinese_translation(cleaned):
-                results[eid] = polish_technical_chinese(cleaned)
+                results[eid] = trim_sentence(polish_technical_chinese(cleaned), max_output_chars)
                 continue
             cached = store.get_translation_cache_any(text_hash_key(cleaned), _COMPAT_CACHE_LANGS)
             if cached is not None and _CJK_RE.search(cached):
-                results[eid] = trim_sentence(polish_technical_chinese(cached), 120)
+                results[eid] = trim_sentence(polish_technical_chinese(cached), max_output_chars)
             else:
                 pending.append((eid, cleaned))
 
@@ -670,10 +685,23 @@ class ChineseTranslator:
             return results
 
         deadline = time.monotonic() + deadline_seconds
-        chunks: list[list[tuple[str, str]]] = [
-            pending[i : i + 8] for i in range(0, len(pending), 8)
-        ]
+        chunks: list[list[tuple[str, str]]] = []
+        cur_chunk: list[tuple[str, str]] = []
+        cur_chars = 0
+        for item in pending:
+            seg_len = len(item[1]) + 1
+            if cur_chunk and (len(cur_chunk) >= 8 or cur_chars + seg_len > 950):
+                chunks.append(cur_chunk)
+                cur_chunk = [item]
+                cur_chars = seg_len
+            else:
+                cur_chunk.append(item)
+                cur_chars += seg_len
+        if cur_chunk:
+            chunks.append(cur_chunk)
+
         to_cache: list[tuple[str, str, str]] = []
+        consecutive_failures = 0
         with ThreadPoolExecutor(max_workers=3) as pool:
             fut_map = {
                 pool.submit(
@@ -688,11 +716,19 @@ class ChineseTranslator:
                 except Exception:
                     out = None
                 if out is None:
+                    consecutive_failures += 1
+                    if consecutive_failures >= 10:
+                        for rem in fut_map:
+                            rem.cancel()
+                        break
                     continue
+                consecutive_failures = 0
                 translated_segs, writes = out
                 for (eid, _), zh_seg in zip(chunk, translated_segs, strict=True):
                     if _CJK_RE.search(zh_seg):
-                        results[eid] = trim_sentence(polish_technical_chinese(zh_seg), 120)
+                        results[eid] = trim_sentence(
+                            polish_technical_chinese(zh_seg), max_output_chars
+                        )
                 to_cache.extend(writes)
 
         for thash, zh_text, provider in to_cache:

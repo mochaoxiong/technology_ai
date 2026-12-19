@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -72,6 +72,7 @@ from tech_radar.models import (
     SourceStatus,
 )
 from tech_radar.notify.dispatcher import build_notification_digest, dispatch_notifications
+from tech_radar.process.audit import audit_bundle_invariants
 from tech_radar.process.boards import build_boards_and_tiers, compute_hotness_and_frontier
 from tech_radar.process.classifier import DomainClassifier
 from tech_radar.process.identity import resolve_identities
@@ -147,6 +148,7 @@ class PipelineOutcome:
     manifest_switched: bool
     checkpoint_bytes: int | None = None
     notify_status: str = "not_configured"
+    audit_warnings: list[str] = field(default_factory=list)
 
 
 def generate_run_id(as_of_utc: datetime) -> str:
@@ -257,18 +259,21 @@ def _select_llm_candidates(
     picked: list[CanonicalEntity] = []
     seen: set[str] = set()
 
-    # 1. Global boards first (all board entries across Rising / Hot / Latest / Future round-robin)
-    max_board_len = max((len(boards[k]) for k in ("rising", "hot", "latest", "future")), default=0)
-    for idx in range(max_board_len):
-        for bkey in ("rising", "hot", "latest", "future"):
+    def _add(ent: CanonicalEntity) -> bool:
+        if ent.entity_id in seen:
+            return False
+        seen.add(ent.entity_id)
+        picked.append(ent)
+        return len(picked) >= limit
+
+    # 1. Top 20 of each global board round-robin first (highest visibility)
+    for idx in range(20):
+        for bkey in ("hot", "rising", "latest", "future"):
             blist = boards[bkey]
             if idx < len(blist):
-                eid = blist[idx].entity_id
-                if eid not in seen and eid in by_id:
-                    seen.add(eid)
-                    picked.append(by_id[eid])
-                    if len(picked) >= limit:
-                        return picked
+                ent = by_id.get(blist[idx].entity_id)
+                if ent is not None and _add(ent):
+                    return picked
 
     # 1.5 Ensure breaking cross-platform hot-topic entities always receive deep enrichment
     topic_items = sorted(
@@ -276,13 +281,10 @@ def _select_llm_candidates(
         key=lambda e: (-e.hotness_score, -e.resonance_count, e.entity_id),
     )
     for ent in topic_items[:20]:
-        if ent.entity_id not in seen:
-            seen.add(ent.entity_id)
-            picked.append(ent)
-            if len(picked) >= limit:
-                return picked
+        if _add(ent):
+            return picked
 
-    # 2. Ensure top items in every focus channel receive deep Chinese descriptions
+    # 2. Reserve top 6 items in EVERY focus channel (prevents Manufacturing / Data starvation)
     keys = channel_keys or sorted({d for e in entities for d in e.matched_domains})
     for ch in keys:
         ch_items = sorted(
@@ -300,13 +302,21 @@ def _select_llm_candidates(
         added_for_ch = 0
         for ent in ch_items:
             if ent.entity_id not in seen:
-                seen.add(ent.entity_id)
-                picked.append(ent)
                 added_for_ch += 1
-                if len(picked) >= limit:
+                if _add(ent):
                     return picked
-                if added_for_ch >= 8:
+                if added_for_ch >= 6:
                     break
+
+    # 3. Fill remaining budget with deeper global board ranks (#21+)
+    max_board_len = max((len(boards[k]) for k in ("hot", "rising", "latest", "future")), default=0)
+    for idx in range(20, max_board_len):
+        for bkey in ("hot", "rising", "latest", "future"):
+            blist = boards[bkey]
+            if idx < len(blist):
+                ent = by_id.get(blist[idx].entity_id)
+                if ent is not None and _add(ent):
+                    return picked
 
     return picked
 
@@ -566,8 +576,9 @@ def run_pipeline(
             )
             boards = build_boards_and_tiers(ident.entities, now_utc, cfg.scoring)
 
+            visible_count = sum(1 for e in ident.entities if not e.is_excluded)
             pub_status, pub_reason, core_ok = evaluate_publish_gate(
-                source_runs, len(ident.entities), cfg.scoring.publish_gate
+                source_runs, visible_count, cfg.scoring.publish_gate
             )
 
             if pub_status == PublishStatus.REJECTED:
@@ -796,6 +807,7 @@ def run_pipeline(
                             store=store,
                             now_utc=now_utc,
                             deadline_seconds=28.0,
+                            max_output_chars=200,
                         )
                         for eid, zh_ov in extra_zh_ovs.items():
                             if eid not in zh_overview_by_id and zh_ov:
@@ -960,6 +972,14 @@ def run_pipeline(
             )
             prune_unreferenced_releases(paths.site_dir, manifest)
 
+            # Run post-assembly data-quality invariant audit (recorded in last_attempt.json)
+            audit_warnings = audit_bundle_invariants(
+                bundle,
+                report_md=report_md,
+                checkpoint_bytes=cp_bytes,
+                max_checkpoint_bytes=cfg.scoring.checkpoint.max_bytes,
+            )
+
             # Non-authoritative derived convenience report + executive morning brief + attempt log
             sync_daily_report(paths.reports_dir, report_date, report_md)
             dashboard_url = cfg.secrets.public_url or "http://127.0.0.1:8787/"
@@ -978,6 +998,8 @@ def run_pipeline(
                     source_runs=source_runs,
                     valid_entity_count=len(ident.entities),
                     core_ok_count=core_ok,
+                    checkpoint_bytes=cp_bytes,
+                    audit_warnings=audit_warnings,
                 ),
             )
 
@@ -1013,6 +1035,7 @@ def run_pipeline(
                 manifest_switched=True,
                 checkpoint_bytes=cp_bytes,
                 notify_status=notify_status,
+                audit_warnings=audit_warnings,
             )
 
 

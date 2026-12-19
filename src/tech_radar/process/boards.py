@@ -193,6 +193,8 @@ def _discussion_anchor(platforms: list[Platform], ha: HotnessAnchors) -> float:
         return ha.lobsters_points
     if Platform.V2EX in platforms:
         return ha.v2ex_replies
+    if Platform.COMMUNITY in platforms:
+        return 100.0
     return ha.hn_points
 
 
@@ -389,6 +391,10 @@ def _eligible_global(ent: CanonicalEntity, min_rel: int) -> bool:
     if ent.is_excluded or _is_low_signal_chatter(ent):
         return False
     if ent.hot_topic:
+        if ent.entity_type == EntityType.DISCUSSION:
+            text = f"{ent.title} {ent.description} {' '.join(ent.tags)}"
+            if ent.domain_relevance < 15 and not has_unambiguous_tech_grounding(ent, text):
+                return False
         return True
     if ent.domain_relevance >= min_rel:
         return True
@@ -453,6 +459,8 @@ def _metric_summary(ent: CanonicalEntity) -> str:
             parts.append(f"Lobsters {pts} pts")
         elif Platform.V2EX in ent.platforms and Platform.HACKERNEWS not in ent.platforms:
             parts.append(f"V2EX {pts} 回复")
+        elif Platform.COMMUNITY in ent.platforms and Platform.HACKERNEWS not in ent.platforms:
+            parts.append(f"论坛 {pts} 互动")
         else:
             parts.append(f"HN {pts} pts")
     if ent.community_evidence:
@@ -491,6 +499,7 @@ def _select_board_candidates(
     }
     selected: list[CanonicalEntity] = []
     selected_ids: set[str] = set()
+    deferred_topic_overflow: list[CanonicalEntity] = []
     used_hf_fams: set[str] = set()
     used_adapter_bases: set[str] = set()
     rss_author_counts: dict[str, int] = {}
@@ -512,6 +521,7 @@ def _select_board_candidates(
             and len(selected) < 20
             and topic_counts.get(e.hot_topic, 0) >= max_per_hot_topic
         ):
+            deferred_topic_overflow.append(e)
             continue
         if (
             e.entity_type == EntityType.ARTICLE
@@ -549,6 +559,24 @@ def _select_board_candidates(
             rss_author_counts[src_key] = rss_author_counts.get(src_key, 0) + 1
         if len(selected) >= limit:
             break
+    # Append deferred hot-topic overflow items after Top-20 diversity slots are filled
+    for e in deferred_topic_overflow:
+        if len(selected) >= limit:
+            break
+        if e.entity_id in selected_ids:
+            continue
+        if (
+            e.entity_type == EntityType.ARTICLE
+            and any(dup_id in selected_ids for dup_id in e.near_duplicate_ids)
+        ):
+            continue
+        fam_key = hf_families.get(e.entity_id)
+        if fam_key:
+            if fam_key in used_hf_fams:
+                continue
+            used_hf_fams.add(fam_key)
+        selected.append(e)
+        selected_ids.add(e.entity_id)
     return selected
 
 
@@ -568,13 +596,26 @@ def build_boards_and_tiers(
     hf_families = _compute_hf_packaging_families(entities)
 
     # 1. Latest board: strict verified event_at_utc inside [as_of-72h, as_of+1h]
+    def _is_low_value_release_stub(ent: CanonicalEntity) -> bool:
+        if ent.entity_type != EntityType.ARTICLE or "/releases/tag/" not in ent.canonical_url:
+            return False
+        desc = re.sub(r"\s+", " ", (ent.description or "").strip())
+        return bool(len(desc) < 28 or re.match(r"^(?:bump\s+to|release)\s+v?\d", desc, re.I))
+
     latest_cands = [
         e
         for e in entities
         if _eligible_global(e, min_rel)
         and not _is_profanity_rant(e)
+        and not _is_low_value_release_stub(e)
         and e.event_at_utc is not None
         and latest_low <= e.event_at_utc.astimezone(UTC) <= latest_high
+        and not (
+            e.entity_type == EntityType.DISCUSSION
+            and Platform.HACKERNEWS in e.platforms
+            and e.metrics.get("points", 0.0) < 40.0
+            and e.resonance_count < 2
+        )
     ]
     latest_cands.sort(
         key=lambda e: (
@@ -604,11 +645,20 @@ def build_boards_and_tiers(
     ]
 
     # 2. Hot board
+    hot_model_low = as_of_utc - timedelta(days=max(30, b.hot_window_days))
     hot_cands = [
         e
         for e in entities
         if _eligible_global(e, min_rel)
-        and e.activity_at_utc.astimezone(UTC) >= hot_low
+        and (
+            e.activity_at_utc.astimezone(UTC) >= hot_low
+            or (
+                e.entity_type == EntityType.MODEL
+                and e.base_model_relation != "quantized"
+                and e.metrics.get("likes", 0.0) >= 1500.0
+                and e.activity_at_utc.astimezone(UTC) >= hot_model_low
+            )
+        )
         and (
             _has_positive_engagement(e)
             or e.resonance_count >= 2
@@ -632,7 +682,7 @@ def build_boards_and_tiers(
         )
     )
     hot_picked = _select_board_candidates(
-        hot_cands, limit=b.board_size, hf_families=hf_families
+        hot_cands, limit=b.board_size, hf_families=hf_families, max_per_hot_topic=2
     )
     hot_board = [
         BoardEntry(

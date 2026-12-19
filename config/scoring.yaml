@@ -57,7 +57,7 @@ publish_gate:
     - hackernews
     - arxiv
     - rss_feeds
-  ok_min_sources: 3
+  ok_min_sources: 5
   ok_min_entities: 10
   degraded_min_sources: 2
   degraded_min_entities: 5

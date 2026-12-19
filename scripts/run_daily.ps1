@@ -68,16 +68,25 @@ for ($probe = 1; $probe -le 4; $probe++) {
 
 $ExitCode = 0
 $OutputLines = @()
+$StdoutJsonLines = @()
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 for ($attempt = 1; $attempt -le 2; $attempt++) {
+    $attemptStdout = @()
     $attemptLines = & $RunnerExe @RunnerArgs 2>&1 | ForEach-Object {
-        if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { [string]$_ }
+        if ($_ -is [System.Management.Automation.ErrorRecord]) {
+            "[stderr] " + $_.ToString()
+        } else {
+            $line = [string]$_
+            $attemptStdout += $line
+            $line
+        }
     }
     $ExitCode = $LASTEXITCODE
     if ($attemptLines) {
         $OutputLines += $attemptLines
     }
+    $StdoutJsonLines = $attemptStdout
     # Retry once after 30s if cold network/proxy caused PublishGate REJECTED (exit=2)
     if ($ExitCode -ne 2 -or $attempt -ge 2) {
         break
@@ -109,9 +118,9 @@ Get-ChildItem -Path $LogsDir -Filter "daily_*.log" -File -ErrorAction SilentlyCo
 if ($ExitCode -eq 0 -and -not $NoNotify -and -not $NoToast) {
     try {
         $ReasonText = "点击或访问 http://127.0.0.1:8787/ 查看最新榜单"
-        if ($OutputLines.Count -gt 0) {
+        if ($StdoutJsonLines.Count -gt 0) {
             try {
-                $OutcomeObj = ($OutputLines -join "`n") | ConvertFrom-Json -ErrorAction Stop
+                $OutcomeObj = ($StdoutJsonLines -join "`n") | ConvertFrom-Json -ErrorAction Stop
                 if ($OutcomeObj.publish_reason) {
                     $ReasonText = "$($OutcomeObj.publish_reason) · 访问 http://127.0.0.1:8787/"
                 }

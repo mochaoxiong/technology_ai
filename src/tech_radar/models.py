@@ -496,3 +496,5 @@ class AttemptSummary(BaseModel):
     source_runs: list[SourceRunStatus]
     valid_entity_count: int
     core_ok_count: int
+    checkpoint_bytes: int | None = None
+    audit_warnings: list[str] = Field(default_factory=list)

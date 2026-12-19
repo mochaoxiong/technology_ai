@@ -66,7 +66,7 @@ _EXCLUDED_GH_OWNERS = frozenset(
         "about",
         "pricing",
         "security",
-        " enterprise",
+        "enterprise",
         "gist",
         "notifications",
         "login",
@@ -424,7 +424,12 @@ def has_unambiguous_tech_grounding(ent: CanonicalEntity, text: str) -> bool:
     # Structured code/paper/model entities or curated RSS domain_hints are inherently grounded
     if ent.entity_type in {EntityType.REPO, EntityType.PAPER, EntityType.MODEL, EntityType.SPACE}:
         return True
-    if ent.domain_hints or ent.is_frontier_source or ent.relations:
+    if ent.domain_hints or ent.is_frontier_source:
+        return True
+    if any(
+        r.target_entity_id.startswith(("repo:", "paper:", "model:", "space:"))
+        for r in ent.relations
+    ):
         return True
     for u in (ent.canonical_url, ent.target_url):
         if u and _parse_technical_artifact(u) is not None:

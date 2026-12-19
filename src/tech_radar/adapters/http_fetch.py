@@ -150,12 +150,14 @@ class PublicFetchClient:
         self._lock = threading.Lock()
         self._dns_cache: dict[tuple[str, int], list[str]] = {}
         self._client_pool: dict[tuple[Any, ...], httpx.Client] = {}
+        self._retired_clients: list[httpx.Client] = []
         self._ssl_context: ssl.SSLContext | bool = _build_proxy_ssl_context()
 
     def close(self) -> None:
         with self._lock:
-            clients = list(self._client_pool.values())
+            clients = list(self._client_pool.values()) + list(self._retired_clients)
             self._client_pool.clear()
+            self._retired_clients.clear()
             self._dns_cache.clear()
         for client in clients:
             with contextlib.suppress(Exception):
@@ -172,10 +174,10 @@ class PublicFetchClient:
             existing = self._client_pool.get(pool_key)
             if existing is not None:
                 return existing
-            evicted: httpx.Client | None = None
-            if len(self._client_pool) >= 64:
+            if len(self._client_pool) >= 128:
                 oldest_key = next(iter(self._client_pool))
-                evicted = self._client_pool.pop(oldest_key)
+                # Retire without immediate close() so concurrent in-flight streams stay safe
+                self._retired_clients.append(self._client_pool.pop(oldest_key))
             client = httpx.Client(
                 follow_redirects=False,
                 trust_env=self._allow_proxy_env,
@@ -183,12 +185,9 @@ class PublicFetchClient:
                 limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
             )
             self._client_pool[pool_key] = client
-        if evicted is not None:
-            with contextlib.suppress(Exception):
-                evicted.close()
         return client
 
-    def _resolve_pinned_ip(self, host: str, port: int) -> str:
+    def _resolve_pinned_ips(self, host: str, port: int) -> list[str]:
         cache_key = (host, port)
         with self._lock:
             cached_ips = self._dns_cache.get(cache_key)
@@ -209,10 +208,17 @@ class PublicFetchClient:
             for ip in ips:
                 if not is_public_routable_ip(ip):
                     raise UnsafeTargetError(f"DNS resolved {host} to non-public IP {ip}")
+            # Prefer public IPv4 before IPv6 (avoids IPv6 blackholes on CI runners)
+            ipv4s = [ip for ip in ips if ":" not in ip]
+            ipv6s = [ip for ip in ips if ":" in ip]
+            ordered = ipv4s + ipv6s
             with self._lock:
-                self._dns_cache[cache_key] = list(ips)
-            cached_ips = ips
-        return cached_ips[0]
+                self._dns_cache[cache_key] = ordered
+            cached_ips = ordered
+        return list(cached_ips)
+
+    def _resolve_pinned_ip(self, host: str, port: int) -> str:
+        return self._resolve_pinned_ips(host, port)[0]
 
     def _build_pinned_url_and_headers(
         self,
@@ -379,13 +385,14 @@ class PublicFetchClient:
                 and os.environ.get("GITHUB_ACTIONS") == "true"
             )
             if self._allow_proxy_env or use_runner_github_routing:
+                pinned_candidates: list[str] = []
                 target_url = current_url
                 req_headers = self._build_proxy_headers(parsed, headers)
                 extensions: dict[str, Any] = {}
             else:
-                pinned_ip = self._resolve_pinned_ip(host, port)
+                pinned_candidates = self._resolve_pinned_ips(host, port)
                 target_url, req_headers, extensions = self._build_pinned_url_and_headers(
-                    parsed, pinned_ip, headers
+                    parsed, pinned_candidates[0], headers
                 )
 
             last_exc: Exception | None = None
@@ -397,6 +404,11 @@ class PublicFetchClient:
                 if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
                     raise FetchTimeoutError(
                         f"Source deadline exceeded for {sanitize_url_for_log(current_url)}"
+                    )
+                if attempt > 0 and len(pinned_candidates) > 1:
+                    alt_ip = pinned_candidates[attempt % len(pinned_candidates)]
+                    target_url, req_headers, extensions = self._build_pinned_url_and_headers(
+                        parsed, alt_ip, headers
                     )
                 try:
                     status_code, resp_headers, body = self._stream_single(

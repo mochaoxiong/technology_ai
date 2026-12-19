@@ -72,8 +72,8 @@ CUMULATIVE_VELOCITY_METRICS = frozenset(
     {"stars_total", "upvotes", "likes", "points", "reactions"}
 )
 _HF_PACKAGING_SUFFIX_RE = re.compile(
-    r"(?:[-_.]?(?:gguf|fp8|fp4|nvfp4|int4|int8|awq|gptq|exl2|mlx|bnb[-_]?4bit|imatrix|"
-    r"abliterated|uncensored|obliterated|heretic|comfy|comfyui|dynamic))+$",
+    r"(?:[-_.]?(?:gguf|fp8|fp4|nvfp4|int4|int8|awq|gptq|exl2|exl3|mlx|bnb[-_]?4bit|imatrix|"
+    r"gsq|rco|abliterated|uncensored|obliterated|heretic|unbound|distilled|comfy|comfyui|dynamic))+$",
     re.I,
 )
 _HF_PACKAGING_TAGS = frozenset(
@@ -662,8 +662,10 @@ def resolve_identities(
             add_discusses_relation=add_discusses_relation,
         )
 
-    # Pass 1.5: grounded articles (dev.to, RSS engineering blogs, GitHub release Atom entries)
+    # Pass 1.5: grounded articles (dev.to & RSS engineering blogs; exclude repo's own release Atom)
     for art_eid, art_canon_url, art_rec in pending_grounded_articles:
+        if "/releases/tag/" in art_canon_url:
+            continue
         _attach_community_target(
             art_eid,
             art_rec.source_record_id,

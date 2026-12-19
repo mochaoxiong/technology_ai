@@ -122,6 +122,8 @@ def test_rejected_run_and_crash_before_switch_preserve_prior_manifest(tmp_path: 
         StubCollector("github_trending", Platform.GITHUB, SourceStatus.OK, 4),
         StubCollector("github_rising", Platform.GITHUB, SourceStatus.OK, 4),
         StubCollector("huggingface_papers", Platform.HUGGINGFACE, SourceStatus.OK, 4),
+        StubCollector("hackernews", Platform.HACKERNEWS, SourceStatus.OK, 4),
+        StubCollector("rss_feeds", Platform.RSS, SourceStatus.OK, 4),
     ]
     out1 = run_pipeline(
         cfg=cfg,

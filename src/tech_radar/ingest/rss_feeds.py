@@ -47,7 +47,10 @@ def _extract_html_summary_and_links(raw_html: str) -> tuple[str, str]:
         href = str(a_tag.get("href") or "").strip()
         if href.startswith(("http://", "https://")):
             hrefs.append(href)
+    for blk in soup.find_all(["li", "p", "h1", "h2", "h3", "h4", "br"]):
+        blk.append(". ")
     text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True)).strip()
+    text = re.sub(r"(?:[。！？.!?]\s*)\.\s*", ". ", text)
     body_with_links = f"{text} {' '.join(hrefs)}".strip() if hrefs else text
     return text[:900], body_with_links[:4000]
 

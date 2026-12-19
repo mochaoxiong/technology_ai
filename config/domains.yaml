@@ -47,12 +47,15 @@ domains:
       - text-generation
       - base model
       - rlvr
+      - 基础大模型
+      - 大语言模型
+      - 推理模型
+      - 后训练
+      - 模型微调
     medium_keywords:
       - transformer
       - transformers
-      - deepseek
       - qwen
-      - qwen3.5
       - llama
       - claude
       - gemini
@@ -74,6 +77,8 @@ domains:
       - reasoning models
       - language model
       - dense language model
+      - 开源权重
+      - 大模型
     weak_keywords:
       - chatbot
       - token
@@ -154,6 +159,10 @@ domains:
       - 操作电脑
       - 语音操控
       - 实时操控
+      - 智能体
+      - 多智能体
+      - 编程助手
+      - 代码生成
     medium_keywords:
       - agent
       - agents
@@ -248,6 +257,13 @@ domains:
       - solder inspection
       - pcb inspection
       - vision inspection
+      - 计算机视觉
+      - 多模态
+      - 目标检测
+      - 图像分割
+      - 语音合成
+      - 视频生成
+      - 空间智能
     medium_keywords:
       - multimodal
       - video understanding
@@ -313,6 +329,11 @@ domains:
       - contrastive learning
       - formal verification
       - lean 4
+      - 机器学习
+      - 深度学习
+      - 强化学习
+      - 时序预测
+      - 异常检测
       - mathlib
       - alphaproof
       - conformal prediction
@@ -389,6 +410,10 @@ domains:
       - ollama
       - rocm
       - cpu inference
+      - 端侧推理
+      - 端侧大模型
+      - 本地部署
+      - 模型量化
     medium_keywords:
       - inference engine
       - model serving
@@ -402,11 +427,12 @@ domains:
       - mobile ai
       - pruning
       - model compression
-      - small language model
       - slm
       - peft
       - inference optimization
       - amd gpu
+      - 算力协同
+      - 推理引擎
     weak_keywords:
       - local
       - inference
@@ -452,6 +478,10 @@ domains:
       - rdf
       - sparql
       - cypher
+      - 知识图谱
+      - 向量检索
+      - 知识库
+      - 数据工程
     medium_keywords:
       - rag
       - reranker
@@ -525,6 +555,10 @@ domains:
       - pytest
       - pywin32
       - ui automation
+      - 开发工具
+      - 云原生
+      - 操作系统
+      - 编译器
     medium_keywords:
       - docker
       - container
@@ -631,7 +665,13 @@ domains:
       - secs/gem
       - zenoh
       - halcon
-    medium_keywords:
+      - 工业制造
+      - 智能制造
+      - 物理 ai
+      - 具身智能
+      - 工业视觉
+      - 缺陷检测
+      - 机器人
       - robotics
       - robot
       - edge ai
@@ -713,6 +753,14 @@ manufacturing_relevance_terms:
     - secs/gem
     - zenoh
     - halcon
+    - vision-language-action
+    - vla
+    - 物理 ai
+    - 工业视觉
+    - 智能制造
+    - 工业制造
+    - 缺陷检测
+    - 具身智能
   medium:
     - tensorrt
     - onnx

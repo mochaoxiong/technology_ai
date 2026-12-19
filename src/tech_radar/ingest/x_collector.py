@@ -143,7 +143,14 @@ class XCollector(SourceCollector):
                 errors.append(f"HTTP {resp.status_code}")
                 continue
 
-            payload = json.loads(resp.text)
+            try:
+                payload = json.loads(resp.text)
+            except Exception as exc:
+                errors.append(f"invalid JSON ({exc})")
+                continue
+            if not isinstance(payload, dict):
+                errors.append("unexpected JSON root")
+                continue
             users = {
                 str(u["id"]): str(u.get("username") or u.get("name") or "")
                 for u in (payload.get("includes", {}).get("users") or [])
@@ -236,8 +243,15 @@ class XCollector(SourceCollector):
             if resp.status_code != 200:
                 errors.append(f"Tavily HTTP {resp.status_code}")
                 continue
+            try:
+                payload = json.loads(resp.text)
+            except Exception as exc:
+                errors.append(f"Tavily invalid JSON ({exc})")
+                continue
+            if not isinstance(payload, dict):
+                errors.append("Tavily unexpected JSON root")
+                continue
             ok_calls += 1
-            payload = json.loads(resp.text)
             for item in payload.get("results") or []:
                 if not isinstance(item, dict) or not item.get("url"):
                     continue

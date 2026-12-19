@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 from tech_radar.models import CanonicalEntity, EntityType, HotTopic, Platform
+from tech_radar.process.identity import _HF_PACKAGING_SUFFIX_RE
 
 _URL_RE = re.compile(r"https?://\S+", re.I)
 # ASCII alphanumeric boundaries so product tokens embedded inside Chinese prose
@@ -15,7 +16,8 @@ _TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*(?:[-.][A-Za-z0-9]+){0,2})(?![A-Za-z0-9])"
 )
 _BIGRAM_PHRASE_RE = re.compile(
-    r"(?<![A-Za-z0-9])([A-Z][A-Za-z0-9]*(?:[-.][A-Za-z0-9]+)?\s+[A-Z][A-Za-z0-9]{2,18})(?![A-Za-z0-9])"
+    r"(?<![A-Za-z0-9])"
+    r"(?=([A-Z][A-Za-z0-9]*(?:[-.][A-Za-z0-9]+)?\s+[A-Z][A-Za-z0-9]{2,18})(?![A-Za-z0-9]))"
 )
 _MAJOR_BRAND_PREFIXES = frozenset(
     {
@@ -94,6 +96,8 @@ _TOPIC_STOPWORDS: frozenset[str] = frozenset(
         "natural", "near", "need", "needed", "needs", "never", "news", "next", "nice",
         "nine", "none", "normal", "note", "notes", "nothing", "number", "numbers",
         "official", "office", "offline", "often", "once", "ones", "online", "only", "onto",
+        "archive", "archives", "anna", "health", "helium", "friends", "phone", "phones", "billing",
+        "safeguards", "safeguard", "outputs", "classroom", "settlement",
         "open", "opened", "opening", "opens", "operate", "operating", "option",
         "options", "order", "original", "other", "others", "otherwise", "ours", "over",
         "overview", "page", "pages", "paid", "paper", "papers", "part", "parts", "pass",
@@ -471,8 +475,33 @@ def detect_hot_topics(
             continue
 
         ents = [h[0] for h in hits]
-        platforms_set: set[str] = set()
+        # Collapse HF quantization/packaging clones to 1 vote per base model so GGUF spam
+        # cannot artificially inflate topic counts
+        effective_ents: list[CanonicalEntity] = []
+        seen_hf_roots: set[str] = set()
         for e in ents:
+            if e.entity_type == EntityType.MODEL:
+                leaf = e.title.strip().lower().split("/", 1)[-1]
+                is_clone = e.base_model_relation == "quantized" or bool(
+                    _HF_PACKAGING_SUFFIX_RE.search(leaf)
+                )
+                if is_clone:
+                    root_key = (
+                        e.base_model.strip().lower()
+                        if e.base_model
+                        else _HF_PACKAGING_SUFFIX_RE.sub("", leaf).strip("-_.")
+                    )
+                    if root_key in seen_hf_roots:
+                        continue
+                    seen_hf_roots.add(root_key)
+                else:
+                    seen_hf_roots.add(e.title.strip().lower())
+            effective_ents.append(e)
+        if len(effective_ents) < 3:
+            continue
+
+        platforms_set: set[str] = set()
+        for e in effective_ents:
             for p in e.platforms:
                 platforms_set.add(p.value)
         if len(platforms_set) < 2:
@@ -482,27 +511,34 @@ def detect_hot_topics(
             (e.event_at_utc or e.published_at_utc or e.created_at_utc or e.activity_at_utc)
             .astimezone(UTC)
             >= fresh_cutoff
-            for e in ents
+            for e in effective_ents
         )
         if not has_fresh:
             continue
 
-        if len(platforms_set) == 2 and len(ents) < 4 and not _has_strong_cluster_evidence(ents):
+        if (
+            len(platforms_set) == 2
+            and len(effective_ents) < 4
+            and not _has_strong_cluster_evidence(effective_ents)
+        ):
             continue
 
-        # Canonical display name: pick most frequent capitalized/styled form
+        # Canonical display name: prefer capitalized/mixed-case brand form over all-lowercase
         surf_counts = Counter(surf for _, surf, is_brand, _, _ in hits if is_brand)
+        cap_counts = Counter(
+            surf for _, surf, is_brand, _, _ in hits if is_brand and any(c.isupper() for c in surf)
+        )
         canonical_name = (
-            surf_counts.most_common(1)[0][0]
-            if surf_counts
-            else hits[0][1]
+            cap_counts.most_common(1)[0][0]
+            if cap_counts
+            else (surf_counts.most_common(1)[0][0] if surf_counts else hits[0][1])
         )
 
-        # Rank cluster by platform convergence + entity breadth + engagement strength
-        strength_sum = sum(_entity_strength(e) for e in ents)
+        # Rank cluster by platform convergence + unique entity breadth + engagement strength
+        strength_sum = sum(_entity_strength(e) for e in effective_ents)
         rank_score = (
             len(platforms_set) * 35.0
-            + min(15, len(ents)) * 5.0
+            + min(15, len(effective_ents)) * 5.0
             + min(60.0, strength_sum * 0.6)
             + (6.0 if title_hits >= 2 else 0.0)
         )
@@ -533,11 +569,21 @@ def detect_hot_topics(
     selected: list[HotTopic] = []
     selected_id_sets: list[set[str]] = []
     for _score, ht, id_set in candidates:
-        # Suppress smaller sub-clusters that heavily overlap with a stronger parent topic
+        # Suppress smaller sub-clusters OR redundant versioned family siblings
+        # (e.g. "Qwen4" and "Qwen4-35B-A3B")
+        ht_low = ht.topic.lower()
         is_subset = False
-        for prev_ids in selected_id_sets:
+        for prev_ht, prev_ids in zip(selected, selected_id_sets, strict=True):
+            prev_low = prev_ht.topic.lower()
             overlap = len(id_set & prev_ids) / max(1, min(len(id_set), len(prev_ids)))
-            if overlap >= 0.7:
+            is_family_dup = (
+                ht_low == prev_low
+                or ht_low.startswith(f"{prev_low}-")
+                or prev_low.startswith(f"{ht_low}-")
+                or ht_low.startswith(f"{prev_low} ")
+                or prev_low.startswith(f"{ht_low} ")
+            )
+            if overlap >= 0.65 or is_family_dup:
                 is_subset = True
                 break
         if is_subset:

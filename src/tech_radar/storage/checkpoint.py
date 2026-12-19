@@ -166,14 +166,19 @@ def stage_checkpoint(
     if as_of_utc.tzinfo is None:
         as_of_utc = as_of_utc.replace(tzinfo=UTC)
     cutoff = as_of_utc - timedelta(days=retention_days)
+    ephemeral_cutoff = as_of_utc - timedelta(days=min(7, retention_days))
     top_ids = top_priority_ids or set()
 
-    # Filter observations inside retention window and strictly to cumulative velocity metrics
+    def _is_ephemeral(eid: str) -> bool:
+        return eid.startswith(("discussion:", "article:", "post:"))
+
+    # Filter observations inside per-type retention window and strictly to cumulative metrics
     kept_obs = [
         o
         for o in observations
         if o.metric_name in CUMULATIVE_VELOCITY_METRICS
-        and o.observed_at_utc.astimezone(UTC) >= cutoff
+        and o.observed_at_utc.astimezone(UTC)
+        >= (ephemeral_cutoff if _is_ephemeral(o.entity_id) else cutoff)
     ]
     obs_by_entity: dict[str, list[MetricObservation]] = {}
     for o in kept_obs:
@@ -187,16 +192,16 @@ def stage_checkpoint(
     ]
     aliased_entity_ids = {al.canonical_id for al in kept_aliases}
 
-    # Drop zero-metric, zero-alias non-protected ephemeral entities (e.g. RSS articles)
+    # Drop zero-metric, zero-alias non-protected entities (e.g. arXiv papers / RSS without velocity)
     meta_by_id: dict[str, CheckpointEntityMeta] = {}
     for m in entities_meta:
-        if m.last_seen_utc.astimezone(UTC) < cutoff and m.entity_id not in protected_entity_ids:
+        eff_cutoff = ephemeral_cutoff if _is_ephemeral(m.entity_id) else cutoff
+        if m.last_seen_utc.astimezone(UTC) < eff_cutoff and m.entity_id not in protected_entity_ids:
             continue
         if (
             m.entity_id not in protected_entity_ids
             and m.entity_id not in obs_by_entity
             and m.entity_id not in aliased_entity_ids
-            and m.entity_id.startswith(("article:", "post:"))
         ):
             continue
         meta_by_id[m.entity_id] = m
@@ -222,10 +227,14 @@ def stage_checkpoint(
             f"exceeds max_entities={max_entities}"
         )
 
-    # Sort non-protected entities oldest-first for deterministic eviction
+    # Sort non-protected entities: evict ephemeral discussions/articles BEFORE repo/model baselines
     non_protected = sorted(
         [m for eid, m in meta_by_id.items() if eid not in protected_entity_ids],
-        key=lambda m: (m.last_seen_utc.astimezone(UTC), m.entity_id),
+        key=lambda m: (
+            0 if _is_ephemeral(m.entity_id) else 1,
+            m.last_seen_utc.astimezone(UTC),
+            m.entity_id,
+        ),
     )
     active_ids = set(meta_by_id.keys())
     evicted = 0
@@ -245,16 +254,16 @@ def stage_checkpoint(
         for eid in active_ids:
             a_list.extend(aliases_by_entity.get(eid, []))
             raw_obs = obs_by_entity.get(eid, [])
-            if compacted_tier >= 3:
+            if compacted_tier >= 3 or _is_ephemeral(eid):
                 o_list.extend(
                     _compact_observations_for_entity(raw_obs, as_of_utc, max_anchors=2)
                 )
-            elif (compacted_tier == 1 and eid not in top_ids) or compacted_tier == 2:
+            elif compacted_tier == 2 or (compacted_tier == 1 and eid not in top_ids):
                 o_list.extend(
-                    _compact_observations_for_entity(raw_obs, as_of_utc, max_anchors=5)
+                    _compact_observations_for_entity(raw_obs, as_of_utc, max_anchors=3)
                 )
             else:
-                # Even at tier 0, cap per-entity history to 5-anchor ring buffer so size stays O(N)
+                # Tier 0: cap per-entity history to 5-anchor ring buffer so size stays O(N)
                 o_list.extend(
                     _compact_observations_for_entity(raw_obs, as_of_utc, max_anchors=5)
                 )

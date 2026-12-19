@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: radar-publish
+  group: github-pages-deploy
   cancel-in-progress: false
 
 jobs:
@@ -40,6 +40,14 @@ jobs:
       - name: Install package
         run: uv sync
 
+      - name: Restore SQLite content & translation cache
+        uses: actions/cache@v4
+        with:
+          path: data/radar.db
+          key: techpulse-db-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            techpulse-db-${{ runner.os }}-
+
       - name: Hydrate explicit checkpoint from radar-data branch
         id: bootstrap_data
         run: |
@@ -53,7 +61,11 @@ jobs:
             BASE_SHA=$(echo "$REF_OUT" | awk '{print $1}')
             echo "base_data_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
             git fetch --depth=1 origin radar-data:radar-data
-            git show radar-data:state/metrics_checkpoint.json > state/metrics_checkpoint.json
+            if git cat-file -e radar-data:state/metrics_checkpoint.json 2>/dev/null; then
+              git show radar-data:state/metrics_checkpoint.json > state/metrics_checkpoint.json
+            else
+              uv run python -c "from datetime import UTC, datetime; from pathlib import Path; from tech_radar.storage.checkpoint import create_empty_checkpoint; create_empty_checkpoint(datetime.now(UTC), Path('state/metrics_checkpoint.json'))"
+            fi
             for p in site/data site/releases reports/daily; do
               if git cat-file -e "radar-data:$p" 2>/dev/null; then
                 git archive radar-data "$p" | tar -x
@@ -61,12 +73,7 @@ jobs:
             done
           elif [ "$RC" -eq 2 ]; then
             echo "base_data_sha=BOOTSTRAP" >> "$GITHUB_OUTPUT"
-            uv run python - <<'PY'
-          from datetime import UTC, datetime
-          from pathlib import Path
-          from tech_radar.storage.checkpoint import create_empty_checkpoint
-          create_empty_checkpoint(datetime.now(UTC), Path("state/metrics_checkpoint.json"))
-          PY
+            uv run python -c "from datetime import UTC, datetime; from pathlib import Path; from tech_radar.storage.checkpoint import create_empty_checkpoint; create_empty_checkpoint(datetime.now(UTC), Path('state/metrics_checkpoint.json'))"
           else
             echo "Unexpected git ls-remote failure (rc=$RC): $REF_OUT" >&2
             exit "$RC"
@@ -91,6 +98,7 @@ jobs:
         run: |
           set +e
           uv run tech-radar run \
+            --no-notify \
             --checkpoint-in state/metrics_checkpoint.json \
             --checkpoint-out state/metrics_checkpoint.json \
             > run_outcome.json
@@ -163,7 +171,13 @@ jobs:
           STAGED_DIR: ${{ runner.temp }}/staged-radar-release
         run: |
           test -d "$STAGED_DIR/site" || { echo "Missing staged site dir: $STAGED_DIR/site" >&2; exit 1; }
+          test -f "$STAGED_DIR/site/data/manifest.json" || { echo "Missing staged manifest.json" >&2; exit 1; }
           test -f "$STAGED_DIR/state/metrics_checkpoint.json" || { echo "Missing staged checkpoint" >&2; exit 1; }
+          CP_BYTES=$(wc -c < "$STAGED_DIR/state/metrics_checkpoint.json")
+          echo "Staged checkpoint size: ${CP_BYTES} bytes"
+          if [ "$CP_BYTES" -gt 1992294 ]; then
+            echo "WARNING: checkpoint size ${CP_BYTES} exceeds 95% of 2MB cap" >&2
+          fi
           BASE_SHA="${{ needs.collect.outputs.base_data_sha }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

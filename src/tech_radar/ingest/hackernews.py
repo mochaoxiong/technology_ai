@@ -92,6 +92,7 @@ class HackerNewsCollector(SourceCollector):
 
         by_id: dict[str, RawRecord] = {}
         ok_queries = 0
+        front_page_ok = False
         schema_errors = 0
         rate_limited = 0
         errors: list[str] = []
@@ -129,6 +130,8 @@ class HackerNewsCollector(SourceCollector):
                 continue
 
             ok_queries += 1
+            if label == "front_page":
+                front_page_ok = True
             for hit in hits:
                 if not isinstance(hit, dict) or not hit.get("objectID") or not hit.get("title"):
                     continue
@@ -167,9 +170,13 @@ class HackerNewsCollector(SourceCollector):
                 if oid not in by_id:
                     by_id[oid] = rec
 
-        # Official HN Firebase fallback when Algolia search endpoints both time out / fail
+        # Official HN Firebase fallback whenever Algolia fails completely OR misses front_page
         firebase_used = False
-        if ok_queries == 0 and time.monotonic() < deadline - 2.0 and self._config.firebase_top_url:
+        if (
+            (ok_queries == 0 or not front_page_ok)
+            and time.monotonic() < deadline - 2.0
+            and self._config.firebase_top_url
+        ):
             fb_records = self._collect_firebase_fallback(as_of_utc, deadline)
             if fb_records:
                 firebase_used = True
@@ -188,14 +195,14 @@ class HackerNewsCollector(SourceCollector):
                 status = SourceStatus.ERROR
         elif errors and not firebase_used:
             status = SourceStatus.PARTIAL
-        elif firebase_used:
-            status = SourceStatus.OK
         elif not records:
             status = SourceStatus.OK_EMPTY
         else:
             status = SourceStatus.OK
 
-        if firebase_used:
+        if firebase_used and errors:
+            msg = f"{len(records)} HN stories (Firebase fallback; {errors[0]})"
+        elif firebase_used:
             msg = f"{len(records)} HN stories (Firebase fallback)"
         elif errors:
             msg = "; ".join(errors[:3])
@@ -255,12 +262,18 @@ class HackerNewsCollector(SourceCollector):
             if not title:
                 return None
             oid = str(item.get("id") or sid)
+            score = float(item.get("score") or 0)
+            if score < max(15, self._config.min_points // 2):
+                return None
             ts = item.get("time")
             pub_at = (
                 datetime.fromtimestamp(float(ts), tz=UTC)
                 if isinstance(ts, (int, float)) and ts > 0
                 else None
             )
+            max_age = timedelta(hours=max(168, self._config.lookback_hours))
+            if pub_at is not None and (as_of_utc - pub_at) > max_age:
+                return None
             raw_html = str(item.get("text") or "")
             raw_url = str(item["url"]).strip() if item.get("url") else None
             target_url, linked_gh = extract_grounded_target_url(

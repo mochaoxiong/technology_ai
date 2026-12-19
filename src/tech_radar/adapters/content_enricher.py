@@ -440,6 +440,7 @@ class StructuredContext:
     overview: str
     features: list[str] = field(default_factory=list)
     core_excerpt: str = ""
+    fetched_ok: bool = True
 
 
 @dataclass(frozen=True)
@@ -504,7 +505,7 @@ def clean_rss_boilerplate(text: str) -> str:
     cleaned = _MD_LINK_RE.sub(r"\1", cleaned)
     cleaned = _MD_REF_LINK_RE.sub(r"\1", cleaned)
     cleaned = _HTML_TAG_RE.sub(" ", cleaned)
-    cleaned = html.unescape(cleaned)
+    cleaned = html.unescape(html.unescape(cleaned))
     cleaned = re.sub(r"\\([-_*#\[\]().|])", r"\1", cleaned)
     for pat in _RSS_BOILERPLATE_PATTERNS:
         cleaned = pat.sub("", cleaned)
@@ -1847,13 +1848,14 @@ class DeepContentEnricher:
                         overview=ov,
                         features=[],
                         core_excerpt=ov,
+                        fetched_ok=False,
                     )
                     src_url = ent.canonical_url
                 deep_text_by_id[ent.entity_id] = ctx.deep_text
                 overview_by_id[ent.entity_id] = ctx.overview
                 features_by_id[ent.entity_id] = ctx.features
                 core_excerpt_by_id[ent.entity_id] = ctx.core_excerpt
-                if ctx.overview or ctx.core_excerpt:
+                if ctx.fetched_ok and (ctx.overview or ctx.core_excerpt):
                     fetched_records.append((ent.entity_id, src_url, ctx))
 
         for eid, src_url, ctx in fetched_records:
@@ -1873,6 +1875,6 @@ class DeepContentEnricher:
             core_excerpt_by_id=core_excerpt_by_id,
             overview_by_id=overview_by_id,
             features_by_id=features_by_id,
-            fetched_count=len(to_fetch),
+            fetched_count=len(fetched_records),
             cached_count=cached_count,
         )

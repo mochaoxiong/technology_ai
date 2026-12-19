@@ -7,9 +7,24 @@ import re
 
 from tech_radar.adapters.content_enricher import clean_rss_boilerplate, trim_sentence
 from tech_radar.models import EntityType, PublishedEntity, RadarBundle
+from tech_radar.process.identity import _HF_PACKAGING_SUFFIX_RE
 from tech_radar.process.presenter import sanitize_public_url
 
 _WS_RE = re.compile(r"\s+")
+
+_TIER_ZH = {
+    "deep_eval": "重点评估",
+    "track": "持续跟踪",
+    "watch": "早期观察",
+    "horizon": "远期风向",
+}
+_STATUS_ZH = {
+    "ok": "正常",
+    "degraded": "降级",
+    "rejected": "已拒绝",
+    "disabled": "未启用",
+    "partial": "部分成功",
+}
 
 _ENTITY_TYPE_LABELS = {
     EntityType.REPO: "开源项目",
@@ -206,7 +221,17 @@ def _render_item_summary_lines(
 
 
 def _format_entity_link(ent: PublishedEntity) -> str:
-    label = escape_md_text(ent.llm.zh_title if ent.llm and ent.llm.zh_title else ent.title)
+    raw_label = (
+        ent.llm.zh_title
+        if ent.llm and ent.llm.zh_title
+        else (
+            ent.zh_title
+            if ent.entity_type in {EntityType.PAPER, EntityType.ARTICLE, EntityType.DISCUSSION}
+            and ent.zh_title
+            else ent.title
+        )
+    )
+    label = escape_md_text(html.unescape(raw_label))
     safe_url = sanitize_public_url(ent.url)
     if safe_url is None:
         return f"**{label}**"
@@ -214,23 +239,56 @@ def _format_entity_link(ent: PublishedEntity) -> str:
     return f"[{label}]({safe_href})"
 
 
+def _dedup_channel_models(items: list[PublishedEntity]) -> list[PublishedEntity]:
+    out: list[PublishedEntity] = []
+    seen_fams: set[str] = set()
+    for ent in items:
+        if ent.entity_type == EntityType.MODEL:
+            leaf = ent.title.strip().lower().split("/", 1)[-1]
+            is_clone = ent.base_model_relation == "quantized" or bool(
+                _HF_PACKAGING_SUFFIX_RE.search(leaf)
+            )
+            fam = (
+                ent.base_model.strip().lower()
+                if ent.base_model and is_clone
+                else (
+                    _HF_PACKAGING_SUFFIX_RE.sub("", leaf).strip("-_.")
+                    if is_clone
+                    else ent.title.strip().lower()
+                )
+            )
+            if fam in seen_fams:
+                continue
+            seen_fams.add(fam)
+        out.append(ent)
+    return out
+
+
 def render_markdown_report(bundle: RadarBundle) -> str:
     by_id = {e.entity_id: e for e in bundle.entities}
     domain_labels = {d.key: d.display_name for d in bundle.domains}
     lt = bundle.llm_telemetry
+
+    pub_status_zh = _STATUS_ZH.get(bundle.publish_status.value, bundle.publish_status.value)
+    lt_status_zh = _STATUS_ZH.get(lt.status, lt.status)
+    lt_note = (
+        "零费用直译模式"
+        if "TECH_RADAR_LLM_API_KEY" in (lt.message or "")
+        else (lt.message or "")
+    )
 
     lines: list[str] = [
         f"# TechPulse Radar 技术情报日报 ({bundle.report_date})",
         "",
         f"- **Run ID**: `{bundle.run_id}`",
         f"- **基准时间 (UTC)**: `{bundle.as_of_utc.isoformat()}`",
-        f"- **发布状态**: `{bundle.publish_status.value}` — "
+        f"- **发布状态**: `{pub_status_zh}` — "
         f"{escape_md_text(bundle.publish_reason)}",
         f"- **有效公开信号**: {bundle.stats.get('total_entities', len(bundle.entities))} 条"
         f"（制造/物理AI ≥30 分: {bundle.stats.get('manufacturing_relevant_count', 0)} 条）",
-        f"- **内容与中文增强**: 状态 `{lt.status}` · 深度正文提取 {lt.deep_context_fetched} 条"
+        f"- **内容与中文增强**: 状态 `{lt_status_zh}` · 深度正文提取 {lt.deep_context_fetched} 条"
         f" · LLM增强 {lt.enriched_count} 条 · 中文翻译 {lt.translated_count} 条"
-        + (f"（{escape_md_text(lt.message)}）" if lt.message else ""),
+        + (f"（{escape_md_text(lt_note)}）" if lt_note else ""),
         "",
         "## 高管总览 (Executive Brief)",
         "",
@@ -266,7 +324,7 @@ def render_markdown_report(bundle: RadarBundle) -> str:
                 continue
             link_md = _format_entity_link(ent)
             ch_tags = escape_md_text(_channel_tags_label(ent, domain_labels))
-            tier = escape_md_text(ent.signal_tier.value)
+            tier = escape_md_text(_TIER_ZH.get(ent.signal_tier.value, ent.signal_tier.value))
             basis = escape_md_text(f"{item.metric_summary} · {item.basis_badge}")
             mfg_part = (
                 f" · 🏭 制造 `{ent.manufacturing_score}`"
@@ -306,6 +364,7 @@ def render_markdown_report(bundle: RadarBundle) -> str:
                 e.entity_id,
             )
         )
+        ch_items = _dedup_channel_models(ch_items)
         prefix = f"{dom.icon} " if dom.icon else ""
         heading_level = "####" if last_group else "###"
         lines.extend(
@@ -323,7 +382,7 @@ def render_markdown_report(bundle: RadarBundle) -> str:
             vel_lbl = ent.velocity.display_label if ent.velocity else "unknown"
             meta_bits = [
                 f"热度 `{ent.hotness_score:.1f}`",
-                f"分级 `{ent.signal_tier.value}`",
+                f"分级 `{_TIER_ZH.get(ent.signal_tier.value, ent.signal_tier.value)}`",
                 escape_md_text(vel_lbl),
             ]
             if dom.key == "manufacturing_physical_ai" and ent.manufacturing_score > 0:
@@ -347,9 +406,19 @@ def render_markdown_report(bundle: RadarBundle) -> str:
         ]
     )
     for sr in bundle.source_runs:
+        sr_status_zh = _STATUS_ZH.get(sr.status.value, sr.status.value)
+        sr_msg = (
+            "可选扩展源（当前未启用）"
+            if sr.status.value == "disabled"
+            or any(
+                tok in (sr.message or "")
+                for tok in ("X_BEARER_TOKEN", "REDDIT_CLIENT_ID", "TAVILY_API_KEY")
+            )
+            else sr.message
+        )
         lines.append(
-            f"| `{escape_md_text(sr.source_name)}` | `{sr.platform.value}` | `{sr.status.value}` "
-            f"| {sr.fetched_count} | {sr.duration_ms} | {escape_md_text(sr.message)} |"
+            f"| `{escape_md_text(sr.source_name)}` | `{sr.platform.value}` | `{sr_status_zh}` "
+            f"| {sr.fetched_count} | {sr.duration_ms} | {escape_md_text(sr_msg)} |"
         )
     lines.extend(
         [

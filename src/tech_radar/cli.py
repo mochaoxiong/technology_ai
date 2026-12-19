@@ -119,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
                     "manifest_switched": outcome.manifest_switched,
                     "checkpoint_bytes": outcome.checkpoint_bytes,
                     "notify_status": outcome.notify_status,
+                    "audit_warnings": outcome.audit_warnings,
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -128,11 +129,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "ingest":
         now_utc = datetime.now(UTC)
-        fetcher = PublicFetchClient(
+        with PublicFetchClient(
             allow_proxy_env=cfg.secrets.allow_proxy_env,
             github_token=cfg.secrets.github_token,
-        )
-        results = _run_collectors_concurrent(build_default_collectors(cfg, fetcher), now_utc)
+        ) as fetcher:
+            results = _run_collectors_concurrent(build_default_collectors(cfg, fetcher), now_utc)
         summary = [
             {
                 "source_name": r.source_name,

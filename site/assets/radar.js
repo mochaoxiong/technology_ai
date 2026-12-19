@@ -90,7 +90,7 @@
       const lbl = svgEl(doc, "text", {
         x: cx + 8,
         y: cy - r + 18,
-        fill: "var(--muted)",
+        fill: "var(--radar-ring-label, var(--muted))",
         "font-size": 13,
         "font-weight": 600
       });
@@ -178,6 +178,8 @@
       }
     };
 
+    // Pass 1: Lay out all dots first and reserve every dot's bounding box so labels never cover dots
+    const laidOut = [];
     QUADRANTS.forEach((q, sIdx) => {
       const qItems = buckets[q.key] || [];
       const totalQ = Math.max(1, qItems.length);
@@ -197,161 +199,178 @@
         let px = cx + Math.cos(a) * r;
         let py = cy + Math.sin(a) * r;
 
-        for (let step = 0; step < 22; step++) {
-          const hit = placed.some((p) => ((p.x - px) ** 2 + (p.y - py) ** 2) < 280);
+        for (let step = 0; step < 26; step++) {
+          const hit = placed.some((p) => ((p.x - px) ** 2 + (p.y - py) ** 2) < 340);
           if (!hit) break;
           a = startA + ((h2 + step * 0.17) % 1) * Math.max(0.1, endA - startA);
           r = innerR + ((radialRatio + step * 0.19) % 1) * Math.max(8, outerR - innerR);
           px = cx + Math.cos(a) * r;
           py = cy + Math.sin(a) * r;
         }
-        placed.push({ x: px, y: py, ent });
-
-        const labelTitle = getDisplayTitle(ent);
-        const g = svgEl(doc, "g", {
-          style: "cursor:pointer",
-          tabindex: "0",
-          role: "button",
-          "aria-label": `${q.shortLabel} ${RING_LABELS[ent.signal_tier] || ent.signal_tier}：${labelTitle}`
-        });
         const radius = ent.resonance_count >= 2 ? 7.5 : 5.5;
-        if (ent.resonance_count >= 2) {
-          g.appendChild(svgEl(doc, "circle", {
-            cx: px.toFixed(1),
-            cy: py.toFixed(1),
-            r: 11,
-            fill: q.color,
-            "fill-opacity": 0.16
-          }));
-        }
-        const focusRing = svgEl(doc, "circle", {
-          cx: px.toFixed(1),
-          cy: py.toFixed(1),
-          r: 15,
-          fill: "none",
-          stroke: q.color,
-          "stroke-width": 2,
-          opacity: 0
+        const haloR = ent.resonance_count >= 2 ? 12 : 8.5;
+        placed.push({ x: px, y: py, ent });
+        placedLabels.push({
+          x1: px - haloR,
+          y1: py - haloR,
+          x2: px + haloR,
+          y2: py + haloR
         });
-        g.appendChild(focusRing);
-
-        const circle = svgEl(doc, "circle", {
-          cx: px.toFixed(1),
-          cy: py.toFixed(1),
-          r: radius,
-          fill: q.color,
-          stroke: "var(--surface)",
-          "stroke-width": 1.6
-        });
-        g.appendChild(circle);
-        // Directly label the top 3 items per quadrant with collision-avoidance
-        if (qIdx < 3) {
-          const rawShort = (
-            labelTitle.includes("/") ? labelTitle.split("/").slice(-1)[0] : labelTitle
-          ).trim();
-          const shortLbl = rawShort.length > 11 ? `${rawShort.slice(0, 11)}…` : rawShort;
-          const lblW = estimateLabelWidth(shortLbl);
-          const lblH = 15;
-          const natRight = px >= cx;
-          const candidates = [];
-          [0, -17, 17, -33, 33, -49, 49].forEach((dy) => {
-            candidates.push({ right: natRight, dy });
-          });
-          [-17, 17, -33, 33].forEach((dy) => {
-            candidates.push({ right: !natRight, dy });
-          });
-          let chosen = null;
-          for (let ci = 0; ci < candidates.length; ci++) {
-            const c = candidates[ci];
-            const tx = c.right ? px + radius + 6 : px - radius - 6;
-            const ty = py + 4 + c.dy;
-            const box = {
-              x1: c.right ? tx : tx - lblW,
-              y1: ty - lblH + 3,
-              x2: c.right ? tx + lblW : tx,
-              y2: ty + 3
-            };
-            if (box.x1 < 14 || box.x2 > 846 || box.y1 < 20 || box.y2 > 704) continue;
-            if (!placedLabels.some((b) => boxesOverlap(box, b))) {
-              chosen = { tx, ty, dy: c.dy, right: c.right, box };
-              break;
-            }
-          }
-          if (chosen) {
-            placedLabels.push(chosen.box);
-            if (Math.abs(chosen.dy) >= 12) {
-              g.appendChild(svgEl(doc, "line", {
-                x1: px.toFixed(1),
-                y1: py.toFixed(1),
-                x2: (chosen.right ? chosen.tx - 2 : chosen.tx + 2).toFixed(1),
-                y2: (chosen.ty - 4).toFixed(1),
-                stroke: q.color,
-                "stroke-opacity": 0.42,
-                "stroke-width": 1
-              }));
-            }
-            const lblEl = svgEl(doc, "text", {
-              x: chosen.tx.toFixed(1),
-              y: chosen.ty.toFixed(1),
-              fill: "var(--text)",
-              stroke: "var(--surface)",
-              "stroke-width": 3,
-              "stroke-linejoin": "round",
-              "paint-order": "stroke",
-              "font-size": 11.5,
-              "font-weight": 600,
-              "text-anchor": chosen.right ? "start" : "end"
-            });
-            lblEl.textContent = shortLbl;
-            g.appendChild(lblEl);
-          }
-        }
-        blipMap.set(ent.entity_id, { g, focusRing });
-
-        const showBlipTooltip = () => {
-          setHighlight(ent.entity_id, true);
-          if (!tooltipEl) return;
-          tooltipEl.replaceChildren();
-          const t1 = doc.createElement("strong");
-          t1.textContent = labelTitle;
-          const matchedNames = (ent.matched_domains || [])
-            .slice(0, 2)
-            .map((k) => domainNameMap.get(k) || k)
-            .join(" / ") || "全网趋势";
-          const mfgBit = (ent.manufacturing_score || 0) >= 30 ? ` · 制造 ${ent.manufacturing_score}` : "";
-          const t2 = doc.createElement("div");
-          t2.textContent = `${q.shortLabel} · ${RING_LABELS[ent.signal_tier] || ent.signal_tier} · ${matchedNames}${mfgBit}`;
-          const t3 = doc.createElement("div");
-          t3.textContent = `${entry.metric_summary || ""} · ${entry.basis_badge || ""}`.replace(/^ · | · $/g, "");
-          tooltipEl.appendChild(t1);
-          tooltipEl.appendChild(t2);
-          tooltipEl.appendChild(t3);
-          const pos = tooltipPos(px, py);
-          tooltipEl.style.left = pos.left;
-          tooltipEl.style.top = pos.top;
-          tooltipEl.classList.remove("hidden");
-        };
-        const hideBlipTooltip = () => {
-          setHighlight(ent.entity_id, false);
-          if (tooltipEl) tooltipEl.classList.add("hidden");
-        };
-
-        g.addEventListener("mouseenter", showBlipTooltip);
-        g.addEventListener("mouseleave", hideBlipTooltip);
-        g.addEventListener("focus", showBlipTooltip);
-        g.addEventListener("blur", hideBlipTooltip);
-        g.addEventListener("click", () => {
-          if (onSelectEntity) onSelectEntity(ent);
-        });
-        g.addEventListener("keydown", (ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            if (typeof ev.preventDefault === "function") ev.preventDefault();
-            if (onSelectEntity) onSelectEntity(ent);
-          }
-        });
-        svg.appendChild(g);
+        laidOut.push({ q, ent, entry, qIdx, px, py, radius });
       });
     });
+
+    // Pass 2: Render all blip dots first, then place top-3 quadrant labels avoiding all dots & labels
+    const labelLayer = svgEl(doc, "g", { class: "radar-labels-layer" });
+    laidOut.forEach(({ q, ent, entry, qIdx, px, py, radius }) => {
+      const labelTitle = getDisplayTitle(ent);
+      const g = svgEl(doc, "g", {
+        style: "cursor:pointer",
+        tabindex: "0",
+        role: "button",
+        "aria-label": `${q.shortLabel} ${RING_LABELS[ent.signal_tier] || ent.signal_tier}：${labelTitle}`
+      });
+      if (ent.resonance_count >= 2) {
+        g.appendChild(svgEl(doc, "circle", {
+          cx: px.toFixed(1),
+          cy: py.toFixed(1),
+          r: 11,
+          fill: q.color,
+          "fill-opacity": 0.16
+        }));
+      }
+      const focusRing = svgEl(doc, "circle", {
+        cx: px.toFixed(1),
+        cy: py.toFixed(1),
+        r: 15,
+        fill: "none",
+        stroke: q.color,
+        "stroke-width": 2,
+        opacity: 0
+      });
+      g.appendChild(focusRing);
+
+      const circle = svgEl(doc, "circle", {
+        cx: px.toFixed(1),
+        cy: py.toFixed(1),
+        r: radius,
+        fill: q.color,
+        stroke: "var(--surface)",
+        "stroke-width": 1.6
+      });
+      g.appendChild(circle);
+      blipMap.set(ent.entity_id, { g, focusRing });
+
+      const showBlipTooltip = () => {
+        setHighlight(ent.entity_id, true);
+        if (!tooltipEl) return;
+        tooltipEl.replaceChildren();
+        const t1 = doc.createElement("strong");
+        t1.textContent = labelTitle;
+        const matchedNames = (ent.matched_domains || [])
+          .slice(0, 2)
+          .map((k) => domainNameMap.get(k) || k)
+          .join(" / ") || "全网趋势";
+        const mfgBit = (ent.manufacturing_score || 0) >= 30 ? ` · 制造 ${ent.manufacturing_score}` : "";
+        const t2 = doc.createElement("div");
+        t2.textContent = `${q.shortLabel} · ${RING_LABELS[ent.signal_tier] || ent.signal_tier} · ${matchedNames}${mfgBit}`;
+        const t3 = doc.createElement("div");
+        t3.textContent = `${entry.metric_summary || ""} · ${entry.basis_badge || ""}`.replace(/^ · | · $/g, "");
+        tooltipEl.appendChild(t1);
+        tooltipEl.appendChild(t2);
+        tooltipEl.appendChild(t3);
+        const pos = tooltipPos(px, py);
+        tooltipEl.style.left = pos.left;
+        tooltipEl.style.top = pos.top;
+        tooltipEl.classList.remove("hidden");
+      };
+      const hideBlipTooltip = () => {
+        setHighlight(ent.entity_id, false);
+        if (tooltipEl) tooltipEl.classList.add("hidden");
+      };
+
+      g.addEventListener("mouseenter", showBlipTooltip);
+      g.addEventListener("mouseleave", hideBlipTooltip);
+      g.addEventListener("focus", showBlipTooltip);
+      g.addEventListener("blur", hideBlipTooltip);
+      g.addEventListener("click", () => {
+        if (onSelectEntity) onSelectEntity(ent);
+      });
+      g.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          if (typeof ev.preventDefault === "function") ev.preventDefault();
+          if (onSelectEntity) onSelectEntity(ent);
+        }
+      });
+      svg.appendChild(g);
+
+      if (qIdx < 3) {
+        const rawShort = (
+          labelTitle.includes("/") ? labelTitle.split("/").slice(-1)[0] : labelTitle
+        ).trim();
+        const shortLbl = rawShort.length > 11 ? `${rawShort.slice(0, 11)}…` : rawShort;
+        const lblW = estimateLabelWidth(shortLbl);
+        const lblH = 15;
+        const natRight = px >= cx;
+        const candidates = [];
+        [0, -18, 18, -34, 34, -50, 50, -66, 66].forEach((dy) => {
+          candidates.push({ right: natRight, dy, dx: 0 });
+        });
+        [-18, 18, -34, 34, -50, 50].forEach((dy) => {
+          candidates.push({ right: !natRight, dy, dx: 0 });
+        });
+        [-26, 26, -44, 44].forEach((dy) => {
+          candidates.push({ right: natRight, dy, dx: natRight ? 16 : -16 });
+        });
+        let chosen = null;
+        for (let ci = 0; ci < candidates.length; ci++) {
+          const c = candidates[ci];
+          const tx = (c.right ? px + radius + 9 : px - radius - 9) + c.dx;
+          const ty = py + 4 + c.dy;
+          const box = {
+            x1: c.right ? tx : tx - lblW,
+            y1: ty - lblH + 3,
+            x2: c.right ? tx + lblW : tx,
+            y2: ty + 3
+          };
+          if (box.x1 < 14 || box.x2 > 846 || box.y1 < 20 || box.y2 > 704) continue;
+          if (!placedLabels.some((b) => boxesOverlap(box, b))) {
+            chosen = { tx, ty, dy: c.dy, dx: c.dx, right: c.right, box };
+            break;
+          }
+        }
+        if (chosen) {
+          placedLabels.push(chosen.box);
+          if (Math.abs(chosen.dy) >= 12 || Math.abs(chosen.dx) >= 8) {
+            labelLayer.appendChild(svgEl(doc, "line", {
+              x1: px.toFixed(1),
+              y1: py.toFixed(1),
+              x2: (chosen.right ? chosen.tx - 2 : chosen.tx + 2).toFixed(1),
+              y2: (chosen.ty - 4).toFixed(1),
+              stroke: q.color,
+              "stroke-opacity": 0.48,
+              "stroke-width": 1
+            }));
+          }
+          const lblEl = svgEl(doc, "text", {
+            x: chosen.tx.toFixed(1),
+            y: chosen.ty.toFixed(1),
+            fill: "var(--text)",
+            stroke: "var(--surface)",
+            "stroke-width": 3,
+            "stroke-linejoin": "round",
+            "paint-order": "stroke",
+            "font-size": 11.5,
+            "font-weight": 600,
+            "text-anchor": chosen.right ? "start" : "end",
+            style: "pointer-events:none"
+          });
+          lblEl.textContent = shortLbl;
+          labelLayer.appendChild(lblEl);
+        }
+      }
+    });
+    svg.appendChild(labelLayer);
 
     const chDesc = activeChannel && activeChannel !== "all"
       ? (activeChannel === "__bookmarks__" ? "我的收藏" : (domainNameMap.get(activeChannel) || activeChannel))
