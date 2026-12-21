@@ -548,3 +548,20 @@ def test_translator_polish_and_markdown_no_secret_leak() -> None:
     assert any("rss +0 pts" in w for w in warns)
     assert any("Duplicate family hot_topics" in w for w in warns)
     assert any("Checkpoint size" in w for w in warns)
+
+
+def test_windows_tray_assets_and_ps51_compat() -> None:
+    tray_ps1 = Path("scripts/tray_app.ps1")
+    launcher_vbs = Path("scripts/launch_tray.vbs")
+    ico_file = Path("scripts/techpulse.ico")
+    install_ps1 = Path("scripts/install_windows_tasks.ps1")
+
+    assert tray_ps1.exists() and launcher_vbs.exists() and install_ps1.exists()
+    assert ico_file.exists() and ico_file.read_bytes()[:4] == b"\x00\x00\x01\x00"
+
+    tray_src = tray_ps1.read_text(encoding="utf-8")
+    # PowerShell 5.1 (.NET Framework 4.8) Process.Kill() does not accept a boolean overload
+    assert ".Kill($true)" not in tray_src
+    assert "Local\\TechPulseRadarTray_Port_" in tray_src
+    assert "NotifyIcon" in tray_src
+
