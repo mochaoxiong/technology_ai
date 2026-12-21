@@ -139,7 +139,12 @@ if (-not $SkipServerTask) {
 if ($StartNow) {
     # Cleanly hand off any old hidden server process to the new tray app
     & $PsExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $TrayPsScript -Port $Port -Stop | Out-Null
-    Start-Process -FilePath $WscriptExe -ArgumentList ('"{0}" --port {1}' -f $TrayVbsLauncher, $Port) -WorkingDirectory $RepoRoot
+    if ($Port -eq 8787) {
+        # Launch via explorer.exe so the tray survives even if invoked from a short-lived console/Job Object
+        Start-Process -FilePath "explorer.exe" -ArgumentList ('"{0}"' -f $TrayVbsLauncher)
+    } else {
+        Start-Process -FilePath $WscriptExe -ArgumentList ('"{0}" --port {1}' -f $TrayVbsLauncher, $Port) -WorkingDirectory $RepoRoot
+    }
     Write-Output ("Launched TechPulse Radar tray app on port {0}." -f $Port)
 }
 
