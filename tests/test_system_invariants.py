@@ -687,3 +687,24 @@ def test_new_model_family_ecosystem_scoring_topic_convergence_and_llm_classifica
     assert polish_technical_chinese("元间谍对缪斯对话") == "Meta 被指监听 Muse 对话"
 
 
+def test_governance_docs_present_and_up_to_date() -> None:
+    agents_md = Path("AGENTS.md")
+    inv_md = Path("docs/ARCHITECTURE_INVARIANTS.md")
+    patch_md = Path("docs/PATCH_LOG.md")
+    readme_md = Path("README.md")
+
+    for p in (agents_md, inv_md, patch_md, readme_md):
+        assert p.exists(), f"Missing required governance document: {p}"
+
+    agents_txt = agents_md.read_text(encoding="utf-8")
+    assert "docs/PATCH_LOG.md" in agents_txt
+    assert "docs/ARCHITECTURE_INVARIANTS.md" in agents_txt
+
+    inv_txt = inv_md.read_text(encoding="utf-8")
+    assert "INV-01" in inv_txt and "INV-12" in inv_txt
+
+    patch_txt = patch_md.read_text(encoding="utf-8")
+    assert "181f8a9" in patch_txt and "8c4f760" in patch_txt and "6347846" in patch_txt
+
+
+
