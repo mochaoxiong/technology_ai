@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 .venv/
 __pycache__/
 *.py[cod]
@@ -7,10 +9,30 @@ __pycache__/
 .ruff_cache/
 dist/
 build/
-data/
-state/
-reports/
-site/data/
-site/releases/
-logs/
+node_modules/
 *.tmp
+
+# Root-only runtime & generated artifacts (anchored so labs/<slug>/data/ sample fixtures stay trackable)
+/data/
+/state/
+/reports/
+/logs/
+/site/data/
+/site/releases/
+
+# Strictly local-only private research & labs (never committed to public Git)
+/local/
+
+# Heavy model weights, datasets & binary archives forbidden in Git
+*.gguf
+*.safetensors
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.h5
+*.bin
+*.parquet
+*.zip
+*.7z
+*.tar.gz

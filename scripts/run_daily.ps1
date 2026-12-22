@@ -108,6 +108,23 @@ $DurationSec = [Math]::Round(($EndTime - $StartTime).TotalSeconds, 2)
 $EndBanner = "=== TechPulse Radar Daily Run Finished: {0} (duration={1}s, exit={2}) ===" -f $EndTime.ToString("yyyy-MM-dd HH:mm:ss zzz"), $DurationSec, $ExitCode
 [System.IO.File]::AppendAllText($LogFile, $EndBanner + [Environment]::NewLine, $Utf8NoBom)
 
+# Refresh local Research & Labs static AST index (offline, <1s, non-fatal to Radar exit code)
+try {
+    $HubVenvExe = Join-Path $RepoRoot ".venv\Scripts\tech-hub.exe"
+    if (Test-Path $HubVenvExe) {
+        & $HubVenvExe build --include-local | Out-Null
+    } else {
+        & uv run tech-hub build --include-local | Out-Null
+    }
+    if ($LASTEXITCODE -eq 0) {
+        [System.IO.File]::AppendAllText($LogFile, "=== TechPulse Hub local index refreshed ===" + [Environment]::NewLine, $Utf8NoBom)
+    } else {
+        [System.IO.File]::AppendAllText($LogFile, ("=== TechPulse Hub index refresh exited with code {0} ===" -f $LASTEXITCODE) + [Environment]::NewLine, $Utf8NoBom)
+    }
+} catch {
+    [System.IO.File]::AppendAllText($LogFile, ("=== TechPulse Hub index refresh skipped: {0} ===" -f $_.Exception.Message) + [Environment]::NewLine, $Utf8NoBom)
+}
+
 # Keep only recent 30 days of daily logs
 $Cutoff = (Get-Date).AddDays(-30)
 Get-ChildItem -Path $LogsDir -Filter "daily_*.log" -File -ErrorAction SilentlyContinue |

@@ -1,0 +1,35 @@
+schema_version: 1
+
+# Declarative Pillar Registry (HUB-01 / INV-14)
+# Adding a new pillar (e.g. benchmarks, adrs, playbooks) requires ONLY adding an entry here,
+# adding a _TEMPLATE file, and updating .github/CODEOWNERS + deploy-pages.yml paths.
+pillars:
+  - id: research
+    label: "深度调研"
+    short_label: "深度调研"
+    dir: "research"
+    description: "围绕明确方向与技术问题，对最新、最火、最主流技术方案进行高置信度调研、横向对比与选型沉淀。"
+    entry_layout: "file_or_dir"
+    require_runnable: false
+    card_fields:
+      - key: "verdict"
+        label: "建议结论"
+      - key: "confidence"
+        label: "置信度"
+    empty_hint: "复制 research/_TEMPLATE.md 为 research/<slug>.md，或运行 uv run tech-hub new research <slug>"
+
+  - id: labs
+    label: "开源实验"
+    short_label: "开源实验"
+    dir: "labs"
+    description: "针对高价值开源库、模型与框架搭建依赖隔离、可复现的最小实验沙盒，记录参数与实测数据。"
+    entry_layout: "dir_readme"
+    require_runnable: true
+    card_fields:
+      - key: "maturity"
+        label: "实验状态"
+      - key: "stack"
+        label: "技术栈"
+      - key: "run_cmd"
+        label: "运行命令"
+    empty_hint: "复制 labs/_TEMPLATE/ 为 labs/<slug>/，或运行 uv run tech-hub new labs <slug>"

@@ -1,6 +1,18 @@
-name: Recover / Redeploy GitHub Pages from radar-data
+name: Deploy TechPulse Hub to GitHub Pages
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "research/**"
+      - "labs/**"
+      - "config/pillars.yaml"
+      - "config/domains.yaml"
+      - "src/tech_hub/**"
+      - "site/**"
+      - "pyproject.toml"
+      - ".github/workflows/deploy-pages.yml"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -13,25 +25,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy-latest-radar-data:
+  build-and-deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout radar-data branch
+      - name: Checkout main (UI, Hub engine, Research & Labs source)
         uses: actions/checkout@v4
         with:
-          ref: radar-data
+          ref: main
           fetch-depth: 1
 
-      - name: Verify manifest.json exists
-        run: |
-          test -f site/data/manifest.json
-          cat site/data/manifest.json
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
 
-      - name: Upload Pages artifact
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Hydrate latest Radar data only from radar-data branch
+        run: |
+          mkdir -p site/data site/releases
+          set +e
+          git ls-remote --exit-code origin refs/heads/radar-data >/dev/null 2>&1
+          RC=$?
+          set -e
+          if [ "$RC" -eq 0 ]; then
+            git fetch --depth=1 origin radar-data:radar-data
+            if git cat-file -e radar-data:site/data/manifest.json 2>/dev/null; then
+              git show radar-data:site/data/manifest.json > site/data/manifest.json
+            fi
+            if git cat-file -e radar-data:site/releases 2>/dev/null; then
+              git archive radar-data site/releases | tar -x
+            fi
+          else
+            echo "radar-data branch not initialized yet; deploying Hub pillars only."
+          fi
+
+      - name: Build deterministic public Hub AST & index
+        run: |
+          uv run tech-hub validate --strict
+          uv run tech-hub build --strict --summary-out "$GITHUB_STEP_SUMMARY"
+          test -f site/data/hub/index.json
+
+      - name: Upload unified Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: site

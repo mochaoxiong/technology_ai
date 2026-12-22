@@ -6,8 +6,10 @@ on:
     - cron: "30 23 * * *"
   workflow_dispatch:
 
+# Dedicated concurrency group for Radar state writes so rapid Research/Lab PR merges
+# to main (which use github-pages-deploy) can NEVER evict the daily Radar collection (INV-09).
 concurrency:
-  group: github-pages-deploy
+  group: radar-state-write
   cancel-in-progress: false
 
 jobs:
@@ -48,7 +50,7 @@ jobs:
           restore-keys: |
             techpulse-db-${{ runner.os }}-
 
-      - name: Hydrate explicit checkpoint from radar-data branch
+      - name: Hydrate Radar-only state from radar-data branch
         id: bootstrap_data
         run: |
           git ls-remote origin HEAD >/dev/null
@@ -66,7 +68,10 @@ jobs:
             else
               uv run python -c "from datetime import UTC, datetime; from pathlib import Path; from tech_radar.storage.checkpoint import create_empty_checkpoint; create_empty_checkpoint(datetime.now(UTC), Path('state/metrics_checkpoint.json'))"
             fi
-            for p in site/data site/releases reports/daily; do
+            if git cat-file -e radar-data:site/data/manifest.json 2>/dev/null; then
+              git show radar-data:site/data/manifest.json > site/data/manifest.json
+            fi
+            for p in site/releases reports/daily; do
               if git cat-file -e "radar-data:$p" 2>/dev/null; then
                 git archive radar-data "$p" | tar -x
               fi
@@ -135,12 +140,13 @@ jobs:
           path: state/last_attempt.json
           retention-days: 7
 
-      - name: Upload staged release bundle
+      - name: Upload staged Radar-only release bundle
         uses: actions/upload-artifact@v4
         with:
           name: staged-radar-release
           path: |
-            site/
+            site/data/manifest.json
+            site/releases/
             state/metrics_checkpoint.json
             reports/daily/
           retention-days: 7
@@ -159,19 +165,19 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Download staged release
+      - name: Download staged Radar release
         uses: actions/download-artifact@v4
         with:
           name: staged-radar-release
           path: ${{ runner.temp }}/staged-radar-release
 
-      - name: Verify radar-data HEAD unchanged and commit state + site
+      - name: Verify radar-data HEAD unchanged and commit Radar-only state
         id: push_data
         env:
           STAGED_DIR: ${{ runner.temp }}/staged-radar-release
         run: |
-          test -d "$STAGED_DIR/site" || { echo "Missing staged site dir: $STAGED_DIR/site" >&2; exit 1; }
           test -f "$STAGED_DIR/site/data/manifest.json" || { echo "Missing staged manifest.json" >&2; exit 1; }
+          test -d "$STAGED_DIR/site/releases" || { echo "Missing staged site/releases" >&2; exit 1; }
           test -f "$STAGED_DIR/state/metrics_checkpoint.json" || { echo "Missing staged checkpoint" >&2; exit 1; }
           CP_BYTES=$(wc -c < "$STAGED_DIR/state/metrics_checkpoint.json")
           echo "Staged checkpoint size: ${CP_BYTES} bytes"
@@ -200,50 +206,23 @@ jobs:
           fi
 
           rm -rf site reports/daily state
-          mkdir -p site reports/daily state
-          cp -a "$STAGED_DIR/site/." site/
+          mkdir -p site/data site/releases reports/daily state
+          cp "$STAGED_DIR/site/data/manifest.json" site/data/manifest.json
+          cp -a "$STAGED_DIR/site/releases/." site/releases/
           cp "$STAGED_DIR/state/metrics_checkpoint.json" state/metrics_checkpoint.json
           if [ -d "$STAGED_DIR/reports/daily" ]; then
             cp -a "$STAGED_DIR/reports/daily/." reports/daily/
           fi
 
-          git add -f site state/metrics_checkpoint.json reports/daily
+          git add -f site/data/manifest.json site/releases state/metrics_checkpoint.json reports/daily
           git commit -m "chore(radar): publish ${{ needs.collect.outputs.report_date }} (${{ needs.collect.outputs.run_id }})"
           git push origin HEAD:radar-data
           echo "committed_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Upload GitHub Pages artifact from committed site/
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
   deploy-pages:
     needs: [collect, publish-state]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
     permissions:
       contents: read
       pages: write
       id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Checkout main for git remote check
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
-
-      - name: Anti-stale rerun guard (verify radar-data HEAD == committed_sha)
-        run: |
-          CUR_SHA=$(git ls-remote origin refs/heads/radar-data | awk '{print $1}')
-          EXPECTED="${{ needs.publish-state.outputs.committed_sha }}"
-          if [ "$CUR_SHA" != "$EXPECTED" ]; then
-            echo "Refusing stale Pages deploy: radar-data HEAD is $CUR_SHA, expected $EXPECTED" >&2
-            exit 1
-          fi
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+    uses: ./.github/workflows/deploy-pages.yml

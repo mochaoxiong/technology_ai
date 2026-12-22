@@ -4,6 +4,22 @@
 
 ---
 
+## 2026-12-22 — 升级为「趋势追踪 + 深度调研 + 开源实验」三支柱低耦合架构（多人高速迭代版）
+- **触发需求**：用户重新定位仓库，保持现有「趋势追踪」不变，扩展「深度调研 (`Research`)」与「开源实验 (`Labs`)」两大支柱，要求高内聚、低耦合、简单可扩展、支持多人快速并行更新，并以高置信度实证对比选型并沉淀为严格规则文档。
+- **调研实证与双路对抗评审**：
+  - 完成六维一手调研并通过 `validate_research.py` 确定性校验（19 份一手证据，覆盖 `uv` 官方 Workspace 边界、PEP 723/751、Material for MkDocs 2027-05 EOL 与 Zensical/Astro/VitePress、`markdown-it-py` v4.4.0、OWASP DOM XSS、GitHub CODEOWNERS/Actions、Pagefind 与 ACM/IEEE 模块化论文）。
+  - 经两位无历史上下文独立子代理（`egm-design` + `egm-zoom-out`）对抗审计，提前根治 6 个隐蔽工程陷阱：双分支 Pages 并发锁驱逐每日采集、`visibility: local` 进公开 Git 历史泄漏、顶层 `ci.yml paths:` 分支保护死锁、`meta.yaml` 双文件漂移、`markdown-it-py("gfm-like")` 缺 `linkify-it-py`、以及 820px 窄屏 6 Tab 溢出与 `.tab-btn` 选择器冲突。
+- **全局架构与改动**：
+  - **规则沉淀**：新增 [docs/HUB_ARCHITECTURE_AND_RULES.md](HUB_ARCHITECTURE_AND_RULES.md)（锁死 `HUB-01`～`HUB-08`），同步更新 [AGENTS.md](../AGENTS.md)、[docs/ARCHITECTURE_INVARIANTS.md](ARCHITECTURE_INVARIANTS.md)（新增 `INV-13`～`INV-18`）、[.github/CODEOWNERS](../.github/CODEOWNERS)、[.github/PULL_REQUEST_TEMPLATE.md](../.github/PULL_REQUEST_TEMPLATE.md) 与锚定 [.gitignore](../.gitignore)。
+  - **薄聚合层（零跨包耦合）**：新增 [config/pillars.yaml](../config/pillars.yaml)（声明式支柱注册，扩第 4 支柱零改代码）与 `src/tech_hub/`（[models.py](../src/tech_hub/models.py)、[ast_compiler.py](../src/tech_hub/ast_compiler.py)、[builder.py](../src/tech_hub/builder.py)、[cli.py](../src/tech_hub/cli.py)），更新 [pyproject.toml](../pyproject.toml) 注册 `tech-hub` CLI 与 `markdown-it-py>=3.0`。
+  - **模板与首批实证内容**：新增 [research/_TEMPLATE.md](../research/_TEMPLATE.md)、[labs/_TEMPLATE/](../labs/_TEMPLATE/)、首篇架构选型深度调研 [research/three-pillar-tech-hub-architecture.md](../research/three-pillar-tech-hub-architecture.md) 与首篇 PEP 723 隔离基准实验 [labs/markdown-ast-bench/](../labs/markdown-ast-bench/)（实测 100 篇 48.18 ms）。
+  - **前端解耦与 CI 双并发域**：新增纯 DOM 零 `innerHTML` / 零动态 `<img>` 的 [site/assets/hub_render.js](../site/assets/hub_render.js) 与独立启动/Hash 路由的 [site/assets/hub_app.js](../site/assets/hub_app.js)，升级 [site/index.html](../site/index.html) 顶栏为一级支柱切换（雷达 4 视图下沉为子导航栏，零侵入 `app.js`）；拆分 [.github/workflows/radar-update.yml](../.github/workflows/radar-update.yml)（`radar-state-write`）与 [.github/workflows/deploy-pages.yml](../.github/workflows/deploy-pages.yml)（`github-pages-deploy`），加固 [.github/workflows/ci.yml](../.github/workflows/ci.yml)，并为 [scripts/run_daily.ps1](../scripts/run_daily.ps1) 与 [scripts/tray_app.ps1](../scripts/tray_app.ps1) 增加离线索引刷新。
+- **核对未破旧规则**：`src/tech_radar/` 零修改，既有 63 项雷达/安全/不变量测试 100% 保持绿灯。
+- **守门测试**：新增 [tests/test_tech_hub.py](../tests/test_tech_hub.py)（含零跨包导入静态 AST 检查、第 4 支柱 0 代码扩展、公开/私密硬墙、大文件与未清空 `.ipynb` 拦截、确定性原子构建与无僵尸残留、以及真实 Node DOM XSS 校验）。
+- **遗留边界**：语料超 200 篇时按预设接口接入 Pagefind 静态搜索；如需内联本地 PNG 图表，按需在 `INV-10` 下启用同源栅格白名单并保持严禁 `.svg`。
+
+---
+
 ## 2026-12-22 — 建立仓库级全局审视制度与补丁文档账本（本次提交）
 - **触发问题**：用户反馈看不懂技术化的修复说明，且指出不能靠反复打补丁，必须把每次改动落盘记录，每次提问题都要做全局审视、持续进步。
 - **根因诊断**：仓库根目录缺少跨工具规则文件 `AGENTS.md` 与结构化演进文档，导致历史设计决策散落在对话和 git log 中，`README.md` 仍停留在早期 16 路 RSS 与旧领域名状态。

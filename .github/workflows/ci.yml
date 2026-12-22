@@ -24,5 +24,15 @@ jobs:
         run: uv sync --extra dev
       - name: Lint with ruff
         run: uv run ruff check src tests
-      - name: Run deterministic test suite (including Node DOM XSS checks)
+      - name: Validate & build TechPulse Hub (Research + Labs + Pillars)
+        run: |
+          uv run tech-hub validate --strict
+          uv run tech-hub build --strict --summary-out "$GITHUB_STEP_SUMMARY"
+      - name: Syntax check frontend assets
+        run: |
+          node --check site/assets/radar.js
+          node --check site/assets/app.js
+          node --check site/assets/hub_render.js
+          node --check site/assets/hub_app.js
+      - name: Run deterministic test suite (Radar + Hub + Node DOM XSS checks)
         run: uv run pytest -v

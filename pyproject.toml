@@ -4,14 +4,15 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tech-radar"
-version = "0.1.0"
-description = "TechPulse Radar: IT, AI, LLM, Vision & Manufacturing Technology Intelligence Pipeline"
+version = "0.2.0"
+description = "TechPulse Hub: Modular Technology Radar, Deep Research & Open-Source Labs Platform"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4>=4.12",
     "feedparser>=6.0",
     "httpx>=0.27",
+    "markdown-it-py>=3.0",
     "pydantic>=2.7",
     "pyyaml>=6.0",
     "tzdata>=2024.1",
@@ -25,9 +26,10 @@ dev = [
 
 [project.scripts]
 tech-radar = "tech_radar.cli:main"
+tech-hub = "tech_hub.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/tech_radar"]
+packages = ["src/tech_radar", "src/tech_hub"]
 
 [tool.ruff]
 line-length = 100

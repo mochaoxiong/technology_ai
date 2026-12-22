@@ -1,0 +1,16 @@
+# Default repository maintainers (adjust handles/teams as collaborators join)
+* @mochaoxiong
+
+# Core platform & architecture guardrails (require maintainer sign-off)
+/AGENTS.md @mochaoxiong
+/pyproject.toml @mochaoxiong
+/config/ @mochaoxiong
+/docs/ARCHITECTURE_INVARIANTS.md @mochaoxiong
+/docs/HUB_ARCHITECTURE_AND_RULES.md @mochaoxiong
+/src/tech_radar/ @mochaoxiong
+/src/tech_hub/ @mochaoxiong
+/.github/ @mochaoxiong
+
+# Pillars (split per-directory ownership as contributors specialize)
+/research/ @mochaoxiong
+/labs/ @mochaoxiong

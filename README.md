@@ -1,28 +1,47 @@
-# TechPulse Radar (`technology_ai`)
+# TechPulse Hub (`technology_ai`)
 
-面向 **IT · AI · 大模型 · 计算机视觉 · 制造业生产环节 Team Leader** 的轻量、可长期自动运行开源技术情报雷达。
+面向 **IT · AI · 大模型 · 计算机视觉与制造业工程团队** 的三支柱、低耦合、可多人高速迭代的开源技术研发工作台：
 
-按照 **输入 (Ingest) → 处理 (Process) → 展示 (Display)** 严格分层设计，支持 Windows 原生托盘本地运行与 GitHub Actions + GitHub Pages 零服务器定时自动更新。
+1. **趋势追踪 (`Radar` · `src/tech_radar/`)**：每日自动采集 14 路免 Key 数据源（含 34 路官方博客/发版 RSS），提供全网四维趋势榜单、四象限雷达与 8 大技术频道，支持 Windows 原生托盘本地运行与 GitHub Pages 定时更新。
+2. **深度调研 (`Research` · `research/`)**：单文件 YAML Frontmatter Markdown 专题研报，聚焦明确技术问题做最新、最火、最主流方案横向实证对比。
+3. **开源实验 (`Labs` · `labs/`)**：每个实验自带独立依赖沙盒（独立 `pyproject.toml`、PEP 723 `# /// script` 或多语言清单），绝不污染根目录 `uv.lock`，沉淀可一键复现的实测基准。
 
 > **协作与演进文档（改代码前必读）**：
+> - 三支柱架构与多人协作硬规则（`HUB-01`～`HUB-08`）：[docs/HUB_ARCHITECTURE_AND_RULES.md](docs/HUB_ARCHITECTURE_AND_RULES.md)
 > - 仓库全局审视硬规则与流程：[AGENTS.md](AGENTS.md)
-> - 当前架构全景与 12 条已锁死红线：[docs/ARCHITECTURE_INVARIANTS.md](docs/ARCHITECTURE_INVARIANTS.md)
+> - 当前架构全景与 18 条已锁死红线（`INV-01`～`INV-18`）：[docs/ARCHITECTURE_INVARIANTS.md](docs/ARCHITECTURE_INVARIANTS.md)
 > - 历次补丁与演进账本：[docs/PATCH_LOG.md](docs/PATCH_LOG.md)
+
+### 2 分钟新增一篇深度调研或开源实验（零合并冲突）
+
+```powershell
+# 方式 A：直接复制模板文件（也支持直接在 GitHub 网页端新建 PR）
+# - 调研：复制 research/_TEMPLATE.md -> research/<slug>.md
+# - 实验：复制 labs/_TEMPLATE/       -> labs/<slug>/
+
+# 方式 B：脚手架一键生成
+uv run tech-hub new research <slug> --title "你的专题标题"
+uv run tech-hub new labs <slug> --title "你的开源实验名称"
+
+# 严格校验 + 原子重建静态索引（加 --include-local 可同时预览 .gitignore 忽略的 local/ 私密目录）
+uv run tech-hub validate --strict
+uv run tech-hub build --strict --include-local
+```
 
 ---
 
 ## 1. 系统架构与分层边界
 
 ```text
-[层1：输入 Ingest (14路免Key源)]        [层2：处理 Process]                    [层3：展示 Display]
-├─ GitHub Trending (日/周/月)         ├─ 隐私与导出隔离 (private/X硬隔离)      ├─ 不可变发布包 (site/releases/<run_id>/)
-├─ GitHub Rising (含90天蓄力黑马窗)   ├─ 强类型实体身份 & 跨源共振计数         ├─ 单一原子指针 (site/data/manifest.json)
-├─ HelloGitHub 中文开源精选           ├─ 跨平台热议聚合 & 非技术过滤           ├─ 今日焦点/飙升/新闻/前沿四榜 + 趋势雷达
-├─ HF Papers / Models / Spaces        ├─ 8大可重叠频道 + 制造相关性打分        ├─ 80% 软上限 4 档检查点自动压缩
-├─ HN (含7天高热/Ask HN/高赞热评)     ├─ 衍生量化生态热度 & 平台归一化增速     ├─ 每次运行 8 项自动数据质检 (audit.py)
-├─ 4大官方论坛 (NVIDIA/ROS/HF/PyTorch)├─ Stage 2.5 正文提取 & 免费中文直译缓存 ├─ Windows 原生零依赖系统托盘 (tray_app)
-├─ V2EX / Lobsters / DEV.to / arXiv   └─ 可选 LLM 只读摘要精炼 (API / Ollama)  └─ GitHub Actions + Pages 07:30 自动部署
-└─ 34路官方博客/媒体/核心发版 RSS
+[支柱1：趋势追踪 tech_radar (14路免Key源)]  [支柱2：深度调研 research/]        [支柱3：开源实验 labs/]
+├─ GitHub Trending/Rising + HelloGitHub  ├─ 单文件 YAML Frontmatter (.md)   ├─ 每实验独立依赖 (pyproject / PEP 723)
+├─ HF + HN + 4大官方论坛 + 34路 RSS      └─ 零共享索引手改，多人 PR 零冲突   └─ 禁提交权重/大文件与未清输出 .ipynb
+├─ 跨源共振、净增速、8项自动质检(audit)               │                                   │
+└─ radar-data 分支仅存每日雷达快照                    └──────▶ [薄聚合层 tech_hub] ◀──────┘
+                                                              ├─ 读取 config/pillars.yaml (扩第4支柱0改代码)
+                                                              ├─ 共用 config/domains.yaml (零导入 tech_radar)
+                                                              ├─ markdown-it-py 安全 JSON AST (0 innerHTML)
+                                                              └─ deploy-pages.yml 合并 main+radar-data 秒级上线
 ```
 
 ### 参考的 GitHub 成熟项目设计理念

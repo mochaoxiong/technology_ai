@@ -313,6 +313,7 @@ $script:ItemOpenLocal.Font = [System.Drawing.Font]::new($script:ItemOpenLocal.Fo
 
 $script:ItemOpenPages = New-Object System.Windows.Forms.ToolStripMenuItem("打开外网版 (GitHub Pages)")
 $script:ItemUpdateNow = New-Object System.Windows.Forms.ToolStripMenuItem("立即更新今日数据")
+$script:ItemRebuildHub = New-Object System.Windows.Forms.ToolStripMenuItem("重建调研/实验索引（离线）")
 $script:ItemRestart = New-Object System.Windows.Forms.ToolStripMenuItem("重启本地服务")
 $script:ItemOpenLogs = New-Object System.Windows.Forms.ToolStripMenuItem("查看运行日志")
 
@@ -328,6 +329,7 @@ $script:ItemExit = New-Object System.Windows.Forms.ToolStripMenuItem("退出（�
 [void]$script:Menu.Items.Add($script:ItemOpenPages)
 [void]$script:Menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 [void]$script:Menu.Items.Add($script:ItemUpdateNow)
+[void]$script:Menu.Items.Add($script:ItemRebuildHub)
 [void]$script:Menu.Items.Add($script:ItemRestart)
 [void]$script:Menu.Items.Add($script:ItemOpenLogs)
 [void]$script:Menu.Items.Add($script:ItemAutoStart)
@@ -380,6 +382,27 @@ $script:NotifyIcon.Add_BalloonTipClicked($OpenLocalAction)
 
 $script:ItemOpenPages.Add_Click({
     try { Start-Process $script:PublicUrl } catch { }
+})
+
+$script:ItemRebuildHub.Add_Click({
+    try {
+        $hubExe = Join-Path $script:RepoRoot ".venv\Scripts\tech-hub.exe"
+        if (Test-Path $hubExe) {
+            $proc = Start-Process -FilePath $hubExe -ArgumentList @("build", "--include-local") -WorkingDirectory $script:RepoRoot -WindowStyle Hidden -Wait -PassThru
+        } else {
+            $proc = Start-Process -FilePath "uv" -ArgumentList @("run", "tech-hub", "build", "--include-local") -WorkingDirectory $script:RepoRoot -WindowStyle Hidden -Wait -PassThru
+        }
+        if ($proc.ExitCode -eq 0) {
+            Write-TrayLog "Offline TechPulse Hub index rebuilt successfully."
+            $script:NotifyIcon.ShowBalloonTip(2500, "TechPulse Hub", "调研与实验索引已重建，刷新网页即可查看。", [System.Windows.Forms.ToolTipIcon]::Info)
+        } else {
+            Write-TrayLog ("Offline Hub rebuild failed (exit={0})" -f $proc.ExitCode)
+            $script:NotifyIcon.ShowBalloonTip(3500, "TechPulse Hub", ("索引校验未通过（退出码 {0}），请运行 tech-hub validate 检查。" -f $proc.ExitCode), [System.Windows.Forms.ToolTipIcon]::Warning)
+        }
+    } catch {
+        Write-TrayLog ("Offline Hub rebuild exception: {0}" -f $_.Exception.Message)
+        $script:NotifyIcon.ShowBalloonTip(3500, "TechPulse Hub", "重建索引失败，请查看 logs\tray.log。", [System.Windows.Forms.ToolTipIcon]::Error)
+    }
 })
 
 $script:ItemRestart.Add_Click({
