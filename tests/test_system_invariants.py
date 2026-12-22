@@ -565,3 +565,125 @@ def test_windows_tray_assets_and_ps51_compat() -> None:
     assert "Local\\TechPulseRadarTray_Port_" in tray_src
     assert "NotifyIcon" in tray_src
 
+
+def test_new_model_family_ecosystem_scoring_topic_convergence_and_llm_classification() -> None:
+    cfg = load_app_config(Path("config"))
+    classifier = DomainClassifier(cfg.domains)
+
+    # Brand-new conversational multimodal model family (not relying on old hardcoded names)
+    new_model = CanonicalEntity(
+        entity_id="model:hf:acme-lab/zephyrion-2-30b",
+        entity_type=EntityType.MODEL,
+        canonical_url="https://huggingface.co/acme-lab/Zephyrion-2-30B",
+        title="acme-lab/Zephyrion-2-30B",
+        description="Task: image-text-to-text | Library: transformers",
+        tags=["transformers", "safetensors", "image-text-to-text", "conversational"],
+        platforms=[Platform.HUGGINGFACE],
+        source_names=["huggingface_models"],
+        published_at_utc=AS_OF - timedelta(days=10),
+        event_at_utc=AS_OF - timedelta(days=10),
+        activity_at_utc=AS_OF - timedelta(hours=2),
+        last_seen_utc=AS_OF,
+        variant_count=7,
+        metrics={"likes": 1300.0, "hf_trending_score": 1100.0},
+        velocity=VelocityAssessment(
+            status="measured_positive",
+            basis="measured_delta",
+            metric_name="likes",
+            net_rate_per_day=246.0,
+            velocity_score=100.0,
+            display_label="+246.0/天 (实测24h)",
+        ),
+    )
+    hn_thread = CanonicalEntity(
+        entity_id="discussion:hn:599901",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=599901",
+        title="Meta Spies on Muse Conversations",
+        description="",
+        platforms=[Platform.HACKERNEWS],
+        source_names=["hackernews"],
+        published_at_utc=AS_OF - timedelta(hours=8),
+        event_at_utc=AS_OF - timedelta(hours=8),
+        activity_at_utc=AS_OF - timedelta(hours=8),
+        last_seen_utc=AS_OF,
+        metrics={"points": 453.0, "num_comments": 165.0},
+    )
+    zeph_hn = CanonicalEntity(
+        entity_id="discussion:hn:599902",
+        entity_type=EntityType.DISCUSSION,
+        canonical_url="https://news.ycombinator.com/item?id=599902",
+        title="Running Zephyrion locally on consumer GPU",
+        description="LLM inference benchmarks for Zephyrion",
+        platforms=[Platform.HACKERNEWS],
+        source_names=["hackernews"],
+        published_at_utc=AS_OF - timedelta(hours=6),
+        event_at_utc=AS_OF - timedelta(hours=6),
+        activity_at_utc=AS_OF - timedelta(hours=6),
+        last_seen_utc=AS_OF,
+        metrics={"points": 380.0, "num_comments": 120.0},
+    )
+    zeph_blog = CanonicalEntity(
+        entity_id="article:url:zeph-blog",
+        entity_type=EntityType.ARTICLE,
+        canonical_url="https://pytorch.org/blog/zephyrion-pretraining",
+        title="Accelerating Zephyrion Spark Pretraining 4x",
+        description="PyTorch TorchTitan pretraining guide for Zephyrion",
+        platforms=[Platform.RSS],
+        source_names=["rss_feeds"],
+        is_frontier_source=True,
+        published_at_utc=AS_OF - timedelta(days=5),
+        event_at_utc=AS_OF - timedelta(days=5),
+        activity_at_utc=AS_OF - timedelta(days=5),
+        last_seen_utc=AS_OF,
+    )
+    mid_repo = CanonicalEntity(
+        entity_id="repo:ghid:599903",
+        entity_type=EntityType.REPO,
+        canonical_url="https://github.com/org/mid-tool",
+        title="org/mid-tool",
+        description="CLI tool for LLM prompts",
+        platforms=[Platform.GITHUB],
+        source_names=["github_rising"],
+        published_at_utc=AS_OF - timedelta(days=2),
+        event_at_utc=AS_OF - timedelta(days=2),
+        activity_at_utc=AS_OF,
+        last_seen_utc=AS_OF,
+        metrics={"stars_total": 1000.0},
+        velocity=VelocityAssessment(
+            status="measured_positive",
+            basis="measured_delta",
+            metric_name="stars_total",
+            net_rate_per_day=510.0,
+            velocity_score=100.0,
+            display_label="+510.0/天 (实测24h)",
+        ),
+    )
+
+    ents = [new_model, hn_thread, zeph_hn, zeph_blog, mid_repo]
+    classifier.classify(ents)
+    hot_topics = detect_hot_topics(ents, as_of_utc=AS_OF)
+    compute_hotness_and_frontier(ents, classifier, AS_OF, cfg.scoring, hot_topics=hot_topics)
+    boards = build_boards_and_tiers(ents, AS_OF, cfg.scoring)
+
+    # 1. Conversational multimodal model automatically classified into llm_foundation
+    assert "llm_foundation" in new_model.matched_domains
+    assert new_model.primary_domain == "llm_foundation"
+
+    # 2. Hyphenated HF model + HN + Blog converge on brand root "Zephyrion"
+    assert any(t.topic.lower() == "zephyrion" for t in hot_topics)
+    assert new_model.hotness_score >= 85.0
+
+    # 3. Meta Muse HN discussion passes tech grounding and enters Hot & Latest
+    assert has_unambiguous_tech_grounding(hn_thread, hn_thread.title)
+    assert hn_thread.entity_id in {b.entity_id for b in boards["hot"]}
+    assert hn_thread.entity_id in {b.entity_id for b in boards["latest"]}
+
+    # 4. Anchor-normalized velocity tie-break: +246 likes/d (1.23x) beats +510 stars/d (1.02x)
+    rising_ids = [b.entity_id for b in boards["rising"]]
+    assert rising_ids.index(new_model.entity_id) < rising_ids.index(mid_repo.entity_id)
+
+    # 5. Polish fixes Meta/Muse mistranslation
+    assert polish_technical_chinese("元间谍对缪斯对话") == "Meta 被指监听 Muse 对话"
+
+

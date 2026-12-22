@@ -259,7 +259,14 @@ _TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("氛围编码", "Vibe Coding"),
     ("全模式", "全模态"),
     ("双子座氦气", "Gemini Helium"),
+    ("元间谍对缪斯对话", "Meta 被指监听 Muse 对话"),
+    ("缪斯火花", "Muse Spark"),
     ("缪斯微光", "Muse Glimmer"),
+    ("缪斯余烬", "Muse Ember"),
+    ("缪斯视频", "Muse Video"),
+    ("缪斯对话", "Muse 对话"),
+    ("缪斯网络", "Muse Network"),
+    ("人类的拨浪鼓语言", "Anthropic 的 Rattle 语言"),
     ("本地型号", "本地模型"),
     ("线束适配器", "框架适配器(Harness)"),
     ("精益证明", "Lean 形式化证明"),
@@ -297,6 +304,8 @@ def polish_technical_chinese(text: str) -> str:
     out = _AGENT_JOIN_RE.sub(r"Agent \1", out)
     out = _README_JOIN_RE.sub(r"README \1", out)
     out = _CODEX_LIST_RE.sub(r"\1Codex", out)
+    out = re.sub(r"作品\s*(\d+(?:\.\d+)?)", r"Opus \1", out)
+    out = re.sub(r"十四行诗\s*(\d+(?:\.\d+)?)", r"Sonnet \1", out)
     out = out.replace("`", "")
     if "嵌入式人工智能" in out and _EMBODIED_CTX_RE.search(out):
         out = out.replace("嵌入式人工智能", "具身智能")

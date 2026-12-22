@@ -283,8 +283,8 @@ def stage_checkpoint(
         e_list, a_list, o_list, blob = gather_payload(compacted_tier=0)
 
     compacted = False
-    # Step 3: Compact non-top-priority protected entities if still over max_bytes
-    if len(blob) > max_bytes:
+    # Step 3: Proactively compact non-top-priority observations once above 80% of max_bytes
+    if len(blob) > int(max_bytes * 0.80):
         compacted = True
         e_list, a_list, o_list, blob = gather_payload(compacted_tier=1)
 

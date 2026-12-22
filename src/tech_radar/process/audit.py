@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from tech_radar.models import EntityType, Platform, RadarBundle, SourceStatus
+from tech_radar.process.grounding import _CJK_TECH_ANCHOR_RE, _UNAMBIGUOUS_TECH_ANCHOR_RE
 
 _HTML_ENTITY_LEAK_RE = re.compile(r"&(?:lt|gt|quot|apos|amp|#x?[0-9a-fA-F]+);")
 _BANNED_SINGLE_TOPICS = frozenset(
@@ -135,8 +136,12 @@ def audit_bundle_invariants(
             and ent.domain_relevance == 0
             and ent.manufacturing_score == 0
         ):
-            warnings.append(
-                f"Ungrounded general_tech discussion in Hot top 20: {ent.title[:60]}"
-            )
+            blob = f"{ent.title} {ent.description} {' '.join(ent.tags)}"
+            if not (
+                _UNAMBIGUOUS_TECH_ANCHOR_RE.search(blob) or _CJK_TECH_ANCHOR_RE.search(blob)
+            ):
+                warnings.append(
+                    f"Ungrounded general_tech discussion in Hot top 20: {ent.title[:60]}"
+                )
 
     return warnings

@@ -279,7 +279,14 @@ def compute_hotness_and_frontier(
             )
             topic_bonus = raw_tb if is_major_topic_item else round(raw_tb * 0.65, 2)
 
-        combined_boost = min(28.0, resonance_bonus + topic_bonus)
+        model_eco_bonus = 0.0
+        if ent.entity_type == EntityType.MODEL and ent.base_model_relation != "quantized":
+            variant_bonus = min(10.0, max(0, ent.variant_count) * 2.0)
+            hf_trend = float(ent.metrics.get("hf_trending_score", 0.0))
+            trending_bonus = _log_norm(hf_trend, 1000.0, 8.0) if hf_trend > 0.0 else 0.0
+            model_eco_bonus = min(14.0, variant_bonus + trending_bonus)
+
+        combined_boost = min(28.0, resonance_bonus + topic_bonus + model_eco_bonus)
 
         # Fresh breakout lift vs gentle aging for ancient evergreen repos (per-entity, outlier-safe)
         age_anchor = ent.created_at_utc or ent.published_at_utc or ent.event_at_utc
@@ -703,6 +710,23 @@ def build_boards_and_tiers(
         in {VelocityStatus.MEASURED_POSITIVE, VelocityStatus.SOURCE_PERIOD_POSITIVE}
         and e.velocity.velocity_score is not None
     ]
+    va = scoring.velocity_anchors
+
+    def _normalized_vel_ratio(ent: CanonicalEntity) -> float:
+        rate = ent.velocity.net_rate_per_day or 0.0
+        if rate <= 0.0:
+            return 0.0
+        mname = ent.velocity.metric_name or ""
+        if mname == "likes":
+            anchor = va.likes_per_day
+        elif mname == "upvotes":
+            anchor = va.upvotes_per_day
+        elif mname == "points":
+            anchor = va.points_per_day
+        else:
+            anchor = va.stars_per_day
+        return rate / max(1.0, anchor)
+
     rising_cands.sort(
         key=lambda e: (
             -(
@@ -710,7 +734,7 @@ def build_boards_and_tiers(
                 * (0.55 if _is_anomalous_star_burst(e) else 1.0)
             ),
             _BASIS_PRIORITY.get(e.velocity.basis, 9),
-            -(e.velocity.net_rate_per_day or 0.0),
+            -_normalized_vel_ratio(e),
             e.entity_id,
         )
     )

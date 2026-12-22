@@ -43,6 +43,9 @@ domains:
       - qwen3
       - deepseek
       - nanbeige
+      - muse spark
+      - muse glimmer
+      - muse ember
       - open-weight
       - text-generation
       - base model
@@ -142,6 +145,8 @@ domains:
       - voice agent
       - hermes-agent
       - personal agent
+      - muse network
+      - muse secure vm
       - coding assistant
       - agent skills
       - vibecoded

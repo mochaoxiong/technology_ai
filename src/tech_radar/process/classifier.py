@@ -13,7 +13,8 @@ from tech_radar.process.grounding import (
 )
 
 _LLM_TITLE_FAMILY_RE = re.compile(
-    r"(?:^|/)(?:deepseek|qwen|llama|gemma|mistral|nanbeige|minimax|kimi|glm[-_]?\d|gpt[-_]?\d)",
+    r"(?:^|/)(?:deepseek|qwen|llama|gemma|mistral|nanbeige|minimax|kimi|glm[-_]?\d|gpt[-_]?\d"
+    r"|muse|nemotron|nemochonk|olmo|phi[-_]?\d)",
     re.I,
 )
 _VISION_ONLY_MODEL_TAGS = frozenset(
@@ -128,7 +129,9 @@ class DomainClassifier:
                 low_tags = {t.strip().lower() for t in ent.tags}
                 is_vision_only = bool(low_tags & _VISION_ONLY_MODEL_TAGS)
                 if not is_vision_only and (
-                    "text-generation" in low_tags or _LLM_TITLE_FAMILY_RE.search(ent.title)
+                    "text-generation" in low_tags
+                    or "conversational" in low_tags
+                    or _LLM_TITLE_FAMILY_RE.search(ent.title)
                 ):
                     mv_score = scores.get("multimodal_vision", 0)
                     boost = mv_score + 5 if mv_score >= 25 else 0

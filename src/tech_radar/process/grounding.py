@@ -209,8 +209,11 @@ POLYSEMOUS_DOMAIN_KEYWORDS = frozenset(
 
 _UNAMBIGUOUS_TECH_ANCHOR_RE = re.compile(
     r"\b("
-    r"ai|llm|llms|vlm|vla|slm|moe|gpt|claude|gemini|qwen|deepseek|llama|mistral|gemma|"
+    r"ai|llm|llms|vlm|vla|slm|moe|gpt|claude|opus\s*\d|sonnet\s*\d|gemini|qwen|deepseek|llama|mistral|gemma|"
     r"openai|anthropic|nvidia|huggingface|arxiv|pytorch|jax|onnx|tensorrt|openvino|vllm|sglang|"
+    r"ollama|grok|deepmind|xai|meta(?:'s)?\s+(?:ai|muse|llama|quest|spies|model|models|open)|"
+    r"muse(?:\s+(?:spark|glimmer|ember|video|image|network|conversations?|ai|model)"
+    r"|[-_](?:spark|glimmer|ember))|"
     r"gguf|lora|qlora|dpo|grpo|rlhf|rag|graphrag|lightrag|mcp|langgraph|autogen|crewai|"
     r"yolo|opencv|sam2|sam3|gaussian|point\s*cloud|ocr|lidar|ros2|isaac|plc|scada|opc[- ]ua|mes|"
     r"anomalib|genicam|ethercat|profinet|zenoh|a2a|ag[- ]ui|agentgateway|"

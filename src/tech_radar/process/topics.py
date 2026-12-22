@@ -22,7 +22,7 @@ _BIGRAM_PHRASE_RE = re.compile(
 _MAJOR_BRAND_PREFIXES = frozenset(
     {
         "gemini", "claude", "gpt", "deepseek", "qwen", "llama", "gemma", "nano",
-        "openai", "anthropic", "nvidia", "mistral", "kimi",
+        "openai", "anthropic", "nvidia", "mistral", "kimi", "muse",
     }
 )
 _BIGRAM_TAIL_BLOCK = frozenset(
@@ -97,6 +97,7 @@ _TOPIC_STOPWORDS: frozenset[str] = frozenset(
         "nine", "none", "normal", "note", "notes", "nothing", "number", "numbers",
         "official", "office", "offline", "often", "once", "ones", "online", "only", "onto",
         "archive", "archives", "anna", "health", "helium", "friends", "phone", "phones", "billing",
+        "finance", "financial", "banking", "trading", "commerce", "retail", "medical", "legal",
         "safeguards", "safeguard", "outputs", "classroom", "settlement",
         "open", "opened", "opening", "opens", "operate", "operating", "option",
         "options", "order", "original", "other", "others", "otherwise", "ours", "over",
@@ -409,33 +410,46 @@ def detect_hot_topics(
             in_title = line_idx == 0
             for m in _TOKEN_RE.finditer(line_str):
                 raw = m.group(1).strip("-.")
-                if not _is_candidate_token(raw):
-                    continue
-                # For plain alphabetic words (no digit/hyphen/CamelCase), ignore deep mentions
-                # past char 140 of description (e.g. long lists of 30 supported model providers).
-                is_plain_word = (
-                    not _DIGIT_RE.search(raw)
-                    and "-" not in raw
-                    and "." not in raw
-                    and not any(ch.isupper() for ch in raw[1:])
-                )
-                if not in_title and is_plain_word and m.start() > 140:
-                    continue
-                key = raw.lower()
-                is_brand = _is_brand_styled(raw)
-                strong_proper = _has_strong_proper_noun_cue(raw, line_str, m.start())
-                prev = seen_in_ent.get(key)
-                if prev is None:
-                    seen_in_ent[key] = (raw, is_brand, in_title, strong_proper)
-                else:
-                    p_raw, p_brand, p_title, p_strong = prev
-                    best_raw = raw if (is_brand and not p_brand) else p_raw
-                    seen_in_ent[key] = (
-                        best_raw,
-                        p_brand or is_brand,
-                        p_title or in_title,
-                        p_strong or strong_proper,
+                cand_tokens: list[str] = []
+                if _is_candidate_token(raw):
+                    cand_tokens.append(raw)
+                # For hyphenated model/product compounds (e.g. "Muse-Glimmer-1.5"), also emit
+                # their capitalized non-stopword brand root ("Muse") so HF/HN/Blog converge!
+                if "-" in raw:
+                    root = raw.split("-", 1)[0].strip(".")
+                    if (
+                        root
+                        and root != raw
+                        and root[0].isupper()
+                        and _is_candidate_token(root)
+                    ):
+                        cand_tokens.append(root)
+                for tok_raw in cand_tokens:
+                    # For plain alphabetic words (no digit/hyphen/CamelCase), ignore deep mentions
+                    # past char 140 of description (e.g. long lists of supported model providers).
+                    is_plain_word = (
+                        not _DIGIT_RE.search(tok_raw)
+                        and "-" not in tok_raw
+                        and "." not in tok_raw
+                        and not any(ch.isupper() for ch in tok_raw[1:])
                     )
+                    if not in_title and is_plain_word and m.start() > 140:
+                        continue
+                    key = tok_raw.lower()
+                    is_brand = _is_brand_styled(tok_raw)
+                    strong_proper = _has_strong_proper_noun_cue(tok_raw, line_str, m.start())
+                    prev = seen_in_ent.get(key)
+                    if prev is None:
+                        seen_in_ent[key] = (tok_raw, is_brand, in_title, strong_proper)
+                    else:
+                        p_raw, p_brand, p_title, p_strong = prev
+                        best_raw = tok_raw if (is_brand and not p_brand) else p_raw
+                        seen_in_ent[key] = (
+                            best_raw,
+                            p_brand or is_brand,
+                            p_title or in_title,
+                            p_strong or strong_proper,
+                        )
             # Also extract 2-word branded product phrases (e.g. "Gemini Live", "DeepSeek Flash")
             for bm in _BIGRAM_PHRASE_RE.finditer(line_str):
                 phrase = re.sub(r"\s+", " ", bm.group(1).strip())
